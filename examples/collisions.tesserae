@@ -1,0 +1,103 @@
+{
+  "tempo": 96,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Collisions: what is heard depends on where playheads run into each other.\nscale([0, 2, 3, 7, 9], root: A3)\n",
+  "form": "// twice round; each track asks for a fresh take of its chance every time\nScatter | Gather | Scatter | Gather | @\n",
+  "tracks": [
+    {
+      "id": 4,
+      "name": "marbles",
+      "instrument": "boustroTone",
+      "code": "// Four playheads cross one board like billiard balls. The board itself is silent:\n// a note sounds only where two of them land on the same tile, and then both turn back.\nset(amp: 0.09, hold: 3/4)\npace(1/4)\nlattice(1, 2)\nedges(\\bounce)\nwhenMet({ turn(\\back) })\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "pulse",
+      "instrument": "kick808",
+      "code": "// Two playheads walk towards each other, strike together in the middle and bounce apart.\npace(1/4)\nwhenMet({ turn(\\back) })\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "dust",
+      "instrument": "hihat1",
+      "code": "// Each hit is left to chance, and take(visit) draws afresh every time the section comes round.\nset(amp: 0.07)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "ground",
+      "instrument": "fmBass",
+      "code": "// One line, changed by chance: a few pitches wander in Scatter, and Gather deals them out again.\nscale([0, 2, 3, 7, 9], root: A1)\nset(amp: 0.22)\ntake(visit)\ndef line = steps([0, _, 2, 0, _, 3, _, 1], step: 1/2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Scatter",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Gather",
+      "bars": 4,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 4,
+      "section": 1,
+      "code": "head 0 0 >v\nhead 6 0 <v\nhead 0 4 >^\nhead 3 2 >\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\n"
+    },
+    {
+      "track": 4,
+      "section": 3,
+      "code": "// a smaller board and three playheads: fewer meetings, closer together in pitch\nhead 0 0 >v\nhead 4 0 <v\nhead 2 2 <\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\nmeet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() }) | meet({ note() })\n"
+    },
+    {
+      "track": 5,
+      "section": 1,
+      "code": "head 0 0 >\nhead 6 0 <\nnote() | . | . | meet({ note(amp: 0.4) }) | . | . | note()\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "head 0 0 >\nhead 4 0 <\nnote() | . | meet({ note(amp: 0.4) }) | . | note()\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "note(step: 1/4, chance: 45) | note(step: 1/4, hits: 2, chance: 30)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "note(step: 1/4, chance: 80) | note(step: 1/4, hits: 2, chance: 50)\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "play(line.wander(1, 30))\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "play(line.shuffle())\n"
+    }
+  ],
+  "next_id": 8,
+  "version": 2
+}

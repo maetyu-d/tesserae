@@ -651,6 +651,20 @@ def with_rows(code, rows):
     return "\n".join(out)
 
 
+def with_rule_rows(code, rows):
+    """A track's code with the rows of its rule replaced; the lines that prepare stay as they are written."""
+    try:
+        prog = read(code, "track")
+    except (CellError, Problem):
+        return code
+    start = next((y for y, row in enumerate(prog.rows) if not all(prepares(s) for s in row)), None)
+    spans = grid_rows(code)
+    if start is None or start >= len(spans):
+        return code
+    lines, first = code.split("\n"), spans[start][0]
+    return "\n".join(lines[:first] + [with_rows("\n".join(lines[first:]), rows)])
+
+
 def with_heads(code, heads):
     """The code with its `head` lines replaced by these (column, row, arrow) starts."""
     old = code.split("\n")

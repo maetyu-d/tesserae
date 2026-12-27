@@ -543,6 +543,38 @@ class InTheSong(unittest.TestCase):
         self.assertIs(self.score.result(kick, self.drift), first)
 
 
+class Collisions(unittest.TestCase):
+    """The example built on meetings and chance."""
+    def setUp(self):
+        self.p = Project.load(str(Path(EXAMPLE).parent / "collisions.tesserae"))
+        self.score = Score(self.p, instruments.scan())
+
+    def test_it_plays_through_without_a_mistake(self):
+        self.assertIsNone(self.score.form_result.error)
+        self.assertEqual([q.section.name for q in self.score.parts], ["Scatter", "Gather", "Scatter", "Gather"])
+        for q in self.score.parts:
+            for t in self.p.tracks:
+                r = self.score.result(t, q.section, q)
+                self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
+                self.assertTrue(r.events, t.name)
+
+    def test_the_marbles_sound_only_where_they_collide(self):
+        marbles, pulse = self.p.tracks[0], self.p.tracks[1]
+        for section in self.p.sections:
+            r = self.score.result(marbles, section)
+            self.assertTrue(r.meetings)
+            self.assertEqual(len(r.events), len(r.meetings))            # one note for each playhead in each meeting
+            self.assertEqual(sorted(e.beat for e in r.events), sorted(m[0] for m in r.meetings))
+            self.assertTrue(self.score.result(pulse, section).meetings)
+
+    def test_chance_differs_each_time_round(self):
+        first, _, again, _ = self.score.parts
+        for i in (2, 3):                                                # the hat and the bass
+            t = self.p.tracks[i]
+            self.assertNotEqual([(e.beat, e.pitch) for e in self.score.result(t, first.section, first).events],
+                                [(e.beat, e.pitch) for e in self.score.result(t, again.section, again).events], t.name)
+
+
 class Board(unittest.TestCase):
     def test_a_cell_shows_its_own_grid(self):
         self.assertEqual(lang.board("set(step: 1)", "// two\nhead 1 1 >v\na | b\nc | d"),
@@ -689,13 +721,57 @@ class Window(unittest.TestCase):
         self.assertIsNone(self.w.score.result(bells, drift).error)
         self.w.undo()
         self.assertEqual(self.p.cell(bells, drift), before)
+
+    def test_the_keys_work_inside_a_board(self):
+        g, bells, drift = self.boards()
+        before = self.p.cell(bells, drift)
         self.w.select(("cell", bells.id, drift.id))
         self.w.cells.cur = (2, 1)
-        QTest.keyClick(g, Qt.Key_F2)                    # from the keyboard
-        self.assertEqual(g.tile_edit[2:], (2, 1))
+        g.setFocus()
+        self.assertIsNone(g.focus_tile())
+        QTest.keyClick(g, Qt.Key_F2)                    # into the board, on the cell grid's cursor
+        self.assertEqual(g.focus_tile()[2:], (2, 1))
+        QTest.keyClick(g, Qt.Key_Right)
+        QTest.keyClick(g, Qt.Key_Down)
+        self.assertEqual((g.focus_tile()[2:], self.w.cells.cur, self.w.selection), ((3, 2), (3, 2), ("cell", bells.id, drift.id)))
+        QTest.keyClick(g, Qt.Key_Delete)                # that tile held a note
+        self.assertEqual(self.w.cells.rows[2][3], "")
+        QTest.keyClicks(g, "n")                         # a letter starts typing with it
+        self.assertEqual((g.tile_edit[2:], g.entry.text()), ((3, 2), "n"))
         g.entry.setText("note(3)")
+        QTest.keyClick(g.entry, Qt.Key_Down)            # kept, and on to the tile below
+        self.assertEqual((self.w.cells.rows[2][3], g.tile_edit[2:]), ("note(3)", (3, 3)))
+        QTest.keyClick(g.entry, Qt.Key_Escape)
+        QTest.keyClicks(g, "m")                         # inside a board m is a letter, not mute
+        self.assertFalse(bells.mute)
+        QTest.keyClick(g.entry, Qt.Key_Escape)
+        QTest.keyClick(g, Qt.Key_Escape)                # out of the board: the arrows move between cells again
+        self.assertIsNone(g.focus_tile())
+        QTest.keyClick(g, Qt.Key_Down)
+        self.assertEqual(self.w.selection[1], self.p.tracks[1].id)
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual(self.p.cell(bells, drift), before)
+
+    def test_a_board_grows_from_its_edge(self):
+        g, bells, drift = self.boards()
+        QTest.mouseClick(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 5, 3))
+        QTest.keyClick(g, Qt.Key_Right)                 # one past the last column
+        QTest.keyClick(g, Qt.Key_Right)                 # and no further
+        self.assertEqual(g.focus_tile()[2:], (6, 3))
+        self.assertFalse(g.grab().isNull())
+        QTest.keyClicks(g, "n")
+        g.entry.setText("note(9)")
         QTest.keyClick(g.entry, Qt.Key_Return)
-        self.assertEqual((self.w.cells.rows[1][2], g.tile_edit), ("note(3)", None))
+        self.assertEqual((self.w.cells.size, self.w.cells.rows[3][6]), ((7, 4), "note(9)"))
+        for _ in range(8):
+            QTest.keyClick(g, Qt.Key_Down)
+        self.assertEqual(g.focus_tile()[2:], (6, 4))    # a new row
+        QTest.keyClick(g, Qt.Key_Return)
+        g.entry.setText("")
+        QTest.keyClick(g.entry, Qt.Key_Return)          # nothing typed: nothing grows
+        self.assertEqual(self.w.cells.size, (7, 4))
+        self.assertIsNone(self.w.score.result(bells, drift).error)
 
     def test_dragging_a_tile_and_a_playheads_start(self):
         g, bells, drift = self.boards()
@@ -719,20 +795,38 @@ class Window(unittest.TestCase):
         self.w.undo()
         self.assertEqual(self.p.cell(bells, drift), before)
 
-    def test_a_rule_shown_in_an_empty_cell_is_not_edited_in_place(self):
+    def test_a_rule_is_edited_where_it_is_shown(self):
         g, bells, drift = self.boards()
-        kick = self.p.tracks[2]
+        kick, circuit = self.p.tracks[2], self.p.sections[1]
         self.p.set_cell(kick, drift, "")
-        kick.code += "note() | . | .\n"
+        kick.code += "\n// the rule\nhead 2 0 <\nnote() | . | .\n"
         self.w.refresh()
         g.repaint()
+        before = kick.code
         QTest.mouseDClick(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 1, 0))
-        self.assertEqual((g.tile_edit, self.p.cell(kick, drift)), (None, ""))
+        self.assertEqual((g.tile_edit[2:], g.entry.text()), ((1, 0), ""))
         self.assertIn("kick's rule", self.w.statusBar().currentMessage())
+        g.entry.setText("note(amp: 0.3)")
+        QTest.keyClick(g.entry, Qt.Key_Return)
+        self.assertEqual((self.p.cell(kick, drift), kick.code),             # the cell stays empty; the track's code changed
+                         ("", before.replace("note() | . | .", "note() | note(amp: 0.3) | .")))
+        self.assertIn("pace(1/4)\n", kick.code)                             # the lines that prepare are left as written
+        self.assertEqual(len(self.w.score.result(kick, drift).events), 42)       # two notes in every three steps
+        g.repaint()
         QTest.mousePress(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 0, 0))
         QTest.mouseMove(g, self.at(kick, drift, 2, 0))
         QTest.mouseRelease(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 2, 0))
-        self.assertEqual((self.p.cell(kick, drift), self.w.selection), ("", ("cell", kick.id, drift.id)))
+        self.assertIn(". | note(amp: 0.3) | note()", " ".join(kick.code.split()))
+        g.repaint()
+        QTest.mousePress(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 2, 0, 0.05))      # the rule's playhead start
+        QTest.mouseMove(g, self.at(kick, drift, 0, 0))
+        QTest.mouseRelease(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 0, 0))
+        self.assertIn("head 0 0 <", kick.code)
+        self.assertIsNone(self.w.score.result(kick, drift).error)
+        self.assertEqual(self.p.cell(kick, circuit).strip()[:6], "note()")   # a cell with code of its own is untouched
+        for _ in range(3):
+            self.w.undo()
+        self.assertEqual(self.p.tracks[2].code, before)
 
     def test_meetings_are_counted_and_ringed(self):
         self.w.set_cell_text("board")

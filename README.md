@@ -119,11 +119,16 @@ note(0) | . | meet({ note(4) }) | . | note(2)
 
 The status line counts a cell's meetings, and the board view and the cell grid ring a cell while two playheads are on it.
 
+`examples/collisions.tesserae` is built on this: four playheads cross a silent board and a note sounds only where two collide, a kick's two playheads strike in the middle and bounce apart, and the hat and bass use `chance:`, `take(visit)`, `wander` and `shuffle`.
+
 ### The View menu
 
 - **Arrangement Cells Show** chooses what each cell of the arrangement shows: its board with its notes underneath, its code on a dark panel with its notes underneath (the default), its notes with a caption (the cell's first line, if it is a `//` comment), or its notes alone. The choice is remembered.
 - **Board and Notes** draws every cell as the grid its playheads walk: cells that play are filled in the track's colour, arrows are drawn as arrows, empty cells as dots, and a small triangle marks where each playhead sets out. While the song plays, the cell each playhead is on lights up, in every track at once. A cell left empty on a track with a rule shows the rule.
-  - **The boards can be edited where they are.** Click a tile to put the cursor on it (the cell grid below follows). Double-click a tile, or press F2, to type its instruction; Return keeps it, Esc leaves it, and Tab keeps it and goes on to the next tile. Drag a tile onto another and the two change places, which moves a note in both time and pitch at once. Drag the small triangle where a playhead sets out to move its start. Each is one undo step. A rule shown in an empty cell is not edited this way: it belongs to the track's code.
+  - **The boards can be edited where they are.** Click a tile and the keys work inside that board: the arrows move the cursor, typing starts writing the tile's instruction, Delete empties it, Return or F2 opens it, and Esc leaves the board so the arrows move between cells again (F2 goes back in). While typing, Return keeps the text, Esc leaves it, and Tab or the up and down arrows keep it and go on to the next tile. Double-click also opens a tile.
+  - **A board grows from its edge.** Move the cursor one past the last column or row and type: the board gains that column or row.
+  - **Dragging.** Drag a tile onto another and the two change places, which moves a note in both time and pitch at once. Drag the small triangle where a playhead sets out to move its start.
+  - **A rule is edited the same way.** Where an empty cell shows its track's rule, these edits rewrite the rule in the track's code, so every empty cell on the track changes with it; the status bar says so. Each edit is one undo step.
 - **Language Reference** opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
 - **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
 
