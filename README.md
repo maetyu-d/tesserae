@@ -223,7 +223,7 @@ After Xenakis: say how the numbers are spread, how many notes there are and wher
 | `poisson(3)` | A count of things that happen 3 times on average: a whole number. |
 | `round(x)`, `round(x, 1/4)` | The nearest whole number, or the nearest multiple of a grain. |
 
-These give decimals, and a scale step is a whole number, so round them: `note(round(gauss(4, 2)))`. For time, keep to a grid and above zero: `step: max(1/4, round(expo(1/2), 1/4))`. A draw can land anywhere, and `cauchy` leaps far, so a note's pitch may need keeping in range: `note(clamp(round(cauchy(4, 1)), -7, 14))`.
+These give decimals, and a scale step is a whole number, so round them: `note(round(gauss(4, 2)))`. For time, keep to a grid and above zero: `step: max(1/4, round(expo(1/2), 1/4))`. Chance never makes a mistake of pitch: a note whose pitch a draw puts beyond the range of pitch is left out, and its time still passes. To keep such notes sounding, hold the draw in: `note(clamp(round(cauchy(4, 1)), -7, 14))`. A pitch you write beyond the range is still a mistake and says so.
 
 **Clouds.** `cloud( )` fills a stretch of time with notes at a density rather than one by one:
 
@@ -267,6 +267,8 @@ A chain can also learn its table from a tune. `chain(tune)` counts which note fo
 def tune = steps([0, 2, 4, 2, 0, 2, 4, 7], step: 1/2)
 note(chain(tune), step: 1/4)
 ```
+
+A chain with nothing to learn from rests: `chain(last)` on a section's first playing, or `chain(from(\lead))` where the lead is silent. `or:` names a tune to learn from instead, so `note(chain(last, or: tune), step: 1/4)` begins from `tune` and afterwards learns from what it played the time before, drifting further from the tune with each playing. A rest can be written as a pitch too: `note(_)` waits its step.
 
 Each `chain` in the code remembers its own place, so the same chain written twice is two chains; put it behind a `def` to read one chain from several cells of a board. Like a walk, it begins again when its cell does.
 

@@ -60,6 +60,10 @@ class Problem(Exception):
     """A mistake in the code, before its place is known."""
 
 
+class Beyond(Problem):
+    """A pitch outside 0 to 127: a mistake, unless chance chose it."""
+
+
 @dataclass
 class Event:
     beat: float            # from the start of the cell
@@ -144,7 +148,23 @@ class Symbol(str):
 
 
 class Blank:
-    """`_`, a rest inside a phrase."""
+    """`_`, a rest: inside a phrase, as a note's pitch, or what a chain gives when it has nothing to learn from."""
+
+
+class Dice(random.Random):
+    """A playhead's own chance. It marks when it has been thrown, so that a note whose pitch was left to chance
+    can be left out when the draw lands beyond the range of pitch, rather than turn the cell into a mistake."""
+    thrown = False
+
+    def random(self):
+        self.thrown = True
+        return super().random()
+
+    def getrandbits(self, k):
+        self.thrown = True
+        return super().getrandbits(k)
+
+
 
 
 BLANK = Blank()
@@ -692,7 +712,8 @@ class Head:
         self.notes = self.steps = self.idle = 0
         self.muted = self.stopped = False
         self.deadline, self.flows = None, []
-        self.rng = random.Random(f"{seed}/{ident}")
+        self.rng = Dice(f"{seed}/{ident}")
+        self.drawn = set()      # the names whose values were left to chance
         self.slot = EMPTY
         self.played = None      # in the form: which of the plays this playhead made last
         self.pace = None        # with a pace, every cell entered takes this long unless it steers or sets
@@ -994,6 +1015,8 @@ def arithmetic(op, a, b):
         v = sum_of(op, a, b)
         if v is not None:
             return v
+    if (a is BLANK or b is BLANK) and op in ("+", "-", "*", "/", "%"):
+        return BLANK                                # a rest moved up or down is still a rest
     if isinstance(a, list) or isinstance(b, list):
         if isinstance(a, list) and isinstance(b, list):
             raise Problem(f"'{op}' cannot join two lists")
@@ -1330,7 +1353,10 @@ class Machine:
             name = ins[1]
             if name in RESERVED or name in self.defs or name in self.places or note_name(name):
                 raise Problem(f"'{name}' already means something; choose another name")
+            before, h.rng.thrown = h.rng.thrown, False
             h.vars[name] = self.value(ins[2], h, env)
+            (h.drawn.add if h.rng.thrown else h.drawn.discard)(name)
+            h.rng.thrown = h.rng.thrown or before
         elif kind == "glyph":
             self.glyph(ins[1], h)
         else:
@@ -1338,6 +1364,7 @@ class Machine:
             if node[0] == "call" and node[1] in ("tempo", "gain", "voice") and h.board is not None:
                 pass                # on another track's board: its tempo, fades and voices are its own business
             elif node[0] == "call" and node[1] in INSTRUCTIONS:
+                h.rng.thrown = False        # from here, whether this instruction's values were left to chance
                 yield from getattr(self, "do_" + node[1])(h, env, node[2], node[3])
             elif node[0] == "method":
                 self.rewrite(node, h, env)
@@ -1426,9 +1453,23 @@ class Machine:
             pitch = root + getattr(steps, "period", 12) * octave + steps[i]
         pitch = float(pitch) + h.semitones
         if not 0 <= pitch <= 127:
-            raise Problem(f"that is pitch {pitch:g}, outside 0 to 127" + (
+            raise Beyond(f"that is pitch {pitch:g}, outside 0 to 127" + (
                 "" if fixed else "; numbers count steps of the scale, so for piano-key numbers write scale(\\midi) first"))
         return int(pitch) if pitch == int(pitch) else pitch
+
+    def pitches(self, h, degree):
+        """The piano keys of a note or chord. One that chance put beyond the range of pitch is left out:
+        chance never makes a mistake. One that was written there is a mistake, and says so."""
+        found = []
+        for d in flat(degree) if isinstance(degree, list) else [degree]:
+            if isinstance(d, Blank):
+                continue
+            try:
+                found.append(self.midi(h, d))
+            except Beyond:
+                if not h.rng.thrown:
+                    raise
+        return found
 
     def sound(self, h, onset, degree, step, hold, hits, controls, semitones=0, odds=None):
         """Strokes of one note or chord, evenly dividing its step. With odds, each stroke sounds that often in a hundred."""
@@ -1437,8 +1478,10 @@ class Machine:
         end = self.length if h.deadline is None else min(self.length, h.deadline)
         stroke = step / hits if hits != 1 or type(step) is int else step
         h.semitones += semitones
-        pitches = [self.midi(h, d) for d in (flat(degree) if isinstance(degree, list) else [degree])]
-        h.semitones -= semitones
+        try:
+            pitches = self.pitches(h, degree)
+        finally:
+            h.semitones -= semitones
         merged = {**h.defaults, **controls}
         for k in range(hits):
             at = onset + k * stroke if k else onset
@@ -1464,7 +1507,7 @@ class Machine:
         step, hold, hits = self.timing(h, got)
         odds = number(got["chance"], "chance") if "chance" in got else None
         self.sound(h, h.time, degree, step, hold, hits, self.check_controls(extra), odds=odds)
-        if not h.muted:
+        if not h.muted and not isinstance(degree, Blank):
             h.notes += 1
         if advance:
             yield from self.pass_time(h, step)
@@ -1498,20 +1541,25 @@ class Machine:
     def chain(self, node, h, env, args, named):
         """A Markov chain: one of some states each time it is read, chosen by weights that depend on the state before.
         Each chain in the code remembers where it is."""
-        got = self.only(h, env, args, named, ["states", "weights", "start"], 1)
+        got = self.only(h, env, args, named, ["states", "weights", "start", "or"], 1)
         states, rows = got["states"], got.get("weights")
+        if "or" in got and not isinstance(states, Phrase):
+            raise Problem("or: is the tune a chain learns from when its own has no notes, as in chain(last, or: tune)")
+        if "or" in got and not isinstance(got["or"], Phrase):
+            raise Problem(f"or: needs a tune, not {describe(got['or'])}")
         example = "as in chain([\\A, \\B], [[1, 3], [2, 1]]): after A, B three times in four; after B, A twice in three"
         if isinstance(states, Phrase):              # learnt from a tune: how often each of its notes follows each other one
             if rows is not None:
                 raise Problem("a chain made from a tune counts its own weights; give the tune alone, as in chain(tune)")
             line = []
-            for n in sorted(states.notes, key=lambda n: n["beat"]):
-                d, lift = n["degree"], n.get("semitones", 0)
-                if isinstance(d, list) or not (isinstance(d, Pitch) or is_number(d)):
-                    continue                        # chords and rests are passed over: it follows the single notes
-                line.append(d if not lift else Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift))
+            for tune in (states, got.get("or")):    # its own tune, or the one named for when that has no notes
+                for n in sorted(tune.notes, key=lambda n: n["beat"]) if tune is not None and not line else ():
+                    d, lift = n["degree"], n.get("semitones", 0)
+                    if isinstance(d, list) or not (isinstance(d, Pitch) or is_number(d)):
+                        continue                    # chords and rests are passed over: it follows the single notes
+                    line.append(d if not lift else Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift))
             if not line:
-                raise Problem("a chain made from a tune needs a tune with notes in it")
+                return BLANK                        # nothing to learn from, as with last on a first playing: it rests
             keys = [frozen(d) for d in line]
             order = list(dict.fromkeys(keys))
             states = [line[keys.index(k)] for k in order]
@@ -1934,6 +1982,7 @@ class Machine:
         child.board, child.known, child.reaction = h.board, set(h.known), h.reaction
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
+        child.drawn = set(h.drawn)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
         self.move(child)        # one cell on, which may be over an edge
@@ -1983,7 +2032,7 @@ class Machine:
         take(visit) gives a section different draws each time the form plays it."""
         got = self.only(h, env, args, named, ["number"], 1)
         if not self.elsewhere():
-            h.rng = random.Random(f"{self.seed}/{h.id}/take {shown(number(got['number'], 'take'))}")
+            h.rng = Dice(f"{self.seed}/{h.id}/take {shown(number(got['number'], 'take'))}")
         return
         yield
 
@@ -2335,6 +2384,8 @@ class Machine:
         if name in VALUES:
             return self.given(name, h)
         if name in h.vars:
+            if name in h.drawn:
+                h.rng.thrown = True
             return h.vars[name]
         if name in self.places:
             return Address(*self.places[name])

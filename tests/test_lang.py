@@ -428,6 +428,38 @@ class Stochastic(unittest.TestCase):
                             ("note(chain([60]))", "or a tune to learn from"), ("chain = 3 | note(60)", "already means something")):
             self.fails(code, words)
 
+    def test_a_note_left_to_chance_never_fails(self):
+        for take in range(30):                          # a draw beyond the range of pitch is left out and its time passes
+            r = self.run_cell(f"scale(\\midi) | take({take}) | note(round(cauchy(60, 30)), step: 1/4) | <", length=8)
+            self.assertIsNone(r.error, f"take {take}: {r.error}")
+            self.assertTrue(all(0 <= e.pitch <= 127 for e in r.events))
+        wild = self.run_cell("scale(\\midi) | k = round(uniform(100, 160)) | note(k, step: 1) | note(60, step: 1)", length=16)
+        self.assertIsNone(wild.error)                   # through a name as well, and the rhythm holds
+        self.assertEqual([e.beat for e in wild.events if e.pitch == 60], [1, 3, 5, 7, 9, 11, 13, 15])
+        self.assertTrue(8 < len(wild.events) < 16)
+        chord = self.run_cell("scale(\\midi) | note([60, 130 + choose([0, 5])], step: 4)")
+        self.assertEqual([e.pitch for e in chord.events], [60])
+        tune = self.run_cell("scale(\\midi) | play(steps([60, 64, 67, 72], step: 1).wander(100, 80))")
+        self.assertIsNone(tune.error)
+        for code in ("note(200)", "k = 200 | note(k)", "k = round(gauss(60, 1)) | k = 200 | note(k)",
+                     "note(60 + choose([0, 1]), step: 1) | note(200)", "transpose(100, { note(60) })"):
+            self.fails("scale(\\midi) | " + code, "outside 0 to 127")          # what you write there is still a mistake
+
+    def test_a_rest_as_a_pitch(self):
+        r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
+        self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
+
+    def test_a_chain_with_nothing_to_learn_from(self):
+        quiet = "def hush = steps([_, _], step: 1)\ndef seed = steps([60, 62, 64], step: 1)\nscale(\\midi) | "
+        r = self.run_cell(quiet + "note(chain(hush), step: 1) | note(70, step: 1)")
+        self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 70), (3, 70)])     # it rests
+        r = self.run_cell(quiet + "note(chain(hush, or: seed), step: 1) | <")
+        self.assertEqual([e.pitch for e in r.events], [60, 62, 64, 60])                 # or learns from the tune named
+        r = self.run_cell(quiet + "note(chain(seed, or: hush), step: 1) | <")
+        self.assertEqual([e.pitch for e in r.events], [60, 62, 64, 60])
+        self.fails(quiet + "note(chain(seed, or: 3))", "or: needs a tune")
+        self.fails("note(chain([0, 2], [[1, 1], [1, 1]], or: 3))", "or: is the tune a chain learns from")
+
     def test_a_cloud_never_fails_by_chance(self):
         for take in range(40):                          # a leap beyond the range of pitch is left out, whatever is drawn
             r = self.run_cell(f"take({take}) | cloud(density: 8, around: 60, spread: 3, shape: \\cauchy, beats: 8)", length=8)
@@ -489,8 +521,7 @@ class Stochastic(unittest.TestCase):
         self.assertEqual([e.pitch for e in r.events], [60, 63, 67, 60])
         mixed = self.pitches("def tune = steps([60, [62, 65], _, 64], step: 1)\nnote(chain(tune), step: 1)")
         self.assertEqual(mixed, [60, 64, 60, 64])                                           # chords and rests are passed over
-        for code, words in (("def tune = steps([_, _], step: 1)\nnote(chain(tune))", "a tune with notes in it"),
-                            ("def tune = steps([0, 1], step: 1)\nnote(chain(tune, [[1]]))", "counts its own weights"),
+        for code, words in (("def tune = steps([0, 1], step: 1)\nnote(chain(tune, [[1]]))", "counts its own weights"),
                             ("note(chain([1, 2]))", "or a tune to learn from")):
             self.fails(code, words)
 
