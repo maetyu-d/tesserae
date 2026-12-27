@@ -1,0 +1,48 @@
+{
+  "tempo": 104,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "scale(\\minor, root: A3)\ndef tune = steps([0, 2, 4, 7, 6, 4, 2, 1], step: 1/2)\n",
+  "tracks": [
+    {
+      "id": 1,
+      "name": "canon",
+      "instrument": "boustroTone",
+      "code": "",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 2,
+      "name": "square",
+      "instrument": "fmBass",
+      "code": "",
+      "gain": 0.6,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 3,
+      "name": "Canon",
+      "bars": 10,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 1,
+      "section": 3,
+      "code": "// the first playhead loops the tune; at the start it sends a second one down,\n// whose lap is a beat longer, so the two drift apart and meet again after 20 beats\nif(beat == 0, { fork(\\down) }) | play(tune)\n>                             | rest(1)    | transpose(12, { play(tune) })\n"
+    },
+    {
+      "track": 2,
+      "section": 3,
+      "code": "// a square walked with clockwise turns\ntranspose(-12, { note(0, step: 2) }) | R\nR                                    | transpose(-12, { note(4, step: 2) })\n"
+    }
+  ],
+  "next_id": 4,
+  "version": 2
+}

@@ -1,0 +1,84 @@
+{
+  "tempo": 96,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "scale(\\minor, root: A3)\n",
+  "form": "// speed up over the first round, hold, slow section, then back up and stop\ntempo(132, beats: 16) | Round | Round | Slow | tempo(120) | Round(bars: 2) | @\n",
+  "tracks": [
+    {
+      "id": 1,
+      "name": "pulse",
+      "instrument": "boustroTone",
+      "code": "",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 2,
+      "name": "drift",
+      "instrument": "boustroTone",
+      "code": "// this track runs at five beats for the song's four\ntempo(tempo * 5/4)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 3,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "",
+      "gain": 0.45,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 4,
+      "name": "Round",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 5,
+      "name": "Slow",
+      "bars": 4,
+      "code": "// a section's tempo is the song's while it plays: glide down over two bars\ntempo(64, beats: 8)\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 1,
+      "section": 4,
+      "code": "play(steps([0, 2, 4, 7], step: 1/2))"
+    },
+    {
+      "track": 2,
+      "section": 4,
+      "code": "transpose(12, { play(steps([4, 2, 0, -1], step: 1/2)) })"
+    },
+    {
+      "track": 3,
+      "section": 4,
+      "code": "note(step: 1)"
+    },
+    {
+      "track": 1,
+      "section": 5,
+      "code": "play(steps([0, 2, 4, 7], step: 1/2))"
+    },
+    {
+      "track": 2,
+      "section": 5,
+      "code": "transpose(12, { play(steps([4, 2, 0, -1], step: 1/2)) })"
+    },
+    {
+      "track": 3,
+      "section": 5,
+      "code": "note(step: 1)"
+    }
+  ],
+  "next_id": 6,
+  "version": 2
+}

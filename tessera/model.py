@@ -1,0 +1,153 @@
+"""The project: tracks down the side, sections along the top, code in the cells."""
+
+import json
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+
+VERSION = 2       # 1 held Python cells
+
+
+@dataclass
+class Track:
+    id: int
+    name: str
+    instrument: str
+    code: str = ""
+    gain: float = 0.8
+    mute: bool = False
+    solo: bool = False
+
+
+@dataclass
+class Section:
+    id: int
+    name: str
+    bars: int = 4
+    code: str = ""
+
+
+@dataclass
+class Project:
+    tempo: float = 120.0
+    beats_per_bar: int = 4
+    seed: int = 1
+    setup: str = ""
+    form: str = ""         # code that decides which sections play when; empty means left to right
+    tracks: list = field(default_factory=list)
+    sections: list = field(default_factory=list)
+    cells: dict = field(default_factory=dict)  # (track id, section id) -> code
+    next_id: int = 1
+
+    # -- construction -----------------------------------------------------
+    @classmethod
+    def blank(cls, instrument="boustroTone"):
+        p = cls()
+        p.add_section("A", 4)
+        p.add_track(instrument)
+        return p
+
+    def new_id(self):
+        self.next_id += 1
+        return self.next_id - 1
+
+    def add_track(self, instrument, name=None, index=None):
+        taken = {t.name for t in self.tracks}
+        base = name or instrument
+        name, n = base, 2
+        while name in taken:
+            name, n = f"{base} {n}", n + 1
+        t = Track(self.new_id(), name, instrument)
+        self.tracks.insert(len(self.tracks) if index is None else index, t)
+        return t
+
+    def add_section(self, name=None, bars=4, index=None):
+        if name is None:
+            taken = {s.name for s in self.sections}
+            name = next(c for c in map(chr, range(65, 91)) if c not in taken) if len(taken) < 26 else "S"
+        s = Section(self.new_id(), name, bars)
+        self.sections.insert(len(self.sections) if index is None else index, s)
+        return s
+
+    def remove_track(self, track):
+        self.tracks.remove(track)
+        self.cells = {k: v for k, v in self.cells.items() if k[0] != track.id}
+
+    def remove_section(self, section):
+        self.sections.remove(section)
+        self.cells = {k: v for k, v in self.cells.items() if k[1] != section.id}
+
+    def split_section(self, section, bar):
+        """Divide a section at a bar line. The cells stay with the first part."""
+        if not 0 < bar < section.bars:
+            raise ValueError("split inside the section, on a bar line")
+        i = self.sections.index(section)
+        new = self.add_section(section.name + "′", section.bars - bar, i + 1)
+        new.code = section.code
+        section.bars = bar
+        return new
+
+    def duplicate_section(self, section):
+        i = self.sections.index(section)
+        new = self.add_section(section.name + " copy", section.bars, i + 1)
+        new.code = section.code
+        for t in self.tracks:
+            if (t.id, section.id) in self.cells:
+                self.cells[(t.id, new.id)] = self.cells[(t.id, section.id)]
+        return new
+
+    # -- time --------------------------------------------------------------
+    def section_beats(self, section):
+        return section.bars * self.beats_per_bar
+
+    def section_start(self, section):
+        beat = 0
+        for s in self.sections:
+            if s is section:
+                return beat
+            beat += self.section_beats(s)
+        raise ValueError("no such section")
+
+    @property
+    def length(self):
+        return sum(self.section_beats(s) for s in self.sections)
+
+    def audible(self, track):
+        if any(t.solo for t in self.tracks):
+            return track.solo
+        return not track.mute
+
+    def cell(self, track, section):
+        return self.cells.get((track.id, section.id), "")
+
+    def set_cell(self, track, section, code):
+        if code.strip():
+            self.cells[(track.id, section.id)] = code
+        else:
+            self.cells.pop((track.id, section.id), None)
+
+    # -- files -------------------------------------------------------------
+    def to_json(self):
+        d = asdict(self)
+        d["cells"] = [{"track": t, "section": s, "code": c} for (t, s), c in self.cells.items()]
+        d["version"] = VERSION
+        return json.dumps(d, indent=2, ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, text):
+        d = json.loads(text)
+        version = d.pop("version", None)
+        if version == 1:
+            raise ValueError("its cells are written in the earlier Python-style language, which tessera no longer runs")
+        if version != VERSION:
+            raise ValueError("not a tessera project this version can read")
+        tracks = [Track(**t) for t in d.pop("tracks")]
+        sections = [Section(**s) for s in d.pop("sections")]
+        cells = {(c["track"], c["section"]): c["code"] for c in d.pop("cells")}
+        return cls(tracks=tracks, sections=sections, cells=cells, **d)
+
+    def save(self, path):
+        Path(path).write_text(self.to_json(), encoding="utf8")
+
+    @classmethod
+    def load(cls, path):
+        return cls.from_json(Path(path).read_text(encoding="utf8"))

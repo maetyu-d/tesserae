@@ -1,0 +1,1601 @@
+"""The cell language: a small grid of instructions that playheads travel through.
+
+The notation and instructions follow boustro; the pattern functions and the
+mirror, skip and random-turn glyphs come from HELIX. A cell's playheads start at
+the beginning of its section and circulate until the section ends.
+"""
+
+import difflib
+import heapq
+import math
+import random
+import re
+from dataclasses import dataclass, field
+from fractions import Fraction
+
+MAX_WORK = 200_000       # evaluated terms in one cell, plus some for each beat of its length
+MAX_EVENTS = 20_000
+MAX_IDLE = 4096          # instructions in a row that take no time
+MAX_DEPTH = 80
+MAX_FLOWS = 32
+MAX_HEADS = 32
+MAX_PLAYS = 512          # sections one form may play
+
+SCALES = {
+    "major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10),
+    "dorian": (0, 2, 3, 5, 7, 9, 10), "phrygian": (0, 1, 3, 5, 7, 8, 10),
+    "lydian": (0, 2, 4, 6, 7, 9, 11), "mixolydian": (0, 2, 4, 5, 7, 9, 10),
+    "locrian": (0, 1, 3, 5, 6, 8, 10), "harmonicMinor": (0, 2, 3, 5, 7, 8, 11),
+    "majorPentatonic": (0, 2, 4, 7, 9), "minorPentatonic": (0, 3, 5, 7, 10),
+    "wholeTone": (0, 2, 4, 6, 8, 10), "chromatic": tuple(range(12)),
+}
+CHROMATIC = SCALES["chromatic"]
+PITCH_NAMES = ("C", "Cs", "D", "Eb", "E", "F", "Fs", "G", "Ab", "A", "Bb", "B")
+RIGHT, LEFT, UP, DOWN = (1, 0), (-1, 0), (0, -1), (0, 1)
+ARROWS = {">": RIGHT, "<": LEFT, "^": UP, "v": DOWN}
+DIRECTIONS = {"right": RIGHT, "left": LEFT, "up": UP, "down": DOWN}
+GLYPHS = {".", "@", "/", "\\", "#", "?"}
+TURNS = {"L": "anticlockwise", "R": "clockwise", "U": "back"}      # cells that turn the playhead from its own heading
+RELATIVE = {"ahead": lambda dx, dy: (dx, dy), "back": lambda dx, dy: (-dx, -dy),
+            "clockwise": lambda dx, dy: (-dy, dx), "anticlockwise": lambda dx, dy: (dy, -dx)}
+
+
+class CellError(Exception):
+    def __init__(self, message, source="cell", line=None, cell=None):
+        super().__init__(message)
+        self.message, self.source, self.line = message, source, line
+        self.cell = cell       # (column, row) in the cell's grid, when known
+
+    def __str__(self):
+        where = self.source + (f", line {self.line}" if self.line else "")
+        return f"{where}: {self.message}"
+
+
+class Problem(Exception):
+    """A mistake in the code, before its place is known."""
+
+
+@dataclass
+class Event:
+    beat: float            # from the start of the cell
+    hold: float            # beats the gate stays open
+    pitch: object          # MIDI number, or None for the instrument's own pitch
+    controls: dict = field(default_factory=dict)
+
+
+@dataclass
+class Result:
+    events: list = field(default_factory=list)
+    error: object = None   # CellError
+    stale: bool = False    # events are from the last version that worked
+    gains: list = field(default_factory=list)   # (beat, target dB, beats to get there)
+    plays: list = field(default_factory=list)   # a form's sections: (beat, name, beats, only, mute, semitones)
+    tempos: list = field(default_factory=list)  # a form's tempo changes: (beat, bpm, beats to get there)
+    section_tempo: tuple = None                 # (bpm, beats to get there) asked for by a section's code
+    rate: object = 1                            # this cell's own tempo, as a multiple of the song's
+    # Timed instructions: (beat, until, head, start and end in the text, column, row).
+    trace: list = field(default_factory=list)
+
+
+@dataclass
+class Context:
+    length: int                # beats in this cell
+    beats_per_bar: int = 4
+    tempo: float = 120.0
+    section: int = 0
+    section_name: str = ""
+    track: int = 0
+    track_name: str = ""
+    seed: int = 1
+    key: str = ""              # names this cell for chance, so moving it keeps its draws
+    pitched: bool = True
+    gated: bool = True
+    params: dict = None        # the instrument's controls, or None to accept any
+    visit: int = 0             # how many times the form has played this section before
+    sections: dict = None      # for the form: the sections it can play, name -> beats
+
+
+# -- values ---------------------------------------------------------------------
+
+class Pitch:
+    """A named note such as D3: a fixed pitch whatever scale is set. Holds a MIDI number."""
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __eq__(self, other):
+        return isinstance(other, Pitch) and other.value == self.value
+
+    def __hash__(self):
+        return hash(("pitch", self.value))
+
+    def __repr__(self):
+        v = self.value
+        return f"{PITCH_NAMES[v % 12]}{v // 12 - 1}" if isinstance(v, int) else f"pitch {float(v):g}"
+
+
+class Symbol(str):
+    pass
+
+
+class Blank:
+    """`_`, a rest inside a phrase."""
+
+
+BLANK = Blank()
+
+
+@dataclass
+class Items:
+    """A list that carries settings, as in [2, 7, hold: 1]."""
+    values: list
+    named: dict
+
+
+@dataclass
+class Quote:
+    instruction: tuple
+    env: dict
+
+
+@dataclass
+class Address:
+    x: int
+    y: int
+
+
+@dataclass
+class Phrase:
+    notes: list            # dicts: beat, degree, step, hold, hits, controls, semitones
+    length: Fraction
+    column: Fraction
+
+
+def describe(v):
+    if isinstance(v, Pitch):
+        return f"the note {v!r}"
+    if isinstance(v, Symbol):
+        return "\\" + v
+    if isinstance(v, (int, float)):
+        return str(int(v) if isinstance(v, int) else round(v, 6))
+    if isinstance(v, Fraction):
+        return str(v)
+    return {list: "a list", Items: "a list with settings", Quote: "an instruction in { }", Address: "a cell",
+            Phrase: "a phrase", Blank: "_"}.get(type(v), "nothing")
+
+
+def is_number(v):
+    return isinstance(v, (int, float, Fraction))
+
+
+def number(v, what="this"):
+    if not is_number(v):
+        raise Problem(f"{what} needs a number, not {describe(v)}")
+    return v
+
+
+def tidy_number(v):
+    """Keep numbers small enough to compute with: whole, exact ratio or decimal."""
+    if isinstance(v, Fraction):
+        if v.denominator == 1:
+            v = v.numerator
+        elif v.denominator.bit_length() > 48 or v.numerator.bit_length() > 62:
+            v = float(v)
+    if isinstance(v, int) and v.bit_length() > 63:
+        raise Problem("a number grew too large")
+    if isinstance(v, float) and not math.isfinite(v):
+        raise Problem("a number grew too large")
+    return v
+
+
+def whole(v, what="this"):
+    number(v, what)
+    if v != int(v):
+        raise Problem(f"{what} needs a whole number, not {describe(v)}")
+    return int(v)
+
+
+def beats(v, what, zero=False):
+    number(v, what)
+    v = Fraction(v).limit_denominator(9600) if isinstance(v, float) else Fraction(v)
+    if v < 0 or (v == 0 and not zero):
+        raise Problem(f"{what} must be longer than zero")
+    return v
+
+
+def direction(v, heading):
+    """An absolute direction, or a turn from the way the playhead is heading."""
+    if isinstance(v, Symbol) and v in DIRECTIONS:
+        return DIRECTIONS[v]
+    if isinstance(v, Symbol) and v in RELATIVE:
+        return RELATIVE[v](*heading)
+    raise Problem("a direction is \\right, \\left, \\up or \\down, or a turn: \\clockwise, \\anticlockwise, "
+                  f"\\back or \\ahead; not {describe(v)}")
+
+
+NOTE_NAME = re.compile(r"^([A-G])([sb]?)(\d)$")
+SEMITONE = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
+
+
+def note_name(name):
+    m = NOTE_NAME.match(name)
+    if not m:
+        return None
+    letter, mark, octave = m.groups()
+    return Pitch(SEMITONE[letter] + {"s": 1, "b": -1, "": 0}[mark] + 12 * (int(octave) + 1))
+
+
+# -- reading ----------------------------------------------------------------------
+
+TOKEN = re.compile(r"""\s*(?:(?P<num>0x[0-9a-fA-F]+|\d+\.\d+|\.\d+|\d+)|(?P<sym>\\[A-Za-z_]\w*)|(?P<name>[A-Za-z_]\w*)
+    |(?P<op>&&|\|\||==|!=|<=|>=|<<|>>|[-+*/%<>=!~&|^?:.,()\[\]{}@#\\]))""", re.X)
+LEVELS = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, "<=": 7, ">": 7, ">=": 7,
+          "<<": 8, ">>": 8, "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
+OPEN, CLOSE = "([{", ")]}"
+
+
+class Parser:
+    def __init__(self, text):
+        self.toks, pos = [], 0
+        while text[pos:].strip():
+            m = TOKEN.match(text, pos)
+            if not m:
+                raise Problem(f"'{text[pos:].strip()[0]}' does not belong here")
+            self.toks.append((m.lastgroup, m.group(m.lastgroup)))
+            pos = m.end()
+        self.i = 0
+
+    def peek(self, k=0):
+        return self.toks[self.i + k] if self.i + k < len(self.toks) else ("end", "")
+
+    def next(self):
+        tok = self.peek()
+        self.i += 1
+        return tok
+
+    def accept(self, text):
+        if self.peek() == ("op", text):
+            self.i += 1
+            return True
+        return False
+
+    def expect(self, text):
+        if not self.accept(text):
+            got = self.peek()[1]
+            if not got:
+                raise Problem("a bracket is left open" if text in ",)]}" else f"'{text}' is missing at the end")
+            raise Problem(f"expected '{text}' before '{got}'")
+
+    def done(self):
+        if self.peek()[0] != "end":
+            raise Problem(f"'{self.peek()[1]}' is left over; put | between cells")
+
+    def instruction(self):
+        kind, text = self.peek()
+        if kind == "end" or text == "}":
+            return None                       # an empty cell, or { }
+        ends = self.peek(1)[1] in ("", "}")
+        if text in GLYPHS and kind == "op" and ends:
+            self.next()
+            return ("glyph", text) if text != "." else None
+        if text in ARROWS and ends:
+            self.next()
+            return ("turn", ARROWS[text])
+        if text in TURNS and kind == "name" and ends:
+            self.next()
+            return ("glyph", text)
+        if kind == "name" and self.peek(1) == ("op", "="):
+            self.i += 2
+            return ("assign", text, self.expression())
+        return ("do", self.expression())
+
+    def expression(self, level=0):
+        left = self.unary()
+        while True:
+            kind, op = self.peek()
+            if kind == "op" and LEVELS.get(op, 0) > level:
+                self.next()
+                left = ("bin", op, left, self.expression(LEVELS[op]))
+            elif level == 0 and self.accept("?"):
+                yes = self.expression()
+                self.expect(":")
+                return ("pick", left, yes, self.expression())
+            else:
+                return left
+
+    def unary(self):
+        kind, op = self.peek()
+        if kind == "op" and op in "-!~+":
+            self.next()
+            return ("un", op, self.unary())
+        node = self.primary()
+        while True:
+            if self.accept("["):
+                node = ("index", node, self.expression())
+                self.expect("]")
+            elif self.accept("."):
+                kind, name = self.next()
+                if kind != "name":
+                    raise Problem("a name should follow the dot")
+                if node == ("name", "world") and name == "cell":
+                    node = ("name", "cell")
+                    continue
+                self.expect("(")
+                node = ("method", node, name, *self.arguments(")"))
+            elif node[0] == "name" and self.accept("("):
+                node = ("call", node[1], *self.arguments(")"))
+            else:
+                return node
+
+    def primary(self):
+        kind, text = self.next()
+        if kind == "num":
+            return ("lit", int(text, 16) if text.startswith("0x") else tidy_number(Fraction(text)))
+        if kind == "sym":
+            return ("lit", Symbol(text[1:]))
+        if kind == "name":
+            return ("lit", BLANK) if text == "_" else ("name", text)
+        if text == "(":
+            node = self.expression()
+            self.expect(")")
+            return node
+        if text == "[":
+            return ("list", *self.arguments("]"))
+        if text == "{":
+            node = self.instruction()
+            self.expect("}")
+            return ("quote", node)
+        raise Problem(f"'{text}' does not belong here" if text else "something is missing at the end")
+
+    def arguments(self, close):
+        args, named = [], {}
+        if self.accept(close):
+            return args, named
+        while True:
+            if self.peek()[0] == "name" and self.peek(1) == ("op", ":"):
+                key = self.next()[1]
+                self.next()
+                if key in named:
+                    raise Problem(f"'{key}:' is given twice")
+                named[key] = self.expression()
+            elif named:
+                raise Problem("plain values come before named settings")
+            else:
+                args.append(self.expression())
+            if self.accept(close):
+                return args, named
+            self.expect(",")
+
+
+def logical_lines(code):
+    """(line number, start, text) with comments blanked; open brackets join lines."""
+    clean = re.sub(r"//[^\n]*", lambda m: " " * len(m.group()), code)
+    out, depth, start, first, line = [], 0, 0, 1, 1
+    for i, c in enumerate(clean + "\n"):
+        if c in OPEN:
+            depth += 1
+        elif c in CLOSE:
+            depth = max(0, depth - 1)
+        elif c == "\n":
+            if depth == 0 or i >= len(clean):
+                if clean[start:i].strip():
+                    out.append((first, start, clean[start:i]))
+                start, first = i + 1, line + 1
+            line += 1
+    return out
+
+
+def split_cells(text):
+    """[(offset, source)] between top-level single bars."""
+    cells, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        c = text[i]
+        if c in OPEN:
+            depth += 1
+        elif c in CLOSE:
+            depth -= 1
+        elif c == "|" and depth <= 0:
+            if text[i:i + 2] == "||":
+                i += 2
+                continue
+            cells.append((start, text[start:i]))
+            start = i + 1
+        i += 1
+    cells.append((start, text[start:]))
+    if len(cells) > 1 and not cells[-1][1].strip():
+        cells.pop()
+    return cells
+
+
+DEF = re.compile(r"\s*def\s+([A-Za-z_]\w*)\s*(\(([^()]*)\))?\s*(=|(?=\{))")
+HEAD = re.compile(r"\s*head\s+(\d+)\s+(\d+)\s*([<>^v]?)\s*$")
+LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:(?!:)")
+
+
+@dataclass
+class Slot:
+    instruction: object
+    line: int
+    start: int
+    end: int
+    source: str = "cell"
+    x: int = None          # column and row in the cell's grid
+    y: int = None
+
+
+EMPTY = Slot(None, None, 0, 0)
+
+
+@dataclass
+class Program:
+    defs: dict = field(default_factory=dict)       # name -> (params or None, node, label, line)
+    rows: list = field(default_factory=list)
+    heads: list = field(default_factory=list)
+    places: dict = field(default_factory=dict)
+
+
+def read_cell(text):
+    p = Parser(text)
+    node = p.instruction()
+    p.done()
+    return node
+
+
+def read(code, label):
+    prog = Program()
+    for line, start, text in logical_lines(code):
+        try:
+            m = DEF.match(text)
+            if m:
+                name, params = m.group(1), m.group(3)
+                if name in RESERVED or note_name(name):
+                    raise Problem(f"'{name}' already means something")
+                names = None
+                if m.group(2):
+                    names = [p.strip() for p in params.split(",") if p.strip()]
+                    for p in names:
+                        if not p.isidentifier() or p in RESERVED or note_name(p):
+                            raise Problem(f"'{p}' cannot name a blank in '{name}'")
+                p = Parser(text[m.end():])
+                node = p.expression()
+                p.done()
+                prog.defs[name] = (names, node, label, line)
+                continue
+            if re.match(r"\s*def\b", text):
+                raise Problem("write def name = value, or def name(a, b) { instruction }")
+            m = HEAD.match(text)
+            if m:
+                prog.heads.append((int(m.group(1)), int(m.group(2)), ARROWS[m.group(3) or ">"], line))
+                continue
+            row = []
+            for offset, cell in split_cells(text):
+                m = LABEL.match(cell)
+                if m:
+                    if m.group(1) in RESERVED or m.group(1) in prog.places:
+                        raise Problem(f"'{m.group(1)}' is already taken")
+                    prog.places[m.group(1)] = (len(row), len(prog.rows))
+                    offset, cell = offset + m.end(), cell[m.end():]
+                lead = len(cell) - len(cell.lstrip())
+                at = line + text[:offset + lead].count("\n")
+                try:
+                    instruction = read_cell(cell)
+                except Problem as e:
+                    raise CellError(str(e), label, at, (len(row), len(prog.rows)))
+                row.append(Slot(instruction, at, start + offset + lead,
+                                start + offset + len(cell.rstrip()), label, len(row), len(prog.rows)))
+            prog.rows.append(row)
+        except Problem as e:
+            raise CellError(str(e), label, line)
+        except RecursionError:
+            raise CellError("brackets are nested too deeply", label, line)
+    return prog
+
+
+def tidy(code):
+    """Line up the columns of the grid rows. Other lines are left alone."""
+    lines = code.split("\n")
+    rows = {}
+    for number, _, text in logical_lines(code):
+        raw = lines[number - 1]
+        if "\n" in text or "//" in raw or DEF.match(text) or HEAD.match(text):
+            continue
+        rows[number - 1] = [c.strip() for _, c in split_cells(raw)]
+    widths = {}
+    for cells in rows.values():
+        for i, c in enumerate(cells):
+            widths[i] = max(widths.get(i, 1), len(c))
+    for i, cells in rows.items():
+        lines[i] = " | ".join(c.ljust(widths[k]) for k, c in enumerate(cells)).rstrip()
+    return "\n".join(lines)
+
+
+# -- the grid as rows of text, for an editor ------------------------------------------
+
+def grid_rows(code):
+    """[(first line, last line, [cell text])] for the lines that are grid rows; lines count from 0."""
+    rows = []
+    for number, _, text in logical_lines(code):
+        if DEF.match(text) or HEAD.match(text) or re.match(r"\s*def\b", text):
+            continue
+        cells = [re.sub(r"\s+", " ", c).strip() for _, c in split_cells(text)]
+        rows.append((number - 1, number - 1 + text.count("\n"), ["" if c == "." else c for c in cells]))
+    return rows
+
+
+def layout(code):
+    """(rows of cell text, playhead starts as (column, row, arrow)). No `head` line means one at 0 0."""
+    heads = [(int(m.group(1)), int(m.group(2)), m.group(3) or ">")
+             for m in (HEAD.match(text) for _, _, text in logical_lines(code)) if m]
+    return [cells for _, _, cells in grid_rows(code)], heads or [(0, 0, ">")]
+
+
+def format_rows(rows):
+    """Rows of cell text as aligned lines. Empty cells become dots, so the grid keeps its shape."""
+    rows = [[c.strip() for c in row] for row in rows]
+    rows = [["" if c == "." else c for c in row] for row in rows]
+    widths = {}
+    for row in rows:
+        for i, c in enumerate(row):
+            widths[i] = max(widths.get(i, 1), len(c))
+    return [" | ".join((c or ".").ljust(widths[i]) for i, c in enumerate(row or [""])).rstrip() for row in rows]
+
+
+def with_rows(code, rows):
+    """The code with its grid rows replaced. Defs, head lines and comments stay where they are."""
+    lines, new = code.split("\n"), format_rows(rows)
+    spans = {first: (last, k) for k, (first, last, _) in enumerate(grid_rows(code))}
+    out, i, after = [], 0, None
+    while i < len(lines):
+        if i in spans:
+            last, k = spans[i]
+            if k < len(new):
+                comment = re.search(r"//.*$", lines[i])
+                out.append(new[k] + ("  " + comment.group() if comment else ""))
+                after = len(out)
+            i = last + 1
+        else:
+            out.append(lines[i])
+            i += 1
+    if after is None:       # no rows yet: put them under any opening comments and head lines
+        after = 0
+        for i, line in enumerate(out):
+            if line.lstrip().startswith("//") or HEAD.match(line):
+                after = i + 1
+            elif line.strip():
+                break
+        if not any(line.strip() for line in out):
+            out = []
+    out[after:after] = new[len(spans):]
+    return "\n".join(out)
+
+
+def with_heads(code, heads):
+    """The code with its `head` lines replaced by these (column, row, arrow) starts."""
+    old = code.split("\n")
+    is_head = [bool(HEAD.match(re.sub(r"//.*$", "", line))) for line in old]
+    lines = [line for line, head in zip(old, is_head) if not head]
+    at = is_head.index(True) - sum(is_head[:is_head.index(True)]) if any(is_head) else 0
+    heads = [] if list(heads) == [(0, 0, ">")] else heads
+    lines[at:at] = [f"head {x} {y}" + (f" {d}" if d != ">" else "") for x, y, d in heads]
+    return "\n".join(lines)
+
+
+# -- running ----------------------------------------------------------------------
+
+class Head:
+    def __init__(self, ident, x, y, d, seed):
+        self.id, self.x, self.y, self.d = ident, x, y, d
+        self.time = Fraction(0)
+        self.vars, self.defaults = {}, {}
+        self.step, self.hold = Fraction(1, 4), None
+        self.scale = (SCALES["major"], 60)
+        self.depth, self.moved = 0, False
+        self.walks, self.seen = {}, set()
+        self.semitones = 0
+        self.notes = self.steps = self.idle = 0
+        self.muted = self.stopped = False
+        self.deadline, self.flows = None, []
+        self.rng = random.Random(f"{seed}/{ident}")
+        self.slot = EMPTY
+
+
+INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo"}
+VALUES = {"visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
+          "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
+FUNCTIONS = {}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk"}
+
+
+def function(name, low, high=None):
+    def add(f):
+        FUNCTIONS[name] = (f, low, low if high is None else high)
+        RESERVED.add(name)
+        return f
+    return add
+
+
+MANY = 1024
+
+
+@function("rand", 1)
+def _rand(h, count):
+    count = whole(count, "rand")
+    if count < 1:
+        raise Problem("rand needs a number above zero")
+    return h.rng.randrange(count)
+
+
+@function("chance", 1)
+def _chance(h, percent):
+    return int(h.rng.random() * 100 < number(percent, "chance"))
+
+
+@function("choose", 1)
+def _choose(h, items):
+    if not isinstance(items, list) or not items:
+        raise Problem("choose needs a list")
+    return items[h.rng.randrange(len(items))]
+
+
+@function("pick", 1, MANY)
+def _pick(h, *items):
+    return items[h.rng.randrange(len(items))]
+
+
+@function("seq", 2, MANY)
+def _seq(h, i, *items):
+    if len(items) == 1 and isinstance(items[0], list):
+        items = items[0]
+    if not items:
+        raise Problem("seq needs values to step through")
+    return items[math.floor(number(i, "seq")) % len(items)]
+
+
+@function("euclid", 2, 3)
+def _euclid(h, hits, size, i=None):
+    hits, size = whole(hits, "euclid"), whole(size, "euclid")
+    if not 1 <= size <= 256:
+        raise Problem("euclid takes 1 to 256 steps")
+    hits = max(0, min(hits, size))
+    if i is None:
+        return [int(k * hits % size < hits) for k in range(size)]
+    return int(whole(i, "euclid") % size * hits % size < hits)
+
+
+@function("every", 2)
+def _every(h, size, i):
+    size = whole(size, "every")
+    return int(size >= 1 and whole(i, "every") % size == 0)
+
+
+@function("bit", 2)
+def _bit(h, value, i):
+    i = whole(i, "bit")
+    return whole(value, "bit") >> i & 1 if 0 <= i < 64 else 0
+
+
+@function("rot", 3)
+def _rot(h, value, by, width):
+    width = max(1, min(whole(width, "rot"), 32))
+    value, by = whole(value, "rot") & (1 << width) - 1, whole(by, "rot") % width
+    return (value << by | value >> (width - by)) & (1 << width) - 1
+
+
+@function("min", 2, MANY)
+def _min(h, *v):
+    return min(number(a, "min") for a in v)
+
+
+@function("max", 2, MANY)
+def _max(h, *v):
+    return max(number(a, "max") for a in v)
+
+
+@function("abs", 1)
+def _abs(h, v):
+    return abs(number(v, "abs"))
+
+
+@function("floor", 1)
+def _floor(h, v):
+    return math.floor(number(v, "floor"))
+
+
+@function("sin", 1)
+def _sin(h, v):
+    return math.sin(number(v, "sin"))
+
+
+@function("clamp", 3)
+def _clamp(h, v, low, high):
+    return min(max(number(v, "clamp"), number(low, "clamp")), number(high, "clamp"))
+
+
+@function("wrap", 3)
+def _wrap(h, v, low, high):
+    v, low, high = (whole(a, "wrap") for a in (v, low, high))
+    return low if high < low else low + (v - low) % (high - low + 1)
+
+
+@function("fold", 3)
+def _fold(h, v, low, high):
+    v, low, high = (whole(a, "fold") for a in (v, low, high))
+    return low if high <= low else low + _bounce(h, v - low, high - low + 1)
+
+
+@function("bounce", 2)
+def _bounce(h, i, size):
+    i, size = whole(i, "bounce"), whole(size, "bounce")
+    if size < 2:
+        return 0
+    i %= 2 * size - 2
+    return min(i, 2 * size - 2 - i)
+
+
+@function("ramp", 4)
+def _ramp(h, i, size, a, b):
+    i, size = whole(i, "ramp"), whole(size, "ramp")
+    number(a, "ramp"), number(b, "ramp")
+    return a if size < 2 else a + (b - a) * Fraction(i % size, size - 1)
+
+
+def arithmetic(op, a, b):
+    if isinstance(a, list) or isinstance(b, list):
+        if isinstance(a, list) and isinstance(b, list):
+            raise Problem(f"'{op}' cannot join two lists")
+        return [arithmetic(op, i, b) if a is not None and isinstance(a, list) else arithmetic(op, a, i)
+                for i in flat(a if isinstance(a, list) else b)]
+    if isinstance(a, Pitch) or isinstance(b, Pitch):
+        both = isinstance(a, Pitch) and isinstance(b, Pitch)
+        av, bv = (v.value if isinstance(v, Pitch) else v for v in (a, b))
+        if both and op in ("-", "==", "!=", "<", "<=", ">", ">="):
+            return arithmetic(op, av, bv)             # an interval, or a comparison
+        if not both and (op == "+" or op == "-" and isinstance(a, Pitch)):
+            return Pitch(tidy_number(arithmetic(op, av, bv)))   # a note moved by semitones is still a note
+        raise Problem(f"'{op}' does not work on a note name here; move one by semitones, as in D3 + 7")
+    if op in ("==", "!=") and isinstance(a, Symbol) and isinstance(b, Symbol):
+        return int((a == b) == (op == "=="))
+    number(a, f"'{op}'"), number(b, f"'{op}'")
+    if op in ("&", "|", "^", "<<", ">>"):
+        a, b = whole(a, f"'{op}'"), whole(b, f"'{op}'")
+        if op in ("<<", ">>") and not 0 <= b < 64:
+            raise Problem("a shift goes from 0 to 63 places")
+        return {"&": lambda: a & b, "|": lambda: a | b, "^": lambda: a ^ b,
+                "<<": lambda: a << b, ">>": lambda: a >> b}[op]()
+    if op in ("/", "%"):
+        if b == 0:
+            raise Problem("division by zero")
+        if op == "/":
+            return a / b if isinstance(a, float) or isinstance(b, float) else Fraction(a) / Fraction(b)
+        return a % b
+    return {"+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b, "==": lambda: int(a == b),
+            "!=": lambda: int(a != b), "<": lambda: int(a < b), "<=": lambda: int(a <= b),
+            ">": lambda: int(a > b), ">=": lambda: int(a >= b)}[op]()
+
+
+def flat(items):
+    for i in items:
+        if isinstance(i, (list, Items)):
+            raise Problem("a list inside a list does not work here")
+    return items
+
+
+class Machine:
+    def __init__(self, ctx, header, program, defs):
+        self.ctx, self.header, self.defs = ctx, header, defs
+        self.width = max((len(r) for r in program.rows), default=0)
+        self.height = len(program.rows)
+        self.grid = [list(r) + [EMPTY] * (self.width - len(r)) for r in program.rows]
+        self.places = program.places
+        self.out = Result()
+        self.work = self.depth = 0
+        self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
+        self.where, self.spot = ("cell", None), None
+        self.queue = []
+        self.seed = f"{ctx.seed}/{ctx.key or (ctx.track, ctx.section)}"
+        self.length = Fraction(ctx.length)
+        self.tempo_now = ctx.tempo
+        self.heads = []
+        for i, (x, y, d, line) in enumerate(program.heads or [(0, 0, RIGHT, None)]):
+            if self.grid and not (x < self.width and y < self.height):
+                raise CellError(f"head {x} {y} is outside the grid ({self.width} by {self.height})", "cell", line)
+            self.heads.append(Head(i, x, y, d, self.seed))
+
+    # -- the run ------------------------------------------------------------------
+    def run(self):
+        queue = self.queue
+        for h in list(self.heads):
+            for slot in self.header:
+                self.enter(h, slot)
+                for _ in self.perform(slot.instruction, h, {}):
+                    pass
+            if self.grid:
+                heapq.heappush(queue, (h.time, h.id, h, self.travel(h)))
+        while queue:
+            _, ident, h, journey = heapq.heappop(queue)
+            if next(journey, None) is not None and h.time < self.length:
+                heapq.heappush(queue, (h.time, ident, h, journey))
+        rate = self.out.rate
+        if rate != 1:       # the cell ran at its own tempo: put its times back on the song's beats
+            for e in self.out.events:
+                e.beat, e.hold = e.beat / rate, e.hold / rate
+            self.out.gains = [(at / float(rate), to, length / float(rate)) for at, to, length in self.out.gains]
+            self.out.trace = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.trace]
+        self.out.events.sort(key=lambda e: e.beat)
+        self.out.gains.sort(key=lambda g: g[0])
+        return self.out
+
+    def enter(self, h, slot):
+        h.slot, self.where, self.spot = slot, (slot.source, slot.line), slot
+
+    def travel(self, h):
+        while not h.stopped:
+            yield from self.visit(h)
+
+    def visit(self, h):
+        slot = self.grid[h.y][h.x]
+        if slot.line is not None:
+            self.enter(h, slot)
+        h.idle += 1
+        h.seen.add((h.x, h.y))
+        if h.idle > MAX_IDLE:
+            rows, columns = {y for _, y in h.seen}, {x for x, _ in h.seen}
+            where = (f" row {min(rows)}" if len(rows) == 1 and self.height > 1
+                     else f" column {min(columns)}" if len(columns) == 1 and self.width > 1 else "")
+            raise Problem(f"a playhead goes round{where} without playing or resting; give its path a note or rest"
+                          + (", or turn it towards one" if where else ""))
+        h.moved = False
+        if slot.instruction is not None:
+            yield from self.perform(slot.instruction, h, {})
+        if not h.moved:
+            self.move(h)
+
+    def move(self, h, by=1):
+        h.x, h.y = (h.x + h.d[0] * by) % self.width, (h.y + h.d[1] * by) % self.height
+
+    def pass_time(self, h, duration):
+        """Move a playhead's clock on, stopping at the end of the flow it is in."""
+        until = h.time + duration
+        if h.deadline is not None:
+            until = min(until, h.deadline)
+        self.out.trace.append((float(h.time), float(until), h.id, h.slot.start, h.slot.end, h.slot.x, h.slot.y))
+        h.time, h.idle = until, 0
+        h.seen.clear()
+        h.steps += 1
+        yield True
+        self.where, self.spot = (h.slot.source, h.slot.line), h.slot
+
+    # -- instructions ---------------------------------------------------------------
+    def perform(self, ins, h, env):
+        kind = ins[0] if ins else None
+        if kind is None:
+            return
+        elif kind == "turn":
+            h.d = ins[1]
+        elif kind == "assign":
+            name = ins[1]
+            if name in RESERVED or name in self.defs or name in self.places or note_name(name):
+                raise Problem(f"'{name}' already means something; choose another name")
+            h.vars[name] = self.value(ins[2], h, env)
+        elif kind == "glyph":
+            self.glyph(ins[1], h)
+        else:
+            node = ins[1]
+            if node[0] == "call" and node[1] in INSTRUCTIONS:
+                yield from getattr(self, "do_" + node[1])(h, env, node[2], node[3])
+            elif node[0] == "method":
+                self.rewrite(node, h, env)
+            elif (self.ctx.sections and node[0] in ("name", "call") and node[1] in self.ctx.sections
+                  and node[1] not in env and node[1] not in h.vars and node[1] not in self.defs):
+                yield from self.do_section(h, env, node[1], *(node[2:] if node[0] == "call" else ([], {})))
+            else:
+                v = self.value(node, h, env)
+                if isinstance(v, Phrase):
+                    raise Problem("this cell names a phrase; put play( ) around it")
+                if not isinstance(v, Quote):
+                    raise Problem(f"this cell gives {describe(v)} but does nothing with it; try note( )")
+                h.depth += 1        # counted for each playhead: one may pause here while others run
+                if h.depth > MAX_DEPTH:
+                    raise Problem("a def uses itself")
+                yield from self.perform(v.instruction, h, v.env)
+                h.depth -= 1
+
+    def glyph(self, g, h):
+        dx, dy = h.d
+        if g == "@":
+            self.halt(h)
+        elif g == "/":
+            h.d = (-dy, -dx)
+        elif g == "\\":
+            h.d = (dy, dx)
+        elif g == "?":
+            h.d = h.rng.choice((RIGHT, LEFT, UP, DOWN))
+        elif g in TURNS:
+            h.d = RELATIVE[TURNS[g]](dx, dy)
+        elif g == "#":
+            self.move(h, 2)
+            h.moved = True
+
+    def halt(self, h):
+        if h.deadline is not None:
+            h.time = h.deadline
+        else:
+            h.stopped = True
+
+    def take(self, h, env, args, named, names, needed=0):
+        """Evaluate arguments into {name: value}; the rest of `named` stays separate."""
+        if len(args) > len(names):
+            raise Problem(f"too many values; it takes {len(names) or 'none'}")
+        got = {}
+        for name, node in zip(names, args):
+            got[name] = self.value(node, h, env)
+        extra = {}
+        for name, node in named.items():
+            if name in got:
+                raise Problem(f"'{name}' is given twice")
+            (got if name in names else extra)[name] = self.value(node, h, env)
+        for name in names[:needed]:
+            if name not in got:
+                raise Problem(f"it needs a value for '{name}'")
+        return got, extra
+
+    def only(self, h, env, args, named, names, needed=0):
+        got, extra = self.take(h, env, args, named, names, needed)
+        if extra:
+            raise Problem(f"there is no setting '{next(iter(extra))}' here")
+        return got
+
+    def check_controls(self, controls):
+        for k, v in controls.items():
+            if self.ctx.params is not None and k not in self.ctx.params:
+                known = ", ".join(sorted(self.ctx.params)) or "none"
+                raise Problem(f"{self.ctx.track_name or 'this instrument'} has no control '{k}' (it has: {known})")
+            for one in flat(v) if isinstance(v, list) else [v]:
+                number(one, k)
+            if isinstance(v, list) and not v:
+                raise Problem(f"{k} has an empty list")
+        return controls
+
+    def midi(self, h, degree):
+        if degree is None or not self.ctx.pitched:
+            return None
+        steps, root = h.scale
+        fixed = isinstance(degree, Pitch) or steps == CHROMATIC
+        if isinstance(degree, Pitch):
+            pitch = degree.value
+        elif steps == CHROMATIC:
+            pitch = root + number(degree, "a pitch")       # semitones can be fractions
+        else:
+            octave, i = divmod(whole(number(degree, "a pitch"), "a scale step"), len(steps))
+            pitch = root + 12 * octave + steps[i]
+        pitch = float(pitch) + h.semitones
+        if not 0 <= pitch <= 127:
+            raise Problem(f"that is pitch {pitch:g}, outside 0 to 127" + (
+                "" if fixed else "; numbers count steps of the scale, so for piano-key numbers write scale(\\midi) first"))
+        return int(pitch) if pitch == int(pitch) else pitch
+
+    def sound(self, h, onset, degree, step, hold, hits, controls, semitones=0):
+        """Strokes of one note or chord, evenly dividing its step."""
+        if h.muted:
+            return
+        end = self.length if h.deadline is None else min(self.length, h.deadline)
+        stroke = step / hits
+        h.semitones += semitones
+        pitches = [self.midi(h, d) for d in (flat(degree) if isinstance(degree, list) else [degree])]
+        h.semitones -= semitones
+        merged = {**h.defaults, **controls}
+        for k in range(hits):
+            at = onset + k * stroke
+            if at >= end:
+                break
+            values = {c: float(v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
+            for p in pitches:
+                if len(self.out.events) >= MAX_EVENTS:
+                    raise Problem(f"more than {MAX_EVENTS} notes in one cell")
+                self.out.events.append(Event(float(at), float(stroke if hold is None else hold), p, values))
+
+    def timing(self, h, got):
+        step = beats(got["step"], "step") if "step" in got else h.step
+        hold = beats(got["hold"], "hold", zero=True) if "hold" in got else h.hold
+        hits = whole(got.get("hits", 1), "hits")
+        if not 1 <= hits <= 256:
+            raise Problem("hits goes from 1 to 256")
+        return step, hold, hits
+
+    def strike(self, h, degree, got, extra, advance=True):
+        step, hold, hits = self.timing(h, got)
+        self.sound(h, h.time, degree, step, hold, hits, self.check_controls(extra))
+        if not h.muted:
+            h.notes += 1
+        if advance:
+            yield from self.pass_time(h, step)
+
+    def do_note(self, h, env, args, named, advance=True):
+        got, extra = self.take(h, env, args, named, ["degree", "step", "hold", "hits"])
+        if len(args) > 1:
+            raise Problem("a note takes one pitch; put a chord in [ ] and name the rest, as in step: 1/2")
+        yield from self.strike(h, got.get("degree"), got, extra, advance)
+
+    def do_emit(self, h, env, args, named):
+        yield from self.do_note(h, env, args, named, advance=False)
+
+    def do_chord(self, h, env, args, named):
+        got, extra = self.take(h, env, args, named, ["degree", "voices", "inversion", "step", "hold", "hits"], 1)
+        if h.scale[0] == CHROMATIC:
+            raise Problem("chord stacks steps of a scale; with \\midi or \\chromatic write the notes, as in note([60, 64, 67])")
+        root, voices = whole(got["degree"], "chord"), whole(got.get("voices", 3), "voices")
+        inversion = whole(got.get("inversion", 0), "inversion")
+        if not 1 <= voices <= 12 or not 0 <= inversion < voices:
+            raise Problem("a chord has 1 to 12 voices, and fewer inversions than voices")
+        size = len(h.scale[0])
+        tones = [root + 2 * i + (size if i < inversion else 0) for i in range(voices)]
+        yield from self.strike(h, tones, got, extra)
+
+    def do_rest(self, h, env, args, named):
+        got = self.only(h, env, args, named, ["beats"])
+        yield from self.pass_time(h, beats(got["beats"], "a rest") if "beats" in got else h.step)
+
+    do_wait = do_rest
+
+    def do_set(self, h, env, args, named):
+        got, extra = self.take(h, env, args, named, ["step", "hold"])
+        if args:
+            raise Problem("name each setting, as in set(step: 1/4)")
+        if "step" in got:
+            h.step = beats(got["step"], "step")
+        if "hold" in got:
+            h.hold = beats(got["hold"], "hold", zero=True)
+        if h.slot.source.split(" ")[0] in ("setup", "section") and self.ctx.params is not None:
+            # Shared code covers many sounds; each takes the settings it has.
+            extra = {k: v for k, v in extra.items() if k in self.ctx.params}
+        h.defaults.update(self.check_controls(extra))
+        return
+        yield
+
+    def do_scale(self, h, env, args, named):
+        got = self.only(h, env, args, named, ["name", "root"], 1)
+        name = got["name"]
+        root = got.get("root", Pitch(0 if name == "midi" else 60))
+        root = root.value if isinstance(root, Pitch) else number(root, "root")
+        if name == "midi":
+            steps = CHROMATIC
+        elif name == []:
+            raise Problem("a scale needs at least one step, as in scale([0, 2, 7], root: C3)")
+        elif isinstance(name, list):
+            steps = tuple(whole(s, "a scale") for s in flat(name))
+        elif isinstance(name, Symbol) and name in SCALES:
+            steps = SCALES[name]
+        else:
+            raise Problem(f"no scale {describe(name)}; there is \\midi, \\" + ", \\".join(SCALES))
+        h.scale = (steps, root)
+        return
+        yield
+
+    def do_section(self, h, env, name, args, named):
+        """In the form: play a section from here, for its length or for `bars`."""
+        got = self.only(h, env, args, named, ["bars", "only", "mute", "transpose"])
+        length = Fraction(self.ctx.sections[name])
+        if "bars" in got:
+            length = beats(got["bars"], "a section") * self.ctx.beats_per_bar
+
+        def tracks(key):
+            v = got.get(key)
+            v = [v] if isinstance(v, Symbol) else v
+            if v is not None and not (isinstance(v, list) and all(isinstance(i, Symbol) for i in v)):
+                raise Problem(f"{key}: takes track names, as in {key}: [\\kick, \\hat]")
+            return None if v is None else tuple(str(i) for i in v)
+        semitones = whole(got.get("transpose", 0), "transpose")
+        if len(self.out.plays) >= MAX_PLAYS:
+            raise Problem(f"the form plays more than {MAX_PLAYS} sections")
+        length = min(length, self.length - h.time)
+        self.out.plays.append((h.time, name, length, tracks("only"), tracks("mute"), semitones))
+        h.notes += 1
+        yield from self.pass_time(h, length)
+
+    def do_tempo(self, h, env, args, named):
+        """The song's tempo from the form or a section's code; a track's or cell's own tempo elsewhere."""
+        got = self.only(h, env, args, named, ["to", "beats"], 1)
+        bpm = number(got["to"], "tempo")
+        if not 10 <= bpm <= 1000:
+            raise Problem("tempo counts beats a minute, from 10 to 1000")
+        glide = beats(got["beats"], "a tempo change") if "beats" in got else 0
+        source = self.where[0]
+        if self.ctx.sections is not None:
+            if source == "form":
+                self.out.tempos.append((h.time, float(bpm), glide))
+                self.tempo_now = bpm
+        elif source.startswith("section "):
+            self.out.section_tempo = (float(bpm), glide)
+        elif source == "setup":
+            raise Problem("the project's tempo is set in the toolbar; tempo( ) goes in the form, a section, a track or a cell")
+        else:
+            if glide:
+                raise Problem("a track's own tempo cannot glide; glide the song's tempo in the form or a section")
+            rate = (Fraction(bpm) / Fraction(self.ctx.tempo)).limit_denominator(9600)
+            if h.time != 0 and rate != self.out.rate:      # coming round to the same tempo again is fine
+                raise Problem("tempo( ) here sets the whole cell's tempo, so it goes before the first note; "
+                              "to change tempo during the song use the form or a section's code")
+            self.out.rate = rate
+            self.length = Fraction(self.ctx.length) * rate
+        return
+        yield
+
+    def do_gain(self, h, env, args, named):
+        got = self.only(h, env, args, named, ["to", "beats"], 1)
+        to = number(got["to"], "gain")
+        if not -160 <= to <= 60:
+            raise Problem("gain counts in decibels, from -160 (silent) through 0 (unchanged) to 60")
+        length = beats(got["beats"], "a fade") if "beats" in got else 0
+        self.out.gains.append((float(h.time), float(to), float(length)))
+        return
+        yield
+
+    def do_turn(self, h, env, args, named):
+        h.d = direction(self.only(h, env, args, named, ["direction"], 1)["direction"], h.d)
+        return
+        yield
+
+    def do_fork(self, h, env, args, named):
+        """A second playhead leaves this cell in the given direction; this one carries on."""
+        d = direction(self.only(h, env, args, named, ["direction"], 1)["direction"], h.d)
+        if len(self.heads) >= MAX_HEADS:
+            raise Problem(f"more than {MAX_HEADS} playheads; a fork on a loop makes another every lap, "
+                          "so guard it, as in if(beat == 0, { fork(\\down) })")
+        child = Head(len(self.heads), (h.x + d[0]) % self.width, (h.y + d[1]) % self.height, d,
+                     f"{self.seed}/fork{h.rng.random()}")
+        child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
+        child.vars, child.defaults = dict(h.vars), dict(h.defaults)
+        child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
+        self.heads.append(child)
+        heapq.heappush(self.queue, (child.time, child.id, child, self.travel(child)))
+        return
+        yield
+
+    def do_stop(self, h, env, args, named):
+        self.only(h, env, args, named, [])
+        self.halt(h)
+        return
+        yield
+
+    def exactly(self, args, named, low, high, form):
+        if named or not low <= len(args) <= high:
+            raise Problem("write " + form)
+
+    def true(self, node, h, env):
+        return number(self.value(node, h, env), "a question") != 0
+
+    def do_branch(self, h, env, args, named):
+        self.exactly(args, named, 3, 3, "branch(question, \\down, \\right)")
+        h.d = direction(self.value(args[1 if self.true(args[0], h, env) else 2], h, env), h.d)
+        return
+        yield
+
+    def quoted(self, node, h, env):
+        v = self.value(node, h, env)
+        if not isinstance(v, Quote):
+            raise Problem(f"put the instruction in {{ }}, not {describe(v)}")
+        return v
+
+    def do_if(self, h, env, args, named):
+        self.exactly(args, named, 2, 3, "if(question, { instruction }, { other })")
+        chosen = args[1:2] if self.true(args[0], h, env) else args[2:3]
+        for node in chosen:
+            q = self.quoted(node, h, env)
+            yield from self.perform(q.instruction, h, q.env)
+
+    def do_mask(self, h, env, args, named):
+        if len(args) != 2 or set(named) - {"rotate"}:
+            raise Problem("write mask([1, 0, 1], { instruction }, rotate: 0)")
+        pattern = self.value(args[0], h, env)
+        if not isinstance(pattern, list) or not pattern:
+            raise Problem("mask needs a list of 1s and 0s")
+        turn = whole(self.value(named["rotate"], h, env), "rotate") if "rotate" in named else 0
+        q, was = self.quoted(args[1], h, env), h.muted
+        h.muted = was or not number(pattern[(h.steps - turn) % len(pattern)], "mask")
+        yield from self.perform(q.instruction, h, q.env)
+        h.muted = was
+
+    def do_transpose(self, h, env, args, named):
+        self.exactly(args, named, 2, 2, "transpose(semitones, { instruction })")
+        by, q = number(self.value(args[0], h, env), "transpose"), self.quoted(args[1], h, env)
+        h.semitones += by
+        yield from self.perform(q.instruction, h, q.env)
+        h.semitones -= by
+
+    def address(self, v):
+        if not isinstance(v, Address):
+            raise Problem(f"this needs a cell or a place name, not {describe(v)}")
+        return v
+
+    def do_jump(self, h, env, args, named):
+        got = self.only(h, env, args, named, ["to", "direction"], 1)
+        to = self.address(got["to"])
+        if "direction" in got:
+            h.d = direction(got["direction"], h.d)
+        h.x, h.y, h.moved = to.x, to.y, True
+        return
+        yield
+
+    def do_flow(self, h, env, args, named):
+        if len(args) == 2 and "direction" not in named and "beats" not in named:
+            args, named = args[:1], {**named, "beats": args[1]}
+        got = self.only(h, env, args, named, ["from", "direction", "beats"], 1)
+        if "beats" not in got:
+            raise Problem("a flow needs a length, as in flow(fill, beats: 4)")
+        to, length = self.address(got["from"]), beats(got["beats"], "a flow")
+        if len(h.flows) >= MAX_FLOWS:
+            raise Problem("too many flows inside flows")
+        saved = h.x, h.y, h.d, h.deadline, h.steps, h.slot
+        end = h.time + length if h.deadline is None else min(h.time + length, h.deadline)
+        h.flows.append((h.time, end))
+        h.x, h.y, h.deadline, h.steps = to.x, to.y, end, 0
+        h.d = direction(got["direction"], h.d) if "direction" in got else h.d
+        while h.time < end:
+            yield from self.visit(h)
+        h.flows.pop()
+        h.x, h.y, h.d, h.deadline, h.steps, h.slot = saved
+        h.steps += 1
+        h.moved = False
+        self.where, self.spot = (h.slot.source, h.slot.line), h.slot
+
+    # -- phrases ----------------------------------------------------------------------
+    def do_play(self, h, env, args, named):
+        got, extra = self.take(h, env, args, named, ["phrase", "beats"], 1)
+        phrase = got["phrase"]
+        if not isinstance(phrase, Phrase):
+            raise Problem(f"play needs a phrase, not {describe(phrase)}")
+        self.check_controls(extra)
+        total = beats(got["beats"], "beats") if "beats" in got else phrase.length
+        limit = min(total, (self.length if h.deadline is None else h.deadline) - h.time)
+        start = Fraction(0)
+        while start < limit:
+            for note in phrase.notes:
+                self.work += 1
+                if start + note["beat"] < limit:
+                    self.sound(h, h.time + start + note["beat"], note["degree"], note["step"],
+                               note["hold"] if note["hold"] is not None else h.hold, note["hits"],
+                               {**self.check_controls(note["controls"]), **extra}, note["semitones"])
+            start += phrase.length
+            self.spend()
+        if not h.muted:
+            h.notes += 1
+        yield from self.pass_time(h, total)
+
+    def make_note(self, h, beat, degree, step, named):
+        named = {k: v for k, v in named.items() if not isinstance(v, Blank)}
+        _, hold, hits = self.timing(h, {**named, "step": step})
+        return {"beat": beat, "degree": degree, "step": step, "hold": hold if "hold" in named else None,
+                "hits": hits, "semitones": 0,
+                "controls": {k: v for k, v in named.items() if k not in ("step", "hold", "hits")}}
+
+    def make_steps(self, h, env, args, named):
+        got, extra = self.take(h, env, args, named, ["notes", "step"], 1)
+        items = got["notes"]
+        if not isinstance(items, list) or not items:
+            raise Problem("steps needs a list, as in steps([0, _, 4], step: 1/2)")
+        step = beats(got["step"], "step") if "step" in got else h.step
+        notes, count = [], 0
+        for i, item in enumerate(items):
+            if isinstance(item, Blank):
+                continue
+            each = {k: v[count % len(v)] if isinstance(v, list) and v else v for k, v in extra.items()}
+            notes.append(self.make_note(h, i * step, item, step, each))
+            count += 1
+        return Phrase(notes, len(items) * step, step)
+
+    def pair(self, h, item, step):
+        values, named = (item.values, item.named) if isinstance(item, Items) else (item, {})
+        if not isinstance(values, list) or not 1 <= len(values) <= 2:
+            raise Problem("each note is [beat, pitch], as in [3/2, 4]")
+        return beats(values[0], "a beat", zero=True), values[1:], named
+
+    def make_phrase(self, h, env, args, named):
+        names = ["beats", "column", "step"]
+        got, extra = self.take(h, env, [], named, names)
+        if "beats" not in got:
+            raise Problem("a phrase needs its length, as in beats: 4")
+        length, notes = beats(got["beats"], "beats"), []
+        step = beats(got["step"], "step") if "step" in got else h.step
+        for node in args:
+            beat, degree, own = self.pair(h, self.value(node, h, env), step)
+            if beat >= length:
+                raise Problem("a note starts after the phrase ends")
+            notes.append(self.make_note(h, beat, degree[0] if degree else None, step, {**extra, **own}))
+        notes.sort(key=lambda n: n["beat"])
+        return Phrase(notes, length, beats(got.get("column", Fraction(1, 4)), "column"))
+
+    def vary(self, phrase, name, args, named, h):
+        notes = [dict(n) for n in phrase.notes]
+        if name == "transpose" and len(args) == 1:
+            for n in notes:
+                n["semitones"] += number(args[0], "transpose")
+        elif name in ("mirror", "reverse") and not args:
+            col = phrase.column
+            for n in notes:
+                i = n["beat"] // col
+                n["beat"] = max(phrase.length - (i + 1) * col, Fraction(0)) + n["beat"] % col
+        elif name == "without" and args:
+            gone = [beats(a, "a beat", zero=True) for a in args]
+            notes = [n for n in notes if n["beat"] not in gone]
+        elif name == "with" and args:
+            for item in args:
+                beat, degree, own = self.pair(h, item, phrase.column)
+                if beat >= phrase.length:
+                    raise Problem("that beat is after the phrase ends")
+                old = next((n for n in notes if n["beat"] == beat), None)
+                if not degree and old is None:
+                    raise Problem(f"there is no note on beat {beat}")
+                new = self.make_note(h, beat, degree[0] if degree else old["degree"], phrase.column, own)
+                if old:
+                    new["controls"] = {**old["controls"], **new["controls"]}
+                    new["semitones"], new["step"] = old["semitones"], old["step"]
+                    new["hold"] = old["hold"] if "hold" not in own else new["hold"]
+                    new["hits"] = old["hits"] if "hits" not in own else new["hits"]
+                    notes.remove(old)
+                notes.append(new)
+        else:
+            raise Problem("a phrase has transpose(12), mirror(), with([beat, pitch]) and without(beat)")
+        notes.sort(key=lambda n: n["beat"])
+        return Phrase(notes, phrase.length, phrase.column)
+
+    # -- rewriting the grid --------------------------------------------------------------
+    def note_in(self, instruction):
+        """The note call inside an instruction, looking through transpose."""
+        node = instruction[1] if instruction and instruction[0] == "do" else None
+        if node and node[0] == "call":
+            if node[1] == "transpose" and node[2][1][0] == "quote":
+                return self.note_in(node[2][1][1])
+            return node
+        raise Problem("that cell has no settings to read or change")
+
+    def rewrite(self, node, h, env):
+        _, target, name, args, named = node
+        to = self.address(self.value(target, h, env))
+        slot = self.grid[to.y][to.x]
+        if name == "replace" and len(args) == 1:
+            q = self.quoted(args[0], h, env)
+            new = q.instruction
+        elif name == "transpose" and slot.instruction:
+            got = self.only(h, env, args, named, ["semitones"], 1)
+            by, old = number(got["semitones"], "transpose"), slot.instruction
+            if old[0] == "do" and old[1][0] == "call" and old[1][1] == "transpose" and old[1][2][0][0] == "lit":
+                by, old = by + old[1][2][0][1], old[1][2][1][1]
+            new = ("do", ("call", "transpose", [("lit", by), ("quote", old)], {}))
+        elif name == "set" and len(args) == 2:
+            key, value = self.value(args[0], h, env), self.value(args[1], h, env)
+            if not isinstance(key, Symbol):
+                raise Problem("name the setting, as in cell(1, 0).set(\\degree, 4)")
+            new = self.changed(slot.instruction, key, ("lit", value))
+        else:
+            raise Problem("a cell has set(\\degree, 4), replace({ note(4) }), transpose(12) and get(\\degree)")
+        self.grid[to.y][to.x] = Slot(new, slot.line or h.slot.line, slot.start, slot.end, "cell", to.x, to.y)
+
+    def changed(self, instruction, key, value):
+        call = self.note_in(instruction)
+        if instruction[1] is not call:      # inside transpose
+            by, inner = instruction[1][2]
+            return ("do", ("call", "transpose", [by, ("quote", self.changed(inner[1], key, value))], {}))
+        args, named = list(call[2]), dict(call[3])
+        if key == "degree":
+            named.pop("degree", None)
+            args[:1] = [value]
+        else:
+            named[str(key)] = value
+        return ("do", ("call", call[1], args, named))
+
+    # -- expressions ----------------------------------------------------------------------
+    def spend(self):
+        self.work += 1
+        if self.work > self.budget:
+            raise Problem("this cell does too much work; try longer steps or a simpler path")
+
+    def value(self, node, h, env):
+        self.spend()
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise Problem("this goes round in a circle: a def that uses itself, or a cell reading its own setting")
+        v = getattr(self, "on_" + node[0])(node, h, env)
+        self.depth -= 1
+        return tidy_number(v) if isinstance(v, (Fraction, int, float)) else v
+
+    def on_lit(self, node, h, env):
+        return node[1]
+
+    def on_quote(self, node, h, env):
+        return Quote(node[1], env)
+
+    def on_list(self, node, h, env):
+        values = [self.value(n, h, env) for n in node[1]]
+        named = {k: self.value(n, h, env) for k, n in node[2].items()}
+        return Items(values, named) if named else values
+
+    def on_index(self, node, h, env):
+        items, i = self.value(node[1], h, env), self.value(node[2], h, env)
+        if not isinstance(items, list) or not items:
+            raise Problem(f"[ ] picks from a list, not {describe(items)}")
+        i = whole(i, "[ ]")
+        if not 0 <= i < len(items):
+            raise Problem(f"the list has places 0 to {len(items) - 1}, not {i}; % {len(items)} keeps it inside")
+        return items[i]
+
+    def on_un(self, node, h, env):
+        v = self.value(node[2], h, env)
+        if node[1] == "!":
+            return int(number(v, "!") == 0)
+        if node[1] == "~":
+            return ~whole(v, "~")
+        if isinstance(v, list):
+            return arithmetic("*", v, -1) if node[1] == "-" else v
+        return -number(v, "-") if node[1] == "-" else number(v, "+")
+
+    def on_bin(self, node, h, env):
+        op = node[1]
+        if op in ("&&", "||"):
+            left = self.true(node[2], h, env)
+            return int(left if left == (op == "||") else self.true(node[3], h, env))
+        return arithmetic(op, self.value(node[2], h, env), self.value(node[3], h, env))
+
+    def on_pick(self, node, h, env):
+        return self.value(node[2 if self.true(node[1], h, env) else 3], h, env)
+
+    def on_name(self, node, h, env):
+        name = node[1]
+        if name in env:
+            return env[name]
+        if name in VALUES:
+            return self.given(name, h)
+        if name in h.vars:
+            return h.vars[name]
+        if name in self.places:
+            return Address(*self.places[name])
+        if name in self.defs:
+            params, body, _, _ = self.defs[name]
+            if params:
+                raise Problem(f"{name} needs {len(params)} value{'s' * (len(params) != 1)}, as in {name}({', '.join(params)})")
+            return self.value(body, h, {})
+        pitch = note_name(name)
+        if pitch is not None:
+            return pitch
+        raise self.unknown(name, h)
+
+    def given(self, name, h):
+        c = self.ctx
+        if name == "flowStep" or name == "flowProgress":
+            if not h.flows:
+                raise Problem(f"{name} only works inside a flow")
+            start, end = h.flows[-1]
+            return h.steps if name == "flowStep" else (h.time - start) / (end - start)
+        if name in ("here", "world"):
+            raise Problem(f"write {name}.{'offset(1, 0)' if name == 'here' else 'cell(0, 0)'}")
+        return {"t": lambda: math.floor(h.time * 4), "beat": lambda: h.time, "sectionBeat": lambda: h.time,
+                "n": lambda: h.notes, "x": lambda: h.x, "y": lambda: h.y,
+                "bar": lambda: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda: c.beats_per_bar,
+                "section": lambda: c.section, "track": lambda: c.track, "tempo": lambda: self.tempo_now, "visit": lambda: c.visit,
+                "sectionLength": lambda: self.length, "sectionProgress": lambda: h.time / self.length,
+                "true": lambda: 1, "false": lambda: 0, "pi": lambda: math.pi}[name]()
+
+    def on_call(self, node, h, env):
+        _, name, args, named = node
+        if name in INSTRUCTIONS:
+            raise Problem(f"{name}( ) is an instruction; give it a cell of its own or put it in {{ }}")
+        if name == "cell":
+            got = self.only(h, env, args, named, ["x", "y"], 2)
+            return self.inside(whole(got["x"], "cell"), whole(got["y"], "cell"))
+        if name == "steps":
+            return self.make_steps(h, env, args, named)
+        if name == "phrase":
+            return self.make_phrase(h, env, args, named)
+        if name == "walk":
+            got = self.only(h, env, args, named, ["min", "max", "step"])
+            low, high = whole(got.get("min", 0), "walk"), whole(got.get("max", 7), "walk")
+            size = whole(got.get("step", 1), "walk")
+            if high < low or size < 1:
+                raise Problem("walk needs max at or above min, and a step of 1 or more")
+            at = h.walks.get(id(node))         # each walk in the code keeps its own place
+            at = low if at is None else at + size * h.rng.choice((-1, 1))
+            if at > high:
+                at = max(low, 2 * high - at)
+            elif at < low:
+                at = min(high, 2 * low - at)
+            h.walks[id(node)] = at
+            return at
+        if name == "choose" and named:
+            got = self.only(h, env, args, named, ["items", "weights"], 1)
+            items, weights = got["items"], got.get("weights")
+            if not isinstance(items, list) or not isinstance(weights, list) or len(items) != len(weights) or not items:
+                raise Problem("choose needs a list and as many weights, as in choose([0, 4], weights: [3, 1])")
+            weights = [float(number(w, "a weight")) for w in weights]
+            if min(weights) < 0 or sum(weights) <= 0:
+                raise Problem("weights are zero or more, and not all zero")
+            return h.rng.choices(items, weights)[0]
+        if name in FUNCTIONS:
+            f, low, high = FUNCTIONS[name]
+            if named or not low <= len(args) <= high:
+                raise Problem(f"{name} takes {low if low == high else f'at least {low}' if high == MANY else f'{low} or {high}'}"
+                              f" value{'s' * (high != 1)}")
+            return f(h, *(self.value(a, h, env) for a in args))
+        if name in self.defs:
+            params, body, _, _ = self.defs[name]
+            params = params or []
+            given = dict(zip(params, args))
+            for k, v in named.items():
+                if k not in params or k in given:
+                    raise Problem(f"{name} has no free blank called '{k}'")
+                given[k] = v
+            if len(args) > len(params) or len(given) != len(params):
+                raise Problem(f"{name} takes {len(params)} value{'s' * (len(params) != 1)}")
+            # Each value is worked out once, here, however often the def uses it.
+            return self.value(body, h, {k: self.value(v, h, env) for k, v in given.items()})
+        raise self.unknown(name, h)
+
+    def unknown(self, name, h):
+        known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
+            | {"cell", "steps", "phrase", "walk"}
+        close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
+        return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
+
+    def inside(self, x, y):
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise Problem(f"cell({x}, {y}) is outside the grid ({self.width} by {self.height})")
+        return Address(x, y)
+
+    def on_method(self, node, h, env):
+        _, target, name, args, named = node
+        if target == ("name", "here"):
+            if name != "offset":
+                raise Problem("write here.offset(1, 0)")
+            got = self.only(h, env, args, named, ["dx", "dy"], 2)
+            return self.inside(h.x + whole(got["dx"], "offset"), h.y + whole(got["dy"], "offset"))
+        v = self.value(target, h, env)
+        if isinstance(v, Phrase):
+            return self.vary(v, name, [self.value(a, h, env) for a in args], named, h)
+        if name == "get" and isinstance(v, Address) and len(args) == 1:
+            key = self.value(args[0], h, env)
+            if not isinstance(key, Symbol):
+                raise Problem("name the setting, as in cell(1, 0).get(\\degree)")
+            call = self.note_in(self.grid[v.y][v.x].instruction)
+            found = call[2][0] if key == "degree" and call[2] else call[3].get(key)
+            if found is None:
+                raise Problem(f"that cell does not set {describe(key)}")
+            return self.value(found, h, env)
+        raise Problem(f"{describe(v)} has no {name}( ) to use here")
+
+
+def run(sources, ctx):
+    """Evaluate [(label, code), ...]; the last one is the cell. Returns a Result."""
+    machine = None
+
+    def where():
+        spot = machine.spot if machine else None
+        cell = (spot.x, spot.y) if spot and spot.source == sources[-1][0] and spot.x is not None else None
+        return (*(machine.where if machine else ("cell", None)), cell)
+    try:
+        defs, header = {}, []
+        for label, code in sources[:-1]:
+            prog = read(code, label)
+            if prog.heads or prog.places:
+                raise CellError("playheads and place names belong in cells", label)
+            defs.update(prog.defs)
+            for slot in (s for row in prog.rows for s in row if s.instruction):
+                ins = slot.instruction
+                if not (ins[0] == "assign" or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo")):
+                    raise CellError("shared code can only prepare: def lines, set( ), scale( ), gain( ), tempo( ) and name = value. "
+                                    "Put notes and turns in cells", label, slot.line)
+                header.append(slot)
+        cell = read(sources[-1][1], sources[-1][0])
+        defs.update(cell.defs)
+        for name in cell.places:
+            if name in defs:
+                raise CellError(f"'{name}' names both a place and a def", "cell")
+        machine = Machine(ctx, header, cell, defs)
+        return machine.run()
+    except CellError as e:
+        return Result(error=e)
+    except Problem as e:
+        return Result(error=CellError(str(e), *where()))
+    except RecursionError:
+        return Result(error=CellError("this is nested too deeply; a def that uses itself, or flows inside flows?", *where()))
+    except Exception as e:      # a fault in tessera itself should not take the window down
+        return Result(error=CellError(f"this cannot be worked out ({type(e).__name__}: {e})", *where()))

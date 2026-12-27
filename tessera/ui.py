@@ -1,0 +1,2755 @@
+"""The window: a grid of code cells above an editor for whatever is selected."""
+
+import functools
+import os
+import tempfile
+import re
+import shutil
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QPointF, QRegularExpression, QSettings, QSizeF, Signal
+from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPalette, QPen, QPolygonF,
+                           QSyntaxHighlighter, QTextCharFormat, QTextCursor)
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
+                               QTextBrowser, QVBoxLayout, QWidget)
+
+from . import audio, instruments, lang
+from .model import Project
+from .score import FORM_BARS, Score
+
+HEADER_W, HEADER_H, ROW_H = 184, 62, 106
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+LINE_H = 15            # a line of code in an arrangement cell
+SECTION_COLOURS = ["#5b8cff", "#c77dff", "#2ee6a6", "#ffb454", "#ff6b8b", "#a6e22e", "#40d9e6", "#ff9e64"]
+TRACK_COLOURS = ["#ffb02e", "#38b6ff", "#ff5c8a", "#7ddc4a", "#b07cff", "#ff7a3d", "#2fd6b5", "#f5d93a"]
+BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD = "#17181c", "#22242a", "#34363e", "#f0f0f3", "#aeb2be", "#ffd9a0", "#ff6b5e"
+BASE, RAISED, FAINT = "#1b1c21", "#2b2d35", "#5c5f6a"
+
+# -- how it looks: all of this can be changed while the window is open ------------------
+Z = 1.0                # the size of everything, as a multiple
+SCALES = (1.0, 1.15, 1.3, 1.5, 1.75, 2.0)
+THEMES = {
+    "standard": dict(BG="#17181c", PANEL="#22242a", LINE="#34363e", TEXT="#f0f0f3", DIM="#aeb2be", ACCENT="#ffd9a0",
+                     BAD="#ff6b5e", BASE="#1b1c21", RAISED="#2b2d35", FAINT="#5c5f6a",
+                     syntax=dict(number="#f78c6c", call="#82b1ff", given="#7fd1c7", keyword="#c792ea", symbol="#c3e88d",
+                                 key="#a9adba", bar="#555965", glyph="#ffd9a0", comment="#6b6f7b")),
+    "contrast": dict(BG="#000000", PANEL="#101010", LINE="#a0a0a0", TEXT="#ffffff", DIM="#e8e8e8", ACCENT="#ffe14d",
+                     BAD="#ff7466", BASE="#000000", RAISED="#1e1e1e", FAINT="#c4c4c4",
+                     syntax=dict(number="#ffb38a", call="#9ecbff", given="#8ff0e3", keyword="#e2b6ff", symbol="#d6ff9e",
+                                 key="#ececec", bar="#c4c4c4", glyph="#ffe14d", comment="#cdd1db")),
+}
+PALETTES = {            # (tracks, sections); "safe" keeps apart under the common kinds of colour blindness
+    "vivid": (list(TRACK_COLOURS), list(SECTION_COLOURS)),
+    "safe": (["#E69F00", "#56B4E9", "#CC79A7", "#009E73", "#F0E442", "#D55E00", "#6a9bd8", "#BBBBBB"],
+             ["#56B4E9", "#CC79A7", "#009E73", "#E69F00", "#D55E00", "#F0E442", "#6a9bd8", "#BBBBBB"]),
+}
+SYNTAX = dict(THEMES["standard"]["syntax"])
+BASE_FONT = None       # the application's font before any scaling
+
+
+def apply_look(theme, palette):
+    """Switch theme and palette. Painting reads these names each time, so a repaint shows them."""
+    global BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD, BASE, RAISED, FAINT
+    t = THEMES.get(theme, THEMES["standard"])
+    BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD = (t[k] for k in ("BG", "PANEL", "LINE", "TEXT", "DIM", "ACCENT", "BAD"))
+    BASE, RAISED, FAINT = t["BASE"], t["RAISED"], t["FAINT"]
+    SYNTAX.clear()
+    SYNTAX.update(t["syntax"])
+    tracks, sections = PALETTES.get(palette, PALETTES["vivid"])
+    TRACK_COLOURS[:] = tracks
+    SECTION_COLOURS[:] = sections
+    coloured.cache_clear()
+
+
+def app_settings():
+    """The saved choices. TESSERA_SETTINGS names a file to use instead, which keeps tests off the real ones."""
+    path = os.environ.get("TESSERA_SETTINGS")
+    return QSettings(path, QSettings.IniFormat) if path else QSettings("tessera", "tessera")
+
+REFERENCE = """
+<style>code{color:#ffd9a0} h4{margin:10px 0 2px 0;color:#8b8e99} p{margin:2px 0}</style>
+<h4>THE GRID</h4>
+<p>Each line is a row; <code>|</code> separates its cells. A playhead starts top left, heads right and
+wraps at the edges until the section ends. Only notes and rests take time.</p>
+<p><code>&gt; &lt; ^ v</code> turn · <code>/ \\</code> mirrors · <code>#</code> skip a cell ·
+<code>?</code> random turn · <code>@</code> stop · <code>.</code> empty</p>
+<p><code>L R U</code> turn from the playhead's own heading: anticlockwise, clockwise, back. So do
+<code>turn(\\clockwise)</code> and <code>branch(q, \\back, \\ahead)</code>.</p>
+<p><code>head 0 1</code> on its own line starts a playhead at column 0, row 1. Add one line per playhead.</p>
+<p><code>fork(\\down)</code> sends a second playhead off that way; this one carries on. On a loop, guard it:
+<code>if(beat == 0, { fork(\\down) })</code>.</p>
+<p>In the cell grid: click a cell and type, Return to finish, arrows to move. Right-click for turns, playhead
+starts, rows and columns.</p>
+<h4>PLAYING</h4>
+<p><code>note(0, step: 1/2, hold: 1, amp: 0.1)</code> · <code>note([0, 2, 4])</code> chord ·
+<code>note(0, hits: 3)</code> ratchet · <code>note()</code> the sound's own pitch</p>
+<p><code>hold</code> is how long a note sounds; it starts as the step.</p>
+<p><code>gain(-6)</code> turns the whole track down 6 dB; <code>gain(-60, beats: 8)</code> fades there. It stays
+until the next gain, across sections.</p>
+<p><code>rest(1)</code> · <code>emit(0)</code> play without moving on · <code>set(step: 1/2, amp: 0.1)</code></p>
+<p>Numbers are steps of the scale: C major from <code>C4</code> until <code>scale(\\minor, root: D3)</code>
+says otherwise. <code>scale(\\midi)</code> makes them piano-key numbers. Names such as <code>C4 Fs3 Bb2</code> are
+fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4, inversion: 1)</code></p>
+<h4>STEERING</h4>
+<p><code>branch(t % 8 == 0, \\down, \\right)</code></p>
+<p><code>if(chance(30), { note(7) }, { note(0) })</code></p>
+<p><code>fill: note(9)</code> names a place · <code>flow(fill, 4)</code> visit for 4 beats · <code>jump(fill)</code></p>
+<p><code>mask(euclid(3, 8), { note(0) })</code> · <code>transpose(12, { note(0) })</code></p>
+<h4>REWRITING</h4>
+<p><code>cell(1, 0).set(\\degree, t % 8)</code> · <code>.replace({ rest(1) })</code> ·
+<code>.transpose(12)</code> · <code>here.offset(1, 0)</code></p>
+<h4>DEFINITIONS (a line each)</h4>
+<p><code>def tune = steps([0, _, 4], step: 1/2)</code> then <code>play(tune)</code>, <code>play(tune.transpose(12))</code>,
+<code>.mirror()</code> <code>.with([1, 7])</code> <code>.without(0)</code></p>
+<p><code>def root = seq(bar, 0, 5, 3)</code> worked out afresh at each use</p>
+<p><code>def ping(k) { note(k, step: 1) }</code> your own instruction</p>
+<h4>NUMBERS</h4>
+<p><code>t</code> quarter-beats · <code>beat</code> · <code>bar</code> · <code>n</code> notes so far ·
+<code>sectionProgress</code> · <code>sectionLength</code> · <code>k = 3</code> sets a name</p>
+<p><code>seq(i, a, b…)</code> <code>pick(a, b…)</code> <code>rand(8)</code> <code>chance(30)</code> <code>choose(list, weights: list)</code> <code>walk(min: 0, max: 7)</code>
+<code>every(4, i)</code> <code>euclid(3, 8, i)</code> <code>bit(v, i)</code> <code>rot(v, by, width)</code>
+<code>bounce(i, 5)</code> <code>ramp(i, 8, 0, 1)</code> <code>clamp</code> <code>wrap</code> <code>fold</code></p>
+<h4>THE FORM</h4>
+<p>The form button, top left. A grid like any cell, where a section's name plays that section:
+<code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
+<p><code>Verse(bars: 2, only: [\\kick, \\hat], mute: \\arp, transpose: 5)</code> · <code>n</code> sections played so far ·
+two playheads layer their sections · <code>@</code> ends the song.</p>
+<p>In a cell, <code>visit</code> counts the times the form has played that section before.</p>
+<h4>TEMPO</h4>
+<p><code>tempo(90)</code> · <code>tempo(140, beats: 16)</code> glides there. In the form or a section's code it is
+the song's tempo, and stays until the next change.</p>
+<p>In a track's code or at the start of a cell it is that track's own tempo: the cell fills the same time with more
+or fewer beats. <code>tempo(tempo * 3/2)</code> keeps it in ratio with the song.</p>
+<h4>SHARED CODE</h4>
+<p>Setup (top-left corner), section and track headers run before each cell. They hold <code>def</code> lines,
+<code>scale(…)</code>, <code>set(…)</code>, <code>gain(…)</code> and <code>name = value</code>. A <code>gain</code> in a
+section's code fades every track there. In setup and section code, a setting the
+track's sound lacks is skipped.</p>
+"""
+
+
+def mono(size=12):
+    f = QFont("Menlo")
+    f.setStyleHint(QFont.Monospace)
+    f.setFixedPitch(True)
+    f.setPointSizeF(float(size))
+    return f
+
+
+def syntax_rules():
+    """(pattern, colour, italic), later ones winning: shared by the editor and the arrangement's cells."""
+    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk"}))
+    given = "|".join(sorted(lang.VALUES - {"here", "world"}))
+    c = SYNTAX
+    return ((r"\b(\d+(\.\d+)?|[A-G][sb]?\d)\b", c["number"], False), (rf"\b({names})\b(?=[(.])", c["call"], False),
+            (rf"\b({given})\b", c["given"], False), (r"\b(def|head)\b", c["keyword"], False),
+            (r"\\[A-Za-z]\w*", c["symbol"], False), (r"\b[a-z]\w*(?=:)", c["key"], False),
+            (r"\|", c["bar"], False), (r"(^|\|)\s*[<>^v@/\\#?LRU]\s*(?=\||$)", c["glyph"], False),
+            (r"//.*$", c["comment"], True))
+
+
+@functools.lru_cache(maxsize=4096)
+def coloured(line):
+    """A line of code as runs of (text, colour)."""
+    colours = [TEXT] * len(line)
+    for pattern, colour, _ in syntax_rules():
+        for m in re.finditer(pattern, line):
+            colours[m.start():m.end()] = [colour] * (m.end() - m.start())
+    runs = []
+    for ch, colour in zip(line, colours):
+        if runs and runs[-1][1] == colour:
+            runs[-1][0] += ch
+        else:
+            runs.append([ch, colour])
+    return tuple((text, colour) for text, colour in runs)
+
+
+class Highlighter(QSyntaxHighlighter):
+    def __init__(self, doc):
+        super().__init__(doc)
+
+        def fmt(colour, italic=False):
+            f = QTextCharFormat()
+            f.setForeground(QColor(colour))
+            f.setFontItalic(italic)
+            return f
+        self.fmt = fmt
+        self.reload()
+
+    def reload(self):
+        self.rules = [(QRegularExpression(pattern), self.fmt(colour, italic)) for pattern, colour, italic in syntax_rules()]
+        self.rehighlight()
+
+    def highlightBlock(self, text):
+        for rx, f in self.rules:
+            it = rx.globalMatch(text)
+            while it.hasNext():
+                m = it.next()
+                self.setFormat(m.capturedStart(), m.capturedLength(), f)
+
+
+class Handle(QPushButton):
+    """An unseen button over something drawn, so that a screen reader can find it, read it and press it.
+    It draws nothing, takes no keyboard focus and lets the mouse through to the pane underneath."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.press = None
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setUpdatesEnabled(False)          # nothing to draw, so the pane's redraws need not visit it
+        self.clicked.connect(lambda: self.press and self.press())
+
+    def paintEvent(self, _):
+        pass
+
+
+class Tick(QCheckBox):
+    """The same, for something that is on or off."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.press = None
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setUpdatesEnabled(False)          # nothing to draw, so the pane's redraws need not visit it
+        self.clicked.connect(lambda: self.press and self.press())
+
+    def paintEvent(self, _):
+        pass
+
+
+class Group(QGroupBox):
+    """An unseen, named box round a row of handles."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setUpdatesEnabled(False)
+
+    def paintEvent(self, _):
+        pass
+
+
+def item(key, kind, name, rect, about="", press=None, on=False, kids=()):
+    """One thing a pane draws, as a screen reader should meet it. kind is "button", "tick" or "group";
+    rect is where it is drawn, in the pane's own unscaled coordinates."""
+    return dict(key=key, kind=kind, name=name, rect=rect, about=about, press=press, on=on, kids=list(kids))
+
+
+def spoken(code, what, limit=400):
+    """Code as a description: a line at a time."""
+    lines = [ln.strip() for ln in code.strip().split("\n") if ln.strip()]
+    text = ". Next line: ".join(lines)
+    return f"{what}: {text[:limit]}{'…' if len(text) > limit else ''}" if lines else f"{what}: none"
+
+
+class Handles:
+    """The unseen controls laid over a drawn pane. They are real widgets, so a screen reader explores
+    them as it would any others; the pane says what it draws and this keeps them in step with it."""
+    KINDS = {"button": Handle, "tick": Tick, "group": Group}
+    on = False             # only made when screen reader support is turned on
+
+    def __init__(self, pane):
+        self.pane, self.shape, self.made = pane, None, {}
+
+    def sync(self, describe):
+        """describe() lists what the pane draws; it is not asked while support is off."""
+        if not self.on and self.shape is None:
+            return
+        items = describe() if self.on else []
+
+        def shape_of(items):
+            return tuple((i["key"], i["kind"], shape_of(i["kids"])) for i in items)
+
+        def build(items, parent):
+            for i in items:
+                w = self.made[i["key"]] = self.KINDS[i["kind"]](parent)
+                build(i["kids"], w)
+                w.show()
+
+        def place(items, origin):
+            for i in items:
+                w, r = self.made[i["key"]], i["rect"]
+                box = QRect(round((r.x() - origin.x()) * Z), round((r.y() - origin.y()) * Z),
+                            max(1, round(r.width() * Z)), max(1, round(r.height() * Z)))
+                if w.geometry() != box:
+                    w.setGeometry(box)
+                if i["kind"] == "group":
+                    if w.title() != i["name"]:
+                        w.setTitle(i["name"])
+                else:
+                    w.press = i["press"]
+                    if i["kind"] == "tick" and w.isChecked() != bool(i["on"]):
+                        w.setChecked(bool(i["on"]))
+                if w.accessibleName() != i["name"]:
+                    w.setAccessibleName(i["name"])
+                if w.accessibleDescription() != i["about"]:
+                    w.setAccessibleDescription(i["about"])
+                place(i["kids"], r.topLeft())
+
+        shape = shape_of(items)
+        if shape != self.shape:              # something was added, removed or reordered: lay them out afresh, in order
+            for w in [w for w in self.pane.children() if isinstance(w, (Handle, Tick, Group))]:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+            self.made, self.shape = {}, shape
+            build(items, self.pane)
+        place(items, QPointF(0, 0))
+        if not self.on:
+            self.shape = None
+
+    def at(self, *key):
+        return self.made.get(key)
+
+
+def painted(draw):
+    """A paintEvent given its painter, which is ended whatever happens while drawing."""
+    @functools.wraps(draw)
+    def paintEvent(self, e):
+        p = QPainter(self)
+        try:
+            draw(self, e, p)
+        finally:
+            p.end()
+    return paintEvent
+
+
+class Numbers(QWidget):
+    """The line numbers down the left of the code."""
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+
+    @painted
+    def paintEvent(self, e, p):
+        ed = self.editor
+        p.fillRect(e.rect(), QColor(BG))
+        p.setFont(mono(10 * Z))
+        block, here = ed.firstVisibleBlock(), ed.textCursor().blockNumber()
+        while block.isValid():
+            r = ed.blockBoundingGeometry(block).translated(ed.contentOffset())
+            if r.top() > e.rect().bottom():
+                break
+            p.setPen(QColor(BAD if block.blockNumber() + 1 == ed.bad_line else TEXT if block.blockNumber() == here else FAINT))
+            p.drawText(QRectF(0, r.top(), self.width() - 8, r.height()), Qt.AlignRight | Qt.AlignVCenter, str(block.blockNumber() + 1))
+            block = block.next()
+
+
+class CodeEdit(QPlainTextEdit):
+    def __init__(self):
+        super().__init__()
+        self.bad_line = None
+        self.numbers = Numbers(self)
+        self.updateRequest.connect(lambda *_: self.numbers.update())
+        self.cursorPositionChanged.connect(self.numbers.update)
+        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.highlighter = Highlighter(self.document())
+        self.rescale()
+
+    def rescale(self, wide_cursor=False):
+        """Follow the interface's size and theme."""
+        self.gutter = int(34 * Z)
+        self.setFont(mono(13 * Z))
+        self.viewport().setFont(mono(13 * Z))        # the placeholder is drawn in the viewport's font
+        self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * 4)
+        self.setViewportMargins(self.gutter, 0, 0, 0)
+        self.setCursorWidth(max(1, round((4 if wide_cursor else 1) * Z)))
+        r = self.contentsRect()
+        self.numbers.setGeometry(r.x(), r.y(), self.gutter, r.height())
+        self.highlighter.reload()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        r = self.contentsRect()
+        self.numbers.setGeometry(r.x(), r.y(), self.gutter, r.height())
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Tab:
+            self.insertPlainText("    ")
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and not e.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            line = self.textCursor().block().text()[:self.textCursor().positionInBlock()]
+            self.insertPlainText("\n" + re.match(r" *", line).group())
+        elif e.key() == Qt.Key_Backspace and not self.textCursor().hasSelection():
+            c = self.textCursor()
+            before = c.block().text()[:c.positionInBlock()]
+            if before and not before.strip() and len(before) % 4 == 0:
+                for _ in range(4):
+                    c.deletePreviousChar()
+            else:
+                super().keyPressEvent(e)
+        else:
+            super().keyPressEvent(e)
+
+
+def badge(p, x, y):
+    """A mistake's mark, so that it does not rest on red alone."""
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(BAD))
+    p.drawRoundedRect(QRectF(x, y, 12, 14), 3, 3)
+    f = mono(11)
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QColor("#101116"))
+    p.drawText(QRectF(x, y, 12, 14), Qt.AlignCenter, "!")
+
+
+class Entry(QLineEdit):
+    """The box typed into over a cell of the cell grid."""
+
+    def __init__(self, cells):
+        super().__init__(cells)
+        self.cells = cells
+        self.setFont(mono(12))
+        self.setStyleSheet(f"QLineEdit {{ background:#101116; color:{TEXT}; border:1px solid {ACCENT}; padding:0 4px }}")
+        self.hide()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.cells.finish(False)
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.cells.finish(True)
+        elif e.key() in (Qt.Key_Tab, Qt.Key_Backtab):
+            self.cells.finish(True, (-1 if e.key() == Qt.Key_Backtab else 1, 0))
+        else:
+            super().keyPressEvent(e)
+
+    def focusNextPrevChild(self, _):
+        return False            # Tab is ours
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self.cells.finish(True)
+
+
+class CellGrid(QWidget):
+    """The selected cell's own grid: click a cell and type its instruction.
+
+    The text below stays the source; every edit here rewrites its grid rows.
+    """
+    edited = Signal(str)
+    moved = Signal(str)       # where the cursor now is, in words
+    GUTTER_X, GUTTER_Y, ROW, NARROW, WIDE = 26, 18, 30, 46, 250
+    ARROWS = {">": (1, 0), "<": (-1, 0), "^": (0, -1), "v": (0, 1)}
+
+    def __init__(self):
+        super().__init__()
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFont(mono(12))
+        self.code, self.rows, self.heads = "", [], [(0, 0, ">")]
+        self.cur = (0, 0)
+        self.lit = {}             # (column, row) -> playhead number, while playing
+        self.bad = None           # the cell an error is in
+        self.words = set()        # section names, when this is the form
+        self.colour = QColor(TRACK_COLOURS[0])
+        self.widths = [self.NARROW]
+        self.entry = Entry(self)
+        self.entry.setAccessibleName("This cell's code")
+        self.editing = None
+        self.handles = Handles(self)
+
+    # -- contents ----------------------------------------------------------------
+    @property
+    def size(self):
+        return max((len(r) for r in self.rows), default=0), len(self.rows)
+
+    def text(self, x, y):
+        return self.rows[y][x] if y < len(self.rows) and x < len(self.rows[y]) else ""
+
+    def load(self, code):
+        if self.editing and code != self.code:
+            self.finish(False)
+        self.code = code
+        self.rows, self.heads = lang.layout(code)
+        w, h = self.size
+        fm = QFontMetricsF(self.font())
+        self.widths = [min(self.WIDE, max([self.NARROW] + [fm.horizontalAdvance(self.text(x, y)) + 18 for y in range(h)]))
+                       for x in range(w)] + [self.NARROW]
+        self.cur = (min(self.cur[0], w), min(self.cur[1], h))
+        self.setMinimumSize(int((self.GUTTER_X + sum(self.widths) + 12) * Z), int((self.GUTTER_Y + (h + 1) * self.ROW + 10) * Z))
+        self.resize(self.minimumSize())
+        self.update()
+        self.sync_access()
+
+    def access_items(self):
+        w, h = self.size
+        rows = []
+        for y in range(h + 1):
+            kids = [item(("cell", x, y), "button", ("Selected. " if (x, y) == self.cur else "") + self.describe_at(x, y),
+                         self.rect(x, y), press=lambda x=x, y=y: self.go_to(x, y)) for x in range(w + 1)]
+            rows.append(item(("row", y), "group", f"Row {y}" if y < h else "A new row",
+                             QRectF(0, self.GUTTER_Y + y * self.ROW, self.GUTTER_X + sum(self.widths), self.ROW), kids=kids))
+        return rows
+
+    def sync_access(self):
+        self.handles.sync(self.access_items)
+
+    def go_to(self, x, y):
+        """Put the cursor on a cell: what pressing its handle does."""
+        self.cur = (x, y)
+        self.setFocus()
+        self.update()
+        self.sync_access()
+        self.moved.emit(self.describe())
+
+    def write(self, rows, heads=None):
+        code = lang.with_rows(self.code, rows)
+        if heads is not None:
+            code = lang.with_heads(code, heads)
+        if code != self.code:
+            self.edited.emit(code)
+
+    def put(self, x, y, text):
+        if text.strip() == self.text(x, y):
+            return
+        rows = [list(r) for r in self.rows]
+        if not text.strip() and (y >= len(rows) or x >= len(rows[y])):
+            return
+        while len(rows) <= y:
+            rows.append([])
+        rows[y] += [""] * (x + 1 - len(rows[y]))
+        rows[y][x] = text.strip()
+        self.write(rows)
+
+    def reshape(self, what, x, y):
+        """Insert or delete a row or column, taking the playhead starts along."""
+        w, h = self.size
+        rows = [list(r) + [""] * (w - len(r)) for r in self.rows]
+        heads = list(self.heads)
+        if what == "row":
+            rows.insert(y, [""] * w)
+            heads = [(a, b + (b >= y), d) for a, b, d in heads]
+        elif what == "column":
+            for r in rows:
+                r.insert(x, "")
+            heads = [(a + (a >= x), b, d) for a, b, d in heads]
+        elif what == "no row":
+            del rows[y]
+            heads = [(a, b - (b > y), d) for a, b, d in heads if b != y]
+        elif what == "no column":
+            for r in rows:
+                del r[x]
+            heads = [(a - (a > x), b, d) for a, b, d in heads if a != x]
+        self.write(rows, heads)
+
+    def start_head(self, x, y, d):
+        w, h = self.size
+        heads = [hd for hd in self.heads if hd[:2] != (x, y)]
+        if d:
+            heads.append((x, y, d))
+            if x >= w or y >= h:          # a start needs a cell to stand on
+                rows = [list(r) for r in self.rows] + [[] for _ in range(y + 1 - h)]
+                rows[y] += [""] * (x + 1 - len(rows[y]))
+                return self.write(rows, heads)
+        self.write(self.rows, heads)
+
+    # -- geometry ----------------------------------------------------------------
+    def rect(self, x, y):
+        return QRectF(self.GUTTER_X + sum(self.widths[:x]), self.GUTTER_Y + y * self.ROW, self.widths[x], self.ROW)
+
+    def cell_at(self, pos):
+        pos = QPointF(pos) / Z
+        w, h = self.size
+        y = int((pos.y() - self.GUTTER_Y) // self.ROW)
+        if not 0 <= y <= h or pos.x() < self.GUTTER_X:
+            return None
+        for x in range(w + 1):
+            if self.rect(x, y).contains(QPointF(pos)):
+                return x, y
+        return None
+
+    # -- drawing -----------------------------------------------------------------
+    @staticmethod
+    def triangle(centre, d, size):
+        (dx, dy), c = d, centre
+        tip = QPointF(c.x() + dx * size, c.y() + dy * size)
+        return QPolygonF([tip, QPointF(c.x() - dx * size - dy * size, c.y() - dy * size - dx * size),
+                          QPointF(c.x() - dx * size + dy * size, c.y() - dy * size + dx * size)])
+
+    @painted
+    def paintEvent(self, _, p):
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect_all(), QColor(BASE))
+        p.scale(Z, Z)
+        w, h = self.size
+        small = mono(9)
+        p.setFont(small)
+        p.setPen(QColor(DIM))
+        for x in range(w):
+            r = self.rect(x, 0)
+            p.drawText(QRectF(r.x(), 0, r.width(), self.GUTTER_Y), Qt.AlignCenter, str(x))
+        for y in range(h):
+            p.drawText(QRectF(0, self.GUTTER_Y + y * self.ROW, self.GUTTER_X - 4, self.ROW), Qt.AlignVCenter | Qt.AlignRight, str(y))
+        for y in range(h + 1):
+            for x in range(w + 1):
+                r = self.rect(x, y).adjusted(1.5, 1.5, -1.5, -1.5)
+                text, real = self.text(x, y), x < w and y < h
+                if not real:
+                    if (x, y) != self.cur and not (x == w and y == 0) and not (x == 0 and y == h):
+                        continue        # only the two cells that would grow the grid are offered
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor(LINE), 1, Qt.DashLine))
+                    p.drawRoundedRect(r, 4, 4)
+                    if (x, y) != self.cur:
+                        p.setPen(QColor(FAINT))
+                        p.setFont(mono(12))
+                        p.drawText(r, Qt.AlignCenter, "+")
+                else:
+                    word = re.match(r"(?:[A-Za-z_]\w*\s*:\s*)?([A-Za-z_]\w*)", text)
+                    plays = word and (word.group(1) in ("note", "emit", "chord", "play", "flow", "steps", "phrase")
+                                      or word.group(1) in self.words)
+                    fill = QColor(self.colour)
+                    fill.setAlpha(95 if plays else 0)
+                    p.setBrush(QColor(PANEL))
+                    p.setPen(QPen(QColor(LINE), 1))
+                    p.drawRoundedRect(r, 4, 4)
+                    if plays:
+                        p.setBrush(fill)
+                        p.drawRoundedRect(r, 4, 4)
+                    if (x, y) in self.lit:
+                        glow = QColor(TRACK_COLOURS[self.lit[(x, y)] % len(TRACK_COLOURS)])
+                        glow.setAlpha(150)
+                        p.setBrush(glow)
+                        p.setPen(Qt.NoPen)
+                        p.drawRoundedRect(r, 4, 4)
+                    if text in self.ARROWS:
+                        p.setBrush(QColor(ACCENT))
+                        p.setPen(Qt.NoPen)
+                        p.drawPolygon(self.triangle(r.center(), self.ARROWS[text], 6))
+                    elif not text:
+                        p.setBrush(QColor(FAINT))
+                        p.setPen(Qt.NoPen)
+                        p.drawEllipse(r.center(), 1.5, 1.5)
+                    else:
+                        glyph = text in lang.GLYPHS or text in lang.TURNS
+                        p.setFont(mono(14 if glyph else 12))
+                        p.setPen(QColor(ACCENT if glyph else TEXT))
+                        fm = QFontMetricsF(p.font())
+                        shown = fm.elidedText(text, Qt.ElideRight, r.width() - 12)
+                        p.drawText(r.adjusted(7, 0, -5, 0), Qt.AlignVCenter | (Qt.AlignHCenter if glyph else Qt.AlignLeft), shown)
+                if (x, y) == self.bad:
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor(BAD), 1.6))
+                    p.drawRoundedRect(r, 4, 4)
+                    badge(p, r.right() - 13, r.y() + 2)
+        for i, (x, y, d) in enumerate(self.heads):
+            if x <= w and y <= h:
+                r = self.rect(x, y)
+                p.setBrush(QColor(TRACK_COLOURS[i % len(TRACK_COLOURS)]))
+                p.setPen(QPen(QColor("#101116"), 1))
+                p.drawPolygon(self.triangle(QPointF(r.x() + 8, r.y() + 8), self.ARROWS[d], 4.5))
+        if self.hasFocus() or self.editing:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(ACCENT), 1.6))
+            p.drawRoundedRect(self.rect(*self.cur).adjusted(1.5, 1.5, -1.5, -1.5), 4, 4)
+
+    def rect_all(self):
+        return QRectF(0, 0, self.width(), self.height())
+
+    # -- typing ------------------------------------------------------------------
+    def begin(self, first=None):
+        x, y = self.cur
+        r = self.rect(x, y)
+        self.editing = (x, y)
+        self.entry.setText(self.text(x, y) if first is None else first)
+        self.entry.setFont(mono(12 * Z))
+        self.entry.setStyleSheet(f"QLineEdit {{ background:{BG}; color:{TEXT}; border:1px solid {ACCENT}; padding:0 4px }}")
+        self.entry.setGeometry(int(r.x() * Z) + 1, int(r.y() * Z) + 2, int(max(r.width(), 280) * Z) - 2, int(self.ROW * Z) - 4)
+        self.setMinimumWidth(max(self.minimumWidth(), self.entry.geometry().right() + 12))
+        self.entry.show()
+        self.entry.setFocus()
+        if first is None:
+            self.entry.selectAll()
+
+    def finish(self, keep, step=None):
+        if not self.editing:
+            return
+        (x, y), self.editing = self.editing, None
+        text = self.entry.text()
+        typing = self.entry.hasFocus()
+        self.entry.hide()
+        if typing:              # finished by a key; a click elsewhere keeps the focus it took
+            self.setFocus()
+        if keep:
+            self.put(x, y, text)
+        if step:
+            self.move(*step)
+        self.update()
+
+    def move(self, dx, dy):
+        w, h = self.size
+        self.cur = (max(0, min(w, self.cur[0] + dx)), max(0, min(h, self.cur[1] + dy)))
+        self.update()
+        self.sync_access()
+        self.moved.emit(self.describe())
+
+    def describe(self):
+        return self.describe_at(*self.cur)
+
+    def describe_at(self, x, y):
+        w, h = self.size
+        text = self.text(x, y) or ("a new column" if x >= w else "a new row" if y >= h else "empty")
+        words = {">": "turn right", "<": "turn left", "^": "turn up", "v": "turn down", "@": "stop", "#": "skip",
+                 "?": "random turn", "/": "mirror", "\\": "mirror", "L": "turn anticlockwise", "R": "turn clockwise", "U": "turn back"}
+        start = next((d for a, b, d in self.heads if (a, b) == (x, y)), None)
+        return (f"Column {x}, row {y}: {words.get(text, text)}"
+                + (f". A playhead starts here, heading {words[start][5:]}" if start else "")
+                + (". This cell has a mistake" if (x, y) == self.bad else ""))
+
+    def focusNextPrevChild(self, _):
+        return False
+
+    def focusInEvent(self, e):
+        self.update()
+
+    def focusOutEvent(self, e):
+        self.update()
+
+    def keyPressEvent(self, e):
+        k, mods = e.key(), e.modifiers()
+        steps = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1),
+                 Qt.Key_Tab: (1, 0), Qt.Key_Backtab: (-1, 0)}
+        if k in steps:
+            self.move(*steps[k])
+        elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_F2) and not mods & (Qt.ControlModifier | Qt.MetaModifier):
+            self.begin()
+        elif k == Qt.Key_Menu or (k == Qt.Key_F10 and mods & Qt.ShiftModifier):
+            self.menu(self.cur, self.mapToGlobal((self.rect(*self.cur).center() * Z).toPoint()))
+        elif k in (Qt.Key_Backspace, Qt.Key_Delete):
+            self.put(*self.cur, "")
+        elif e.matches(QKeySequence.Copy):
+            QApplication.clipboard().setText(self.text(*self.cur))
+        elif e.matches(QKeySequence.Cut):
+            QApplication.clipboard().setText(self.text(*self.cur))
+            self.put(*self.cur, "")
+        elif e.matches(QKeySequence.Paste):
+            self.put(*self.cur, " ".join(QApplication.clipboard().text().split()))
+        elif e.text() and e.text().isprintable() and not mods & (Qt.ControlModifier | Qt.MetaModifier):
+            self.begin(e.text())
+        else:
+            super().keyPressEvent(e)
+
+    def mousePressEvent(self, e):
+        self.setFocus()
+        at = self.cell_at(e.position())
+        if at is None:
+            return
+        self.cur = at
+        self.update()
+        self.sync_access()
+        self.moved.emit(self.describe())
+        if e.button() == Qt.RightButton:
+            self.menu(at, e.globalPosition().toPoint())
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton and self.cell_at(e.position()) is not None:
+            self.begin()
+
+    def menu(self, at, where):
+        (x, y), (w, h) = at, self.size
+        real = x < w and y < h
+        m = QMenu(self)
+        m.addAction("Edit", self.begin)
+        put = m.addMenu("Put Here")
+        for text, label in ((">", "Turn right  >"), ("<", "Turn left  <"), ("^", "Turn up  ^"), ("v", "Turn down  v"),
+                            ("R", "Turn clockwise  R"), ("L", "Turn anticlockwise  L"), ("U", "Turn back  U"),
+                            ("/", "Mirror  /"), ("\\", "Mirror  \\"), ("#", "Skip the next cell  #"),
+                            ("?", "Random turn  ?"), ("@", "Stop  @")):
+            put.addAction(label, lambda text=text: self.put(x, y, text))
+        if real and self.text(x, y):
+            m.addAction("Clear", lambda: self.put(x, y, ""))
+        m.addSeparator()
+        start = m.addMenu("Start a Playhead Here")
+        for d, label in ((">", "Heading right"), ("<", "Heading left"), ("^", "Heading up"), ("v", "Heading down")):
+            start.addAction(label, lambda d=d: self.start_head(x, y, d))
+        if any(hd[:2] == (x, y) for hd in self.heads) and len(self.heads) > 1:
+            m.addAction("Remove the Playhead Start", lambda: self.start_head(x, y, None))
+        if real:
+            m.addSeparator()
+            m.addAction("Insert Row Above", lambda: self.reshape("row", x, y))
+            m.addAction("Insert Row Below", lambda: self.reshape("row", x, y + 1))
+            m.addAction("Insert Column Left", lambda: self.reshape("column", x, y))
+            m.addAction("Insert Column Right", lambda: self.reshape("column", x + 1, y))
+            m.addAction("Delete Row", lambda: self.reshape("no row", x, y))
+            m.addAction("Delete Column", lambda: self.reshape("no column", x, y))
+        m.exec(where)
+
+
+class Grid(QWidget):
+    """Tracks down, sections across. Headers stay put while the cells scroll."""
+
+    def __init__(self, main, scroll):
+        super().__init__()
+        self.main, self.scroll = main, scroll
+        self.ppb = 74.0          # pixels per bar
+        self.drag = None         # (section, start x, start bars) while resizing
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.handles = Handles(self)
+        self.settle = QTimer(self, singleShot=True, interval=40)      # once scrolling pauses, not at every step of it
+        self.settle.timeout.connect(self.sync_access)
+        for bar in (scroll.horizontalScrollBar(), scroll.verticalScrollBar()):
+            bar.valueChanged.connect(self.update)
+            bar.valueChanged.connect(lambda _: self.settle.start())     # the headers stay put, so their handles move
+
+    # -- geometry --------------------------------------------------------------
+    @property
+    def project(self):
+        return self.main.project
+
+    def offsets(self):
+        return self.scroll.horizontalScrollBar().value() / Z, self.scroll.verticalScrollBar().value() / Z
+
+    def section_spans(self):
+        x, spans = HEADER_W, []
+        for s in self.project.sections:
+            w = s.bars * self.ppb
+            spans.append((s, x, w))
+            x += w
+        return spans
+
+    def resize_to_project(self):
+        w = HEADER_W + sum(s.bars for s in self.project.sections) * self.ppb + 120
+        h = HEADER_H + len(self.project.tracks) * ROW_H + 70
+        self.setMinimumSize(int(w * Z), int(h * Z))
+        self.update()
+        self.sync_access()
+
+    # -- for screen readers ------------------------------------------------------
+    def access_items(self):
+        """Everything drawn here, row by row: the headers, then each track with its cells."""
+        m, proj = self.main, self.project
+        ox, oy = self.offsets()
+        spans = self.section_spans()
+        end = spans[-1][1] + spans[-1][2] if spans else HEADER_W
+        width, chosen = end + 120, m.selection
+
+        def mark(*key):
+            return "Selected. " if chosen == key else ""
+
+        def go(*key):
+            return lambda: (m.select(key), self.setFocus())
+
+        top = [item(("setup",), "button", mark("setup") + f"Setup: {proj.tempo:g} beats a minute, {proj.beats_per_bar} beats to the bar",
+                    QRectF(ox, oy, HEADER_W, HEADER_H), spoken(proj.setup, "Code before every cell"), go("setup"))]
+        for i, (s, x, w) in enumerate(spans):
+            top.append(item(("section", s.id), "button",
+                            mark("section", s.id) + f"Section {s.name}, {i + 1} of {len(spans)}: {s.bars} bar{'s' if s.bars != 1 else ''}",
+                            QRectF(x, oy, w, HEADER_H), spoken(s.code, "Code before each cell in this section"), go("section", s.id)))
+        top.append(item(("add section",), "button", "Add a section", QRectF(end + 8, oy, 100, HEADER_H), press=m.add_section))
+        rows = [item(("sections",), "group", "Setup and sections", QRectF(0, oy, width, HEADER_H), kids=top)]
+        for i, t in enumerate(proj.tracks):
+            y = HEADER_H + i * ROW_H
+            kids = [item(("track", t.id), "button",
+                         mark("track", t.id) + f"Track {t.name}, {i + 1} of {len(proj.tracks)}: sound {t.instrument}"
+                         + (", muted" if t.mute else "") + (", solo" if t.solo else ""),
+                         QRectF(ox, y, HEADER_W, ROW_H - 32), spoken(t.code, "Code before each of this track's cells"), go("track", t.id)),
+                    item(("mute", t.id), "tick", f"Mute {t.name}", QRectF(ox + 12, y + ROW_H - 28, 24, 20), on=t.mute,
+                         press=lambda t=t: m.toggle_flag("mute", t)),
+                    item(("solo", t.id), "tick", f"Solo {t.name}", QRectF(ox + 40, y + ROW_H - 28, 24, 20), on=t.solo,
+                         press=lambda t=t: m.toggle_flag("solo", t))]
+            for s, x, w in spans:
+                code = proj.cell(t, s)
+                if not code.strip():
+                    gives = "empty"
+                else:
+                    res = m.score.result(t, s)
+                    gives = (f"mistake. {res.error}" if res.error
+                             else f"{len(res.events)} note{'s' if len(res.events) != 1 else ''}")
+                kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
+                                 QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
+            rows.append(item(("row", t.id), "group", f"Track {t.name}", QRectF(0, y, width, ROW_H), kids=kids))
+        rows.append(item(("add track",), "button", "Add a track", QRectF(ox, HEADER_H + len(proj.tracks) * ROW_H, HEADER_W, 36),
+                         press=lambda: m.pick_instrument(lambda name: m.add_track(name), self.mapToGlobal(self.centre()))))
+        return rows
+
+    def sync_access(self):
+        if getattr(self.main, "ready", False):
+            self.handles.sync(self.access_items)
+
+    def locate(self, pos):
+        """What is under a point: (kind, track, section, extra)."""
+        ox, oy = self.offsets()
+        x, y = pos.x() / Z, pos.y() / Z
+        in_left, in_top = x - ox < HEADER_W, y - oy < HEADER_H
+        track = section = None
+        if not in_top:
+            i = int((y - HEADER_H) // ROW_H)
+            if 0 <= i < len(self.project.tracks):
+                track = self.project.tracks[i]
+            elif i == len(self.project.tracks) and in_left:
+                return ("add track", None, None, None)
+        end = HEADER_W
+        if not in_left:
+            for s, sx, w in self.section_spans():
+                end = sx + w
+                if sx <= x < end:
+                    section = s
+                    break
+            else:
+                if in_top and x < end + 110:
+                    return ("add section", None, None, None)
+        if in_left and in_top:
+            return ("setup", None, None, None)
+        if in_left and track:
+            i = self.project.tracks.index(track)
+            lx, ly = x - ox, y - HEADER_H - i * ROW_H
+            if ROW_H - 30 <= ly <= ROW_H - 6 and 12 <= lx < 36:
+                return ("mute", track, None, None)
+            if ROW_H - 30 <= ly <= ROW_H - 6 and 40 <= lx < 64:
+                return ("solo", track, None, None)
+            return ("track", track, None, None)
+        if in_top and section:
+            sx = next(a for s, a, w in self.section_spans() if s is section)
+            edge = abs(x - (sx + section.bars * self.ppb)) < 6
+            return ("edge" if edge else "section", None, section, (x - sx) / self.ppb)
+        if track and section:
+            return ("cell", track, section, None)
+        return ("none", None, None, None)
+
+    # -- painting --------------------------------------------------------------
+    @painted
+    def paintEvent(self, _, p):
+        p.setRenderHint(QPainter.Antialiasing)
+        ox, oy = self.offsets()
+        view = QSizeF(self.scroll.viewport().size()) / Z
+        p.fillRect(self.rect(), QColor(BG))
+        p.scale(Z, Z)
+        proj, sel = self.project, self.main.selection
+        spans = self.section_spans()
+        small, tiny, bold = QFont(self.font()), mono(10), QFont(self.font())
+        small.setPointSize(11)
+        bold.setPointSize(13)
+        bold.setBold(True)
+        code_font = mono(11)
+        char_w = QFontMetricsF(code_font).horizontalAdvance("0")
+
+        trims = {t.id: self.main.score.trims(t) for t in proj.tracks}
+        firsts = {}                      # each section's first playing in the form
+        for part in self.main.score.parts:
+            firsts.setdefault(part.section.id, part)
+        column = {s.id: (sx, w) for s, sx, w in spans}
+        for ti, track in enumerate(proj.tracks):
+            y = HEADER_H + ti * ROW_H
+            if y + ROW_H < oy or y > oy + view.height():
+                continue
+            colour = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
+            audible = proj.audible(track)
+            for s, sx, w in spans:
+                if sx + w < ox or sx > ox + view.width():
+                    continue
+                r = QRectF(sx + 1, y + 1, w - 2, ROW_H - 2)
+                res = self.main.score.result(track, s)
+                code = proj.cell(track, s)
+                chosen = sel == ("cell", track.id, s.id)
+                fill = QColor(colour)
+                fill.setAlpha(82 if code.strip() else 16)
+                if not audible:
+                    fill.setAlpha(fill.alpha() // 2)
+                p.setPen(Qt.NoPen)
+                p.setBrush(fill)
+                p.drawRoundedRect(r, 5, 5)
+                p.save()
+                p.setClipRect(r)
+                if code.strip():
+                    show = self.main.cell_text
+                    events, beats = res.events, proj.section_beats(s)
+                    band = r                # where the notes and the level line are drawn
+                    if show in ("over", "code"):       # code on a dark panel at the top, notes in their own band below
+                        rows = [ln for ln in code.strip("\n").split("\n")][:3]
+                        block = 6 + len(rows) * LINE_H
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(QColor(14, 15, 19, 215))
+                        p.drawRoundedRect(QRectF(r.x() + 3, r.y() + 3, r.width() - 6, block), 4, 4)
+                        p.setOpacity(1.0 if audible else 0.55)
+                        p.setFont(code_font)
+                        for li, line in enumerate(rows):
+                            x = r.x() + 9
+                            for text, tint in coloured(line[:int(r.width() // char_w) + 1]):
+                                p.setPen(QColor(tint))
+                                p.drawText(QPointF(x, r.y() + 3 + LINE_H * (li + 1) - 2), text)
+                                x += char_w * len(text)
+                        p.setOpacity(1.0)
+                        band = QRectF(r.x(), r.y() + block + 6, r.width(), r.height() - block - 8)
+                        self.draw_roll(p, band.adjusted(4, 0, -4, -2), events, beats, colour.lighter(120) if audible else QColor(DIM))
+                        events = []
+                    lines = []
+                    if show == "caption":
+                        first = code.strip().split("\n")[0].strip()
+                        lines = [first[2:].strip()] if first.startswith("//") and first[2:].strip() else []
+                    p.setFont(small)
+                    p.setPen(QColor(255, 255, 255, 215))
+                    for li, line in enumerate(lines):
+                        p.drawText(QPointF(r.x() + 8, r.y() + 16 + li * 12), line)
+                    top = 24 if lines else 6
+                    if events:
+                        band = QRectF(r.x(), r.y() + top, r.width(), r.height() - top - 2)
+                        self.draw_roll(p, band.adjusted(4, 0, -4, -4), events, beats, colour.lighter(120) if audible else QColor(DIM))
+                else:
+                    band = r
+                if trims.get(track.id) and s.id in firsts:
+                    self.draw_trim(p, band, trims[track.id], float(firsts[s.id].start), proj.section_beats(s))
+                p.restore()
+                if res.error or chosen:
+                    p.setBrush(Qt.NoBrush)
+                    thick = (3 if self.hasFocus() else 2) if chosen else 1.5      # heavier while the keys are here
+                    p.setPen(QPen(QColor(BAD if res.error and not chosen else ACCENT), thick,
+                                  Qt.SolidLine if not res.error or not chosen else Qt.DashLine))
+                    if res.error and chosen:
+                        p.setPen(QPen(QColor(BAD), thick))
+                    p.drawRoundedRect(r, 5, 5)
+                    if res.error:
+                        badge(p, r.right() - 16, r.y() + 4)
+
+        # bar lines over the cells
+        bottom = HEADER_H + len(proj.tracks) * ROW_H
+        for s, sx, w in spans:
+            for b in range(1, s.bars):
+                p.setPen(QPen(QColor(255, 255, 255, 20), 1))
+                p.drawLine(QPointF(sx + b * self.ppb, HEADER_H + 2), QPointF(sx + b * self.ppb, bottom - 2))
+
+        # the looped stretch: everything outside it is dimmed
+        loop = self.main.loop_range() if self.main.loop_box.isChecked() else None
+        if loop:
+            x0, x1 = HEADER_W, self.width() / Z
+            looped = self.main.sel_section()
+            if looped and looped.id in column:
+                x0, x1 = column[looped.id][0], sum(column[looped.id])
+            shade = QColor(0, 0, 0, 110)
+            p.fillRect(QRectF(HEADER_W, HEADER_H, x0 - HEADER_W, bottom - HEADER_H), shade)
+            p.fillRect(QRectF(x1, HEADER_H, max(0.0, self.width() / Z - x1), bottom - HEADER_H), shade)
+            p.setPen(QPen(QColor(ACCENT), 1, Qt.DashLine))
+            for x in (x0 + 1, x1 - 1):
+                p.drawLine(QPointF(x, HEADER_H), QPointF(x, bottom))
+
+        # playhead
+        beat = self.main.player.position if self.main.player else None
+        heads = []                       # (x, bar.beat within the section) for each section sounding now
+        if beat is not None:
+            bpb = proj.beats_per_bar
+            for part in self.main.score.parts_at(beat):
+                if part.section.id in column:
+                    sx, w = column[part.section.id]
+                    local = float(beat - part.start)
+                    heads.append((sx + (local / bpb * self.ppb) % max(w, 1), f"{int(local // bpb) + 1}.{int(local % bpb) + 1}"))
+        for px, _ in heads:
+            glow = QColor(ACCENT)
+            glow.setAlpha(50)
+            p.setPen(QPen(glow, 6))
+            p.drawLine(QPointF(px, HEADER_H), QPointF(px, bottom))
+            p.setPen(QPen(QColor(ACCENT), 2))
+            p.drawLine(QPointF(px, HEADER_H), QPointF(px, bottom))
+
+        # section headers, pinned to the top
+        p.fillRect(QRectF(ox, oy, view.width(), HEADER_H), QColor(BG))
+        bar_no = 1
+        for s, sx, w in spans:
+            r = QRectF(sx + 1, oy + 1, w - 2, HEADER_H - 3)
+            chosen = sel[0] == "section" and sel[1] == s.id
+            p.setPen(QPen(QColor(ACCENT), 2) if chosen else Qt.NoPen)
+            p.setBrush(QColor(PANEL))
+            p.drawRoundedRect(r, 5, 5)
+            wash = QColor(SECTION_COLOURS[proj.sections.index(s) % len(SECTION_COLOURS)])
+            wash.setAlpha(58)
+            p.setPen(Qt.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(r, 5, 5)
+            p.save()
+            p.setClipRect(r)
+            p.setPen(Qt.NoPen)                 # the section's colour, as in the form strip
+            p.setBrush(QColor(SECTION_COLOURS[proj.sections.index(s) % len(SECTION_COLOURS)]))
+            p.drawRoundedRect(QRectF(r.x() + 8, r.y() + 8, 9, 9), 2, 2)
+            p.setPen(QColor(TEXT))
+            p.setFont(bold)
+            p.drawText(QPointF(r.x() + 23, r.y() + 18), s.name)
+            p.setFont(small)
+            p.setPen(QColor(DIM))
+            label = f"{s.bars} bar{'s' if s.bars != 1 else ''}"
+            p.drawText(QPointF(r.x() + 8, r.y() + 35), label)
+            self.draw_code(p, r.x() + 16 + p.fontMetrics().horizontalAdvance(label), r.y() + 35, s.code, code_font, char_w)
+            p.setFont(tiny)
+            for b in range(s.bars):
+                bx = sx + b * self.ppb
+                p.setPen(QColor(LINE))
+                p.drawLine(QPointF(bx, oy + HEADER_H - 9), QPointF(bx, oy + HEADER_H - 3))
+                if self.ppb >= 34 or b % 4 == 0:
+                    p.setPen(QColor(DIM))
+                    p.drawText(QPointF(bx + 3, oy + HEADER_H - 5), str(bar_no + b))
+            p.restore()
+            bar_no += s.bars
+        end = spans[-1][1] + spans[-1][2] if spans else HEADER_W
+        p.setPen(QColor(DIM))
+        p.setFont(small)
+        p.drawText(QRectF(end + 8, oy, 100, HEADER_H), Qt.AlignVCenter, "+ section")
+        if loop:        # a bar along the ruler marks the loop
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(ACCENT))
+            p.drawRoundedRect(QRectF(x0 + 2, oy + HEADER_H - 3, x1 - x0 - 4, 3), 1.5, 1.5)
+        for px, label in heads:   # the playhead's flag: bar . beat
+            p.setFont(tiny)
+            flag = QRectF(px - 1, oy + HEADER_H - 15, p.fontMetrics().horizontalAdvance(label) + 9, 13)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(ACCENT))
+            p.drawRoundedRect(flag, 2, 2)
+            p.setPen(QColor("#15161a"))
+            p.drawText(flag, Qt.AlignCenter, label)
+
+        # track headers, pinned to the left
+        p.fillRect(QRectF(ox, oy + HEADER_H, HEADER_W, view.height()), QColor(BG))
+        for ti, track in enumerate(proj.tracks):
+            y = HEADER_H + ti * ROW_H
+            r = QRectF(ox + 1, y + 1, HEADER_W - 3, ROW_H - 2)
+            chosen = sel[0] == "track" and sel[1] == track.id
+            p.setPen(QPen(QColor(ACCENT), 2) if chosen else Qt.NoPen)
+            p.setBrush(QColor(PANEL))
+            p.drawRoundedRect(r, 5, 5)
+            hue = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
+            wash = QColor(hue)
+            wash.setAlpha(40)
+            p.setPen(Qt.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(r, 5, 5)
+            p.setBrush(hue)
+            p.drawRoundedRect(QRectF(ox + 1, y + 1, 6, ROW_H - 2), 2, 2)
+            p.setPen(hue.lighter(125))
+            p.setFont(bold)
+            p.drawText(QRectF(ox + 13, y + 6, HEADER_W - 22, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(track.name, Qt.ElideRight, HEADER_W - 24))
+            p.setFont(small)
+            known = track.instrument in self.main.library
+            p.setPen(QColor(DIM if known else BAD))
+            p.drawText(QRectF(ox + 13, y + 28, HEADER_W - 22, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(track.instrument, Qt.ElideRight, HEADER_W - 24))
+            p.save()
+            p.setClipRect(r.adjusted(0, 0, -4, 0))
+            self.draw_code(p, ox + 13, y + 60, track.code, code_font, char_w)
+            p.restore()
+            for label, on, bx, tint in (("M", track.mute, 12, "#e0a040"), ("S", track.solo, 40, "#60b0e0")):
+                b = QRectF(ox + bx, y + ROW_H - 28, 24, 20)
+                p.setPen(Qt.NoPen)
+                p.setPen(QPen(QColor(TEXT), 1.5) if on else QPen(QColor(LINE), 1))      # lit, and ringed: not colour alone
+                p.setBrush(QColor(tint) if on else QColor(RAISED))
+                p.drawRoundedRect(b, 4, 4)
+                p.setPen(QColor("#111" if on else DIM))
+                p.drawText(b, Qt.AlignCenter, label)
+            g = QRectF(ox + 74, y + ROW_H - 21, HEADER_W - 90, 5)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(LINE))
+            p.drawRoundedRect(g, 2, 2)
+            p.setBrush(hue)
+            p.drawRoundedRect(QRectF(g.x(), g.y(), g.width() * min(track.gain, 1.5) / 1.5, 5), 2, 2)
+        p.setPen(QColor(DIM))
+        p.setFont(small)
+        p.drawText(QRectF(ox + 13, HEADER_H + len(proj.tracks) * ROW_H, HEADER_W, 36), Qt.AlignVCenter, "+ track")
+
+        # the corner: project setup
+        p.fillRect(QRectF(ox, oy, HEADER_W, HEADER_H), QColor(BG))
+        r = QRectF(ox + 1, oy + 1, HEADER_W - 3, HEADER_H - 3)
+        p.setPen(QPen(QColor(ACCENT), 2) if sel[0] == "setup" else Qt.NoPen)
+        p.setBrush(QColor(RAISED))
+        p.drawRoundedRect(r, 5, 5)
+        p.setPen(QColor(TEXT))
+        p.setFont(bold)
+        p.drawText(QPointF(r.x() + 10, r.y() + 17), "setup" + ("  ƒ" if proj.setup.strip() else ""))
+        p.setFont(small)
+        p.setPen(QColor(DIM))
+        p.drawText(QPointF(r.x() + 10, r.y() + 32), f"{proj.tempo:g} bpm · {proj.beats_per_bar}/4")
+
+
+    @staticmethod
+    def draw_code(p, x, y, code, font, char_w):
+        """The first working line of a header's code, coloured, on one line."""
+        line = next((ln.strip() for ln in code.split("\n") if ln.strip() and not ln.strip().startswith("//")), "")
+        p.setFont(font)
+        for text, tint in coloured(line[:80]):
+            p.setPen(QColor(tint))
+            p.drawText(QPointF(x, y), text)
+            x += char_w * len(text)
+
+    @staticmethod
+    def draw_trim(p, r, segments, start, length):
+        """The track's gain( ) curve across one cell: the top edge is 0 dB, the bottom -60."""
+        count = max(2, int(r.width() // 6))
+        levels = [Score.trim_at(segments, start + length * i / (count - 1) - (1e-6 if i == count - 1 else 0))
+                  for i in range(count)]
+        if all(abs(v) < 0.05 for v in levels):
+            return
+        points = [QPointF(r.x() + r.width() * i / (count - 1),
+                          r.y() + 3 + (r.height() - 6) * min(1.0, max(0.0, -v / 60)))
+                  for i, v in enumerate(levels)]
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 150), 1.3))
+        p.drawPolyline(points)
+
+    @staticmethod
+    def draw_roll(p, r, events, length, colour):
+        if not events or r.width() < 4 or r.height() < 6:
+            return
+        pitches = [e.pitch for e in events if e.pitch is not None]
+        lo, hi = (min(pitches), max(pitches)) if pitches else (0, 0)
+        span = max(hi - lo, 6)
+        lo -= (span - (hi - lo)) / 2
+        h = max(2.0, min(5.0, r.height() / (span + 1)))
+        p.setPen(Qt.NoPen)
+        p.setBrush(colour)
+        for e in events:
+            x = r.x() + e.beat / length * r.width()
+            if e.pitch is None:
+                p.drawRect(QRectF(x, r.y() + r.height() * 0.2, 2, r.height() * 0.7))
+            else:
+                y = r.bottom() - h - (e.pitch - lo) / span * (r.height() - h)
+                w = max(2.0, min(e.hold / length * r.width(), r.right() - x) - 1)
+                p.drawRect(QRectF(x, y, w, h))
+
+    # -- keys ------------------------------------------------------------------
+    def spot(self):
+        """(track index, section index) of the selection; -1 is the header row or column."""
+        m, p = self.main, self.project
+        t, s = m.sel_track(), m.sel_section()
+        return (p.tracks.index(t) if t else -1), (p.sections.index(s) if s else -1)
+
+    def centre(self):
+        """The middle of what is selected, in this widget's pixels."""
+        ti, si = self.spot()
+        spans = self.section_spans()
+        ox, oy = self.offsets()
+        x = spans[si][1] + spans[si][2] / 2 if si >= 0 else ox + HEADER_W / 2
+        y = HEADER_H + ti * ROW_H + ROW_H / 2 if ti >= 0 else oy + HEADER_H / 2
+        return QPoint(int(x * Z), int(y * Z))
+
+    def keyPressEvent(self, e):
+        m, p, k = self.main, self.project, e.key()
+        ti, si = self.spot()
+        steps = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
+        if k in steps and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            ti = max(-1, min(len(p.tracks) - 1, ti + steps[k][1]))
+            si = max(-1, min(len(p.sections) - 1, si + steps[k][0]))
+            m.select(("cell", p.tracks[ti].id, p.sections[si].id) if ti >= 0 and si >= 0 else
+                     ("track", p.tracks[ti].id) if ti >= 0 else ("section", p.sections[si].id) if si >= 0 else ("setup",))
+            at = self.centre()
+            self.scroll.ensureVisible(at.x(), at.y(), int((HEADER_W + 60) * Z), int((HEADER_H + ROW_H) * Z))
+        elif k in (Qt.Key_Return, Qt.Key_Enter):
+            m.editor.setFocus()
+        elif k == Qt.Key_Space:
+            m.toggle_play()
+        elif k == Qt.Key_M:
+            m.toggle_flag("mute")
+        elif k == Qt.Key_S:
+            m.toggle_flag("solo")
+        elif k == Qt.Key_F:
+            m.select(("form",))
+        elif k == Qt.Key_Menu or (k == Qt.Key_F10 and e.modifiers() & Qt.ShiftModifier):
+            kind = m.selection[0]
+            self.menu(kind, m.sel_track(), m.sel_section(), 0, self.mapToGlobal(self.centre()))
+        else:
+            super().keyPressEvent(e)
+
+    def focusInEvent(self, e):
+        self.update()
+
+    def focusOutEvent(self, e):
+        self.update()
+
+    # -- mouse -----------------------------------------------------------------
+    def mouseMoveEvent(self, e):
+        if self.drag:
+            section, x0, bars0 = self.drag
+            bars = max(1, int(round(bars0 + (e.position().x() - x0) / (self.ppb * Z))))
+            if bars != section.bars:
+                section.bars = bars
+                self.main.changed(structure=True)
+            return
+        kind = self.locate(e.position())[0]
+        self.setCursor(Qt.SizeHorCursor if kind == "edge" else Qt.ArrowCursor)
+
+    def mouseReleaseEvent(self, _):
+        self.drag = None
+
+    def mousePressEvent(self, e):
+        kind, track, section, extra = self.locate(e.position())
+        m = self.main
+        if e.button() == Qt.RightButton:
+            return self.menu(kind, track, section, extra, e.globalPosition().toPoint())
+        if kind == "edge":
+            m.checkpoint()
+            self.drag = (section, e.position().x(), section.bars)
+        elif kind == "mute" or kind == "solo":
+            m.checkpoint()
+            setattr(track, kind, not getattr(track, kind))
+            m.changed()
+        elif kind == "add track":
+            m.pick_instrument(lambda name: m.add_track(name), e.globalPosition().toPoint())
+        elif kind == "add section":
+            m.add_section()
+        elif kind == "setup" or kind == "form":
+            m.select((kind,))
+        elif kind == "track":
+            m.select(("track", track.id))
+        elif kind == "section":
+            m.select(("section", section.id))
+        elif kind == "cell":
+            m.select(("cell", track.id, section.id))
+
+    def mouseDoubleClickEvent(self, e):
+        kind, track, section, _ = self.locate(e.position())
+        if kind == "track":
+            self.main.rename(track, "Track name")
+        elif kind == "section":
+            self.main.rename(section, "Section name")
+        elif kind == "cell":
+            self.main.editor.setFocus()
+
+    def menu(self, kind, track, section, extra, where):
+        m, menu = self.main, QMenu(self)
+        if kind in ("section", "edge", "cell"):
+            if kind != "cell":
+                bar = int(round(extra))
+                a = menu.addAction(f"Split at bar line {bar}" if 0 < bar < section.bars else "Split (point at a bar line)")
+                a.setEnabled(0 < bar < section.bars)
+                a.triggered.connect(lambda: m.split_section(section, bar))
+            menu.addAction("Split in half").setEnabled(section.bars >= 2)
+            menu.actions()[-1].triggered.connect(lambda: m.split_section(section, section.bars // 2))
+            menu.addAction("Add section after").triggered.connect(lambda: m.add_section(section))
+            menu.addAction("Duplicate section").triggered.connect(lambda: m.duplicate_section(section))
+            menu.addAction("Rename section…").triggered.connect(lambda: m.rename(section, "Section name"))
+            a = menu.addAction("Remove section")
+            a.setEnabled(len(m.project.sections) > 1)
+            a.triggered.connect(lambda: m.remove_section(section))
+        if kind == "cell":
+            menu.addSeparator()
+            menu.addAction("Copy cell").triggered.connect(lambda: m.copy_cell(track, section))
+            a = menu.addAction("Paste cell")
+            a.setEnabled(m.clipboard is not None)
+            a.triggered.connect(lambda: m.paste_cell(track, section))
+            menu.addAction("Clear cell").triggered.connect(lambda: m.set_cell_code(track, section, ""))
+            menu.addSeparator()
+        if kind in ("track", "mute", "solo", "cell"):
+            sub = menu.addMenu("Instrument")
+            m.fill_instrument_menu(sub, lambda name: m.set_instrument(track, name))
+            menu.addAction("Add track below…").triggered.connect(
+                lambda: m.pick_instrument(lambda name: m.add_track(name, track), where))
+            menu.addAction("Rename track…").triggered.connect(lambda: m.rename(track, "Track name"))
+            menu.addAction("Remove track").triggered.connect(lambda: m.remove_track(track))
+        if not menu.isEmpty():
+            menu.exec(where)
+
+
+class Ribbon(QWidget):
+    """The form played out, in real time: each section as it comes, layered where playheads
+    overlap, wider where the tempo is slower, with the tempo drawn underneath."""
+    LANE, CHIP, TEMPO = 24, 60, 28
+
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self.lanes = []
+        self.rows = 1
+        self.handles = Handles(self)
+        self.setFont(mono(11))
+        self.setMouseTracking(True)
+
+    def arrange(self):
+        """Put the parts on as few rows as their overlaps allow."""
+        ends, self.lanes = [], []
+        for part in self.main.score.parts:
+            lane = next((i for i, end in enumerate(ends) if end <= part.start), len(ends))
+            if lane == len(ends):
+                ends.append(0)
+            ends[lane] = part.end
+            self.lanes.append((lane, part))
+        self.rows = max(1, min(len(ends), 4))
+        self.setFixedHeight(int((12 + self.LANE * self.rows + self.TEMPO) * Z))
+        self.update()
+        self.sync_access()
+
+    def choose(self, part):
+        """Select a part's section, keeping to the track in hand."""
+        main = self.main
+        t = main.sel_track() or (main.project.tracks[0] if main.project.tracks else None)
+        main.select(("cell", t.id, part.section.id) if t else ("section", part.section.id))
+
+    def access_items(self):
+        main, score = self.main, self.main.score
+        left, k, m = self.span()
+        bpb = main.project.beats_per_bar
+        broken = score.form_result.error
+        items = [item(("form",), "button",
+                      ("Selected. " if main.selection[0] == "form" else "") + "Form: the order the sections play in"
+                      + (". It has a mistake, so the sections play in order" if broken else ""),
+                      QRectF(6, 6, self.CHIP, self.LANE * self.rows - 3),
+                      spoken(main.project.form, "Form code"), lambda: main.select(("form",)))]
+        for i, (lane, part) in enumerate(self.lanes):
+            x0, x1 = left + m.seconds(part.start) * k, left + m.seconds(part.end) * k
+            at = m.seconds(part.start)
+            bars = float(part.beats) / bpb
+            items.append(item(("part", i), "button",
+                              f"Part {i + 1} of {len(self.lanes)}: {self.label(part)}, from bar {float(part.start) / bpb + 1:g}, "
+                              f"{bars:g} bar{'s' if bars != 1 else ''}, at {int(at // 60)}:{int(at % 60):02d}, "
+                              f"{m.bpm(part.start):.0f} beats a minute",
+                              QRectF(x0 + 0.5, 6 + min(lane, 3) * self.LANE, max(2.0, x1 - x0 - 1.5), self.LANE - 3),
+                              press=lambda part=part: self.choose(part)))
+        return items
+
+    def sync_access(self):
+        if getattr(self.main, "ready", False):
+            self.handles.sync(self.access_items)
+
+    def resizeEvent(self, e):
+        self.sync_access()
+
+    def span(self):
+        """(left edge, pixels a second, the tempo map)."""
+        m = self.main.score.tempo_map
+        left = self.CHIP + 14
+        return left, (self.width() / Z - left - 12) / max(m.seconds(self.main.score.length), 0.5), m
+
+    def label(self, part):
+        text = part.section.name
+        if part.transpose:
+            text += f" {part.transpose:+d}"
+        if part.only is not None:
+            text += " [" + " ".join(part.only) + "]"
+        if part.mute:
+            text += " −" + " −".join(part.mute)
+        return text
+
+    def colour(self, section):
+        sections = self.main.project.sections
+        return QColor(SECTION_COLOURS[sections.index(section) % len(SECTION_COLOURS)] if section in sections else DIM)
+
+    @painted
+    def paintEvent(self, _, p):
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(BG))
+        p.scale(Z, Z)
+        main, score = self.main, self.main.score
+        left, k, m = self.span()
+        beat = main.player.position if main.player else None
+        chosen = main.sel_section()
+
+        # the chip that opens the form's code
+        chip = QRectF(6, 6, self.CHIP, self.LANE * self.rows - 3)
+        broken = score.form_result.error
+        p.setPen(QPen(QColor(ACCENT), 2) if main.selection[0] == "form" else QPen(QColor(BAD), 1.5) if broken else Qt.NoPen)
+        p.setBrush(QColor(RAISED))
+        p.drawRoundedRect(chip, 4, 4)
+        bold = QFont(main.font())
+        bold.setPointSize(13)
+        bold.setBold(True)
+        p.setFont(bold)
+        p.setPen(QColor(TEXT))
+        p.drawText(chip, Qt.AlignCenter, "form")
+
+        p.setFont(self.font())
+        for lane, part in self.lanes:
+            if lane > 3:
+                continue
+            x0, x1 = left + m.seconds(part.start) * k, left + m.seconds(part.end) * k
+            r = QRectF(x0 + 0.5, 6 + lane * self.LANE, max(2.0, x1 - x0 - 1.5), self.LANE - 3)
+            now = beat is not None and part.start <= beat < part.end
+            tint = self.colour(part.section)
+            fill = QColor(tint)
+            fill = fill.lighter(125) if now else fill
+            p.setPen(QPen(QColor("#ffffff"), 2) if part.section is chosen else Qt.NoPen)
+            p.setBrush(fill)
+            p.drawRoundedRect(r, 3, 3)
+            p.setPen(QColor("#101116"))            # dark on full colour reads best
+            if r.width() > 16:
+                p.drawText(r.adjusted(6, 0, -3, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                           p.fontMetrics().elidedText(("▶ " if now else "") + self.label(part), Qt.ElideRight, int(r.width() - 9)))
+
+        # tempo underneath: a line over the song, with its value wherever it settles
+        top = 8 + self.LANE * self.rows
+        end = score.length
+        values = [m.bpm(end * i / 160) for i in range(161)]
+        low, high = min(values), max(values)
+        room = self.TEMPO - 12
+
+        def y(bpm):
+            return top + room + 2 - (room * (bpm - low) / (high - low) if high > low else room / 2)
+        p.setPen(QPen(QColor(DIM), 1.6))
+        p.drawPolyline([QPointF(left + m.seconds(end * i / 160) * k, y(v)) for i, v in enumerate(values)])
+        p.setFont(mono(10))
+        p.setPen(QColor(TEXT))
+        p.drawText(QRectF(6, top, self.CHIP, self.TEMPO - 6), Qt.AlignCenter, "bpm")
+        last = -100.0
+        for b0, b1, a, c in m.segments:
+            if b0 >= end:
+                break
+            if a == c:                      # label the steady stretches
+                x = left + m.seconds(b0) * k
+                if x - last > 34:
+                    p.drawText(QPointF(x + 3, y(a) - 3 if y(a) - 3 > top + 8 else y(a) + 10), f"{a:g}")
+                    last = x
+        total = m.seconds(end)
+        p.drawText(QRectF(self.width() / Z - 60, top, 52, self.TEMPO - 6), Qt.AlignRight | Qt.AlignBottom, f"{int(total // 60)}:{int(total % 60):02d}")
+
+        if beat is not None:
+            x = left + m.seconds(beat) * k
+            p.setPen(QPen(QColor("#ffffff"), 1.5))
+            p.drawLine(QPointF(x, 3), QPointF(x, self.height() / Z - 3))
+
+    def mousePressEvent(self, e):
+        left, k, m = self.span()
+        x, y = e.position().x() / Z, e.position().y() / Z
+        if x < left - 4:
+            return self.main.select(("form",))
+        for lane, part in self.lanes:
+            if left + m.seconds(part.start) * k <= x < left + m.seconds(part.end) * k and lane == int((y - 6) // self.LANE):
+                return self.choose(part)
+
+
+class Strip(QScrollArea):
+    """A row of controls that scrolls sideways when the window is too narrow for it,
+    rather than forcing the window wider."""
+
+    def __init__(self, inner):
+        super().__init__()
+        self.setWidget(inner)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setStyleSheet("QScrollArea { background:transparent }")
+        self.viewport().setAutoFillBackground(False)
+        inner.setAutoFillBackground(False)
+        self.fit()
+
+    def fit(self):
+        self.widget().layout().activate()
+        need = self.widget().minimumSizeHint()
+        bar = self.horizontalScrollBar().sizeHint().height() if need.width() > self.width() else 0
+        self.setFixedHeight(need.height() + bar)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
+
+
+class FocusRing(QWidget):
+    """A thick outline round whatever has the keyboard, drawn over the window."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.hide()
+
+    def follow(self, w):
+        window = self.parentWidget()
+        if w is None or w is self or not window.isAncestorOf(w):
+            return self.hide()
+        outer = w.parentWidget()
+        if outer and isinstance(outer.parentWidget(), QAbstractScrollArea) and outer is outer.parentWidget().viewport():
+            w = outer.parentWidget()          # a scrolled pane: ring the part that shows
+        box = QRect(w.mapTo(window, QPoint(0, 0)), w.size()).adjusted(-3, -3, 3, 3)
+        if box != self.geometry():
+            self.setGeometry(box)
+        self.show()
+        self.raise_()
+
+    @painted
+    def paintEvent(self, _, p):
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(ACCENT), 3))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 5, 5)
+
+
+class Access(QDialog):
+    """The accessibility choices. Each takes effect as it is changed, and is remembered."""
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.main = main
+        self.setWindowTitle("Accessibility")
+        form = QFormLayout(self)
+        form.setVerticalSpacing(10)
+
+        def choice(key, options, tip):
+            box = QComboBox()
+            for value, text in options:
+                box.addItem(text, value)
+            box.setCurrentIndex(max(0, [v for v, _ in options].index(main.acc[key]) if main.acc[key] in [v for v, _ in options] else 0))
+            box.currentIndexChanged.connect(lambda i: main.set_access(key, box.itemData(i)))
+            box.setToolTip(tip)
+            return box
+
+        def tick(key, text, tip, enabled=True):
+            box = QCheckBox(text)
+            box.setChecked(bool(main.acc[key]) and enabled)
+            box.setEnabled(enabled)
+            box.toggled.connect(lambda on: main.set_access(key, on))
+            box.setToolTip(tip)
+            box.setAccessibleDescription(tip)
+            return box
+
+        def heading(text):
+            label = QLabel(text)
+            f = label.font()
+            f.setBold(True)
+            label.setFont(f)
+            form.addRow(label)
+
+        heading("Seeing")
+        self.scale = choice("scale", [(v, f"{round(v * 100)}%") for v in SCALES],
+                            "The size of all text, the arrangement, the form strip and the cell grid.")
+        self.theme = choice("theme", [("standard", "Standard"), ("contrast", "High contrast")],
+                            "High contrast is white on black, with brighter lines and code colours.")
+        self.palette = choice("palette", [("vivid", "Vivid"), ("safe", "Colour-blind safe")],
+                              "Track and section colours that stay apart under the common kinds of colour blindness.")
+        form.addRow("Size of text and interface", self.scale)
+        form.addRow("Theme", self.theme)
+        form.addRow("Track and section colours", self.palette)
+        form.addRow(tick("focus", "Strong outline round whatever has the keyboard",
+                         "A thick outline follows the keyboard focus between panes, boxes and buttons."))
+        form.addRow(tick("cursor", "Wide text cursor in the code", "Makes the insertion point four times as wide."))
+        form.addRow(tick("motion", "Reduce motion",
+                         "While playing, the playheads and lit cells move once a beat instead of continuously."))
+        heading("Hearing what is on screen")
+        form.addRow(tick("reader", "Screen reader support",
+                         "Lets a screen reader such as VoiceOver explore the arrangement, cell grid and form strip, "
+                         "and tells it what is selected and when code has a mistake or is fixed."))
+        form.addRow(tick("speak", "Speak announcements aloud",
+                         "Speaks what is selected, mistakes and fixes, using the computer's voice.",
+                         enabled=main.voice_available()))
+        form.addRow(tick("beep", "Sound a cue when code has a mistake", "The system alert sounds when working code stops working."))
+        note = QLabel("Every choice is also in reach from the keyboard: see the Go and View menus. "
+                      "Mistakes, mute, solo and the playing section are marked with symbols as well as colour.")
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close | QDialogButtonBox.RestoreDefaults)
+        buttons.rejected.connect(self.close)
+        buttons.button(QDialogButtonBox.Close).clicked.connect(self.close)
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self.restore)
+        form.addRow(buttons)
+
+    def restore(self):
+        self.main.reset_access()
+        self.close()
+
+
+class Main(QMainWindow):
+    def __init__(self, path=None, sound=True):
+        super().__init__()
+        self.library = instruments.scan()
+        self.project = Project.blank()
+        self.score = Score(self.project, self.library)
+        self.server = self.player = None
+        self.path = None
+        self.selection = ("setup",)
+        self.clipboard = None
+        self.undo_stack, self.redo_stack = [], []
+        self.saved = self.project.to_json()
+        self.loading = False
+        self.marks = []           # instructions lit in the editor
+        self.settings = app_settings()
+        self.cell_text = self.settings.value("cells", "over")          # what arrangement cells show with their notes
+        if self.cell_text not in ("over", "notes", "caption"):
+            self.cell_text = "over"
+        self.fitted = True        # the arrangement keeps to its tracks until its divider is dragged
+        s = self.settings
+        self.acc = dict(scale=s.value("access/scale", 1.0, type=float), theme=s.value("access/theme", "standard"),
+                        palette=s.value("access/palette", "vivid"), focus=s.value("access/focus", False, type=bool),
+                        cursor=s.value("access/cursor", False, type=bool), motion=s.value("access/motion", False, type=bool),
+                        speak=s.value("access/speak", False, type=bool), beep=s.value("access/beep", False, type=bool),
+                        reader=s.value("access/reader", False, type=bool))
+        Handles.on = self.acc["reader"]
+        if self.acc["scale"] not in SCALES:
+            self.acc["scale"] = 1.0
+        if self.acc["theme"] not in THEMES:
+            self.acc["theme"] = "standard"
+        if self.acc["palette"] not in PALETTES:
+            self.acc["palette"] = "vivid"
+        global Z, BASE_FONT
+        Z = self.acc["scale"]
+        BASE_FONT = BASE_FONT or QFont(QApplication.font())
+        apply_look(self.acc["theme"], self.acc["palette"])
+        self.voice = None
+        self.heard = (None, False, "")     # (selection, was a mistake, its words) last announced
+        self.said = ""                     # the last announcement
+        self.last_cell = None
+        self.drawn_beat = None
+        self.ready = False
+        self.typing = False       # a run of typing is one undo step
+
+        self.build()
+        self.ring = FocusRing(self)
+        self.restyle()
+        self.resize(1280, 800)
+        if path:
+            self.open(path)
+        else:
+            t, s = self.project.tracks[0], self.project.sections[0]
+            self.select(("cell", t.id, s.id))
+        self.refresh()
+        self.tick = QTimer(self, interval=12)
+        self.tick.timeout.connect(self.pump)
+        self.tick.start()
+        self.watch = QTimer(self, interval=90)        # keeps the focus outline on what has the keyboard
+        self.watch.timeout.connect(lambda: self.ring.follow(QApplication.focusWidget()) if self.acc["focus"] else self.ring.hide())
+        self.watch.start()
+        self.ready = True
+        self.sync_access()
+        if sound:
+            QTimer.singleShot(150, self, self.start_sound)
+
+    # -- layout ----------------------------------------------------------------
+    def build(self):
+        bar = self.addToolBar("Transport")
+        bar.setMovable(False)
+        self.play_button = QPushButton("▶  Play")
+        self.play_button.setFixedWidth(92)
+        self.play_button.setStyleSheet(f"QPushButton {{ color:#15161a; background:{ACCENT}; border:none; border-radius:4px; "
+                                       f"padding:4px 8px; font-weight:600 }} QPushButton:hover {{ background:#ffe6bf }}")
+        self.play_button.clicked.connect(self.toggle_play)
+        bar.addWidget(self.play_button)
+        self.loop_box = QCheckBox("Loop section")
+        self.loop_box.toggled.connect(self.loop_changed)
+        bar.addWidget(self.loop_box)
+        bar.addSeparator()
+        bar.addWidget(QLabel("  Tempo "))
+        self.tempo = QDoubleSpinBox(minimum=20, maximum=400, decimals=1, singleStep=1)
+        self.tempo.valueChanged.connect(self.tempo_changed)
+        bar.addWidget(self.tempo)
+        self.where = QLabel("")
+        self.where.setFont(mono(12))
+        self.where.setMinimumWidth(190)
+        bar.addWidget(self.where)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+        self.sound_label = QLabel("Sound starting…  ")
+        bar.addWidget(self.sound_label)
+
+        scroll = QScrollArea()
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidgetResizable(True)
+        self.grid = Grid(self, scroll)
+        scroll.setWidget(self.grid)
+
+        # the inspector: one strip above the code, for the selected track, section or project
+        self.dim_labels = []
+        def row(*items):
+            box = QWidget()
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(6)
+            for item in items:
+                if isinstance(item, str):
+                    item = QLabel(item)
+                    self.dim_labels.append(item)
+                h.addWidget(item)
+            return box
+        self.track_name = QLineEdit()
+        self.track_name.setFixedWidth(110)
+        self.track_name.editingFinished.connect(lambda: self.apply_name(self.sel_track(), self.track_name))
+        self.inst_button = QPushButton()
+        self.inst_button.setMinimumWidth(110)
+        self.inst_button.clicked.connect(lambda: self.pick_instrument(
+            lambda n: self.set_instrument(self.sel_track(), n), self.inst_button.mapToGlobal(self.inst_button.rect().bottomLeft())))
+        self.gain = QSlider(Qt.Horizontal, minimum=0, maximum=150)
+        self.gain.setFixedWidth(110)
+        self.gain.valueChanged.connect(self.gain_changed)
+        self.mute, self.solo = QCheckBox("Mute"), QCheckBox("Solo")
+        self.mute.clicked.connect(lambda on: self.flag("mute", on))
+        self.solo.clicked.connect(lambda on: self.flag("solo", on))
+        self.track_box = row("Track", self.track_name, self.inst_button, "Level", self.gain, self.mute, self.solo)
+
+        self.section_name = QLineEdit()
+        self.section_name.setFixedWidth(100)
+        self.section_name.editingFinished.connect(lambda: self.apply_name(self.sel_section(), self.section_name))
+        self.bars = QSpinBox(minimum=1, maximum=256)
+        self.bars.valueChanged.connect(self.bars_changed)
+        self.section_box = row("   Section", self.section_name, "Bars", self.bars)
+
+        self.bpb = QSpinBox(minimum=1, maximum=16)
+        self.bpb.valueChanged.connect(lambda v: self.project_value("beats_per_bar", v))
+        self.seed = QSpinBox(minimum=0, maximum=99999)
+        self.seed.valueChanged.connect(lambda v: self.project_value("seed", v))
+        self.project_box = row("Beats per bar", self.bpb, "Chance seed", self.seed)
+
+        strip = QWidget()
+        h = QHBoxLayout(strip)
+        h.setContentsMargins(2, 0, 2, 4)
+        for box in (self.track_box, self.section_box, self.project_box):
+            h.addWidget(box)
+        h.addStretch()
+
+        self.title = QLabel()
+        self.title.setFont(mono(12))
+        self.title.setStyleSheet(f"color:{TEXT}; padding:6px 2px 2px 2px")
+        self.editor = CodeEdit()
+        self.editor.textChanged.connect(self.code_typed)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setFont(mono(11))
+        self.count = QLabel()             # what the code gives, when it works
+        self.count.setFont(mono(11))
+        self.count.setStyleSheet(f"color:{DIM}; padding:6px 4px 2px 2px")
+        head = QHBoxLayout()
+        head.addWidget(self.title)
+        head.addWidget(self.count, 1)                # the count gives way first; neither makes the window wider
+        self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.count.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.title.setMinimumWidth(1)
+        self.status.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        mid = QWidget()
+        v = QVBoxLayout(mid)
+        v.setContentsMargins(8, 0, 4, 6)
+        self.cells = CellGrid()
+        self.cells.edited.connect(self.grid_edited)
+        self.cell_scroll = QScrollArea()
+        self.cell_scroll.setWidget(self.cells)
+        self.cell_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.cell_scroll.setStyleSheet(f"QScrollArea {{ background:{BASE} }}")
+        self.cell_scroll.setMinimumHeight(70)
+        self.cell_scroll.setMinimumWidth(180)
+        self.code_split = QSplitter(Qt.Horizontal)
+        self.code_split.addWidget(self.editor)
+        self.code_split.addWidget(self.cell_scroll)
+        self.code_split.setChildrenCollapsible(False)
+        self.code_split.setSizes([520, 380])
+        self.code_fitted = True
+        self.code_split.splitterMoved.connect(lambda *_: setattr(self, "code_fitted", False))
+        v.addLayout(head)
+        self.strip = Strip(strip)
+        v.addWidget(self.strip)
+        v.addWidget(self.code_split, 1)
+        v.addWidget(self.status)
+
+        # on the right: the sound's controls, and the language reference when asked for
+        self.controls = QTextBrowser()
+        self.controls.setFrameShape(QTextBrowser.NoFrame)
+        self.help = QTextBrowser()
+        self.help.setFrameShape(QTextBrowser.NoFrame)
+        self.help.setHtml(REFERENCE)
+        self.right = QWidget()
+        v = QVBoxLayout(self.right)
+        v.setContentsMargins(4, 6, 0, 6)
+        v.addWidget(self.controls, 2)
+        v.addWidget(self.help, 3)
+
+        self.lower = lower = QSplitter(Qt.Horizontal)
+        for w in (mid, self.right):
+            lower.addWidget(w)
+        lower.setStretchFactor(0, 1)
+        self.split = split = QSplitter(Qt.Vertical)
+        self.ribbon = Ribbon(self)
+        top = QWidget()
+        v = QVBoxLayout(top)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(self.ribbon)
+        v.addWidget(scroll, 1)
+        split.addWidget(top)
+        split.addWidget(lower)
+        split.setStretchFactor(1, 1)
+        split.splitterMoved.connect(lambda *_: setattr(self, "fitted", False))
+        self.setCentralWidget(split)
+
+        self.debounce = QTimer(self, interval=220, singleShot=True)
+        self.debounce.timeout.connect(self.refresh)
+        self.idle = QTimer(self, interval=1200, singleShot=True)
+        self.idle.timeout.connect(lambda: setattr(self, "typing", False))
+
+        def act(menu, text, slot, key=None):
+            a = QAction(text, self)
+            if key:
+                a.setShortcut(QKeySequence(key))
+            a.triggered.connect(lambda: slot())
+            menu.addAction(a)
+            return a
+        mb = self.menuBar()
+        m = mb.addMenu("File")
+        act(m, "New", self.new, QKeySequence.New)
+        act(m, "Open…", self.open_dialog, QKeySequence.Open)
+        ex = m.addMenu("Examples")
+        for p in sorted(EXAMPLES.glob("*.tessera")):
+            act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
+        m.addSeparator()
+        act(m, "Save", self.save, QKeySequence.Save)
+        act(m, "Save As…", self.save_as, QKeySequence.SaveAs)
+        act(m, "Export WAV…", self.export, "Ctrl+E")
+        m = mb.addMenu("Edit")
+        act(m, "Undo", self.undo, "Ctrl+Z")
+        act(m, "Redo", self.redo, "Ctrl+Shift+Z")
+        m.addSeparator()
+        act(m, "Line Up Columns", self.tidy, "Ctrl+Shift+L")
+        m = mb.addMenu("View")
+        self.show_cells = act(m, "Cell Grid", lambda: self.load_editor(), "Ctrl+G")
+        self.show_cells.setCheckable(True)
+        self.show_cells.setChecked(True)
+        self.show_help = act(m, "Language Reference", self.reference_toggled, "Ctrl+/")
+        self.show_help.setCheckable(True)
+        self.show_help.setChecked(self.settings.value("reference", False, type=bool))
+        m.addSeparator()
+        sub = m.addMenu("Arrangement Cells Show")
+        group = QActionGroup(self)
+        for key, text in (("over", "Code and Notes"), ("caption", "Notes and a Caption"), ("notes", "Notes Only")):
+            a = act(sub, text, lambda key=key: self.set_cell_text(key))
+            a.setCheckable(True)
+            a.setChecked(key == self.cell_text)
+            group.addAction(a)
+        act(m, "Fit the Arrangement", lambda: self.fit(True))
+        m.addSeparator()
+        act(m, "Accessibility…", self.open_access, "Ctrl+Alt+A")
+        self.reader_action = act(m, "Screen Reader Support", lambda: self.set_access("reader", not self.acc["reader"]), "Ctrl+Alt+R")
+        self.reader_action.setCheckable(True)
+        self.reader_action.setChecked(self.acc["reader"])
+        act(m, "Larger Text", lambda: self.step_scale(1), "Ctrl+Alt+=")
+        act(m, "Smaller Text", lambda: self.step_scale(-1), "Ctrl+Alt+-")
+        act(m, "Describe the Selection", lambda: self.announce(self.describe(), force=True), "Ctrl+I")
+        self.reference_toggled()
+        m = mb.addMenu("Go")
+        act(m, "Setup", lambda: self.go("setup"), "Ctrl+1")
+        act(m, "Form", lambda: self.go("form"), "Ctrl+2")
+        act(m, "This Track's Code", lambda: self.go("track"), "Ctrl+3")
+        act(m, "This Section's Code", lambda: self.go("section"), "Ctrl+4")
+        act(m, "Back to the Cell", lambda: self.go("cell"), "Ctrl+5")
+        m.addSeparator()
+        for text, key, step in (("Cell to the Left", "Ctrl+Alt+Left", (-1, 0)), ("Cell to the Right", "Ctrl+Alt+Right", (1, 0)),
+                                ("Cell Above", "Ctrl+Alt+Up", (0, -1)), ("Cell Below", "Ctrl+Alt+Down", (0, 1))):
+            act(m, text, lambda step=step: self.step_cell(*step), key)
+        m.addSeparator()
+        act(m, "Next Pane", lambda: self.pane(1), "F6")
+        act(m, "Previous Pane", lambda: self.pane(-1), "Shift+F6")
+        m = mb.addMenu("Grid")
+        act(m, "Add Track…", lambda: self.pick_instrument(lambda n: self.add_track(n)), "Ctrl+T")
+        act(m, "Add Section", self.add_section, "Ctrl+Shift+N")
+        act(m, "Split Section in Half", lambda: self.sel_section() and self.split_section(
+            self.sel_section(), self.sel_section().bars // 2), "Ctrl+D")
+        act(m, "Import SynthDef…", self.import_synthdef)
+        m.addSeparator()
+        act(m, "Mute or Unmute the Track", lambda: self.toggle_flag("mute"), "Ctrl+Alt+M")
+        act(m, "Solo or Unsolo the Track", lambda: self.toggle_flag("solo"), "Ctrl+Alt+S")
+        m.addSeparator()
+        act(m, "Zoom In", lambda: self.zoom(1.25), "Ctrl+=")
+        act(m, "Zoom Out", lambda: self.zoom(0.8), "Ctrl+-")
+        m = mb.addMenu("Transport")
+        act(m, "Play / Stop", self.toggle_play, "Ctrl+Return")
+        act(m, "Loop Section", self.loop_box.toggle, "Ctrl+L")
+
+        # names for screen readers: the painted panes describe themselves, and say what the keys do
+        for widget, name, about in (
+                (self.grid, "Arrangement", "Tracks down, sections across. Arrow keys move between cells and their headers. "
+                                           "Return edits the code, Space plays, M mutes and S solos the track, F opens the form. "
+                                           "Each row is a group holding its header and cells; pressing one selects it."),
+                (self.cells, "Cell grid", "The selected cell's own grid. Arrow keys move, Return edits a cell, Delete clears it. "
+                             "Each row is a group of cells; pressing one puts the cursor on it."),
+                (self.ribbon, "Form strip", "The song as it will play, part by part. Pressing a part selects its section."),
+                (self.editor, "Code", ""), (self.play_button, "Play or stop", ""), (self.loop_box, "Loop the selected section", ""),
+                (self.tempo, "Tempo in beats a minute", ""), (self.track_name, "Track name", ""), (self.inst_button, "Track sound", ""),
+                (self.gain, "Track level", ""), (self.section_name, "Section name", ""), (self.bars, "Bars in the section", ""),
+                (self.bpb, "Beats per bar", ""), (self.seed, "Chance seed", ""), (self.controls, "The sound's controls", ""),
+                (self.help, "Language reference", ""), (self.status, "Mistake in the code", ""), (self.count, "What the code gives", ""),
+                (self.where, "Position and tempo", "")):
+            widget.setAccessibleName(name)
+            widget.setAccessibleDescription(about)
+        self.cells.moved.connect(lambda words: self.announce(words))
+
+    # -- accessibility -----------------------------------------------------------
+    def restyle(self):
+        """Apply the size, theme and palette to everything already on screen."""
+        global Z
+        Z = self.acc["scale"]
+        apply_look(self.acc["theme"], self.acc["palette"])
+        app = QApplication.instance()
+        font = QFont(BASE_FONT)
+        font.setPointSizeF(BASE_FONT.pointSizeF() * Z)
+        app.setFont(font)
+        dark(app)
+        side = int(15 * Z)                 # tick boxes with an edge that shows, and a tick drawn to match the theme
+        tick = QPixmap(side * 2, side * 2)
+        tick.fill(Qt.transparent)
+        tp = QPainter(tick)
+        tp.setRenderHint(QPainter.Antialiasing)
+        tp.setPen(QPen(QColor("#101116"), side * 0.36, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        tp.drawPolyline([QPointF(side * 0.44, side * 1.04), QPointF(side * 0.84, side * 1.44), QPointF(side * 1.56, side * 0.56)])
+        tp.end()
+        path = os.path.join(tempfile.gettempdir(), f"tessera-tick-{os.getpid()}.png")
+        tick.save(path)
+        app.setStyleSheet(
+            f"QCheckBox::indicator {{ width:{side}px; height:{side}px; border:{max(1, round(1.5 * Z))}px solid {DIM}; "
+            f"border-radius:3px; background:{BASE} }} "
+            f"QCheckBox::indicator:checked {{ background:{ACCENT}; border-color:{TEXT}; image:url({path}) }} "
+            f"QCheckBox::indicator:disabled {{ border-color:{FAINT} }}")
+        for w in self.findChildren(QWidget):
+            if not isinstance(w, (Grid, Ribbon, CellGrid, Entry, Numbers, CodeEdit)) and not self.editor.isAncestorOf(w):
+                w.setFont(font)
+        self.editor.rescale(self.acc["cursor"])
+        for label, size in ((self.title, 12), (self.status, 11), (self.count, 11), (self.where, 12)):
+            label.setFont(mono(size * Z))
+        self.title.setStyleSheet(f"color:{TEXT}; padding:6px 2px 2px 2px")
+        self.count.setStyleSheet(f"color:{DIM}; padding:6px 4px 2px 2px")
+        self.cell_scroll.setStyleSheet(f"QScrollArea {{ background:{BASE} }}")
+        self.play_button.setStyleSheet(f"QPushButton {{ color:#15161a; background:{ACCENT}; border:none; border-radius:4px; "
+                                       f"padding:4px 8px; font-weight:600 }} QPushButton:hover {{ background:#ffe6bf }}")
+        for label in self.dim_labels:
+            label.setStyleSheet(f"color:{DIM}")
+        for widget, width in ((self.play_button, 92), (self.track_name, 110), (self.section_name, 100), (self.gain, 110)):
+            widget.setFixedWidth(int(width * Z))
+        self.inst_button.setMinimumWidth(int(110 * Z))
+        self.strip.fit()
+        self.where.setMinimumWidth(int(190 * Z))
+        self.grid.resize_to_project()
+        self.load_editor()
+        self.ribbon.arrange()
+        self.refresh()
+        QTimer.singleShot(0, self, lambda: (self.fit(), self.fit_code()))     # dropped if the window has gone
+
+    def set_access(self, key, value):
+        self.acc[key] = value
+        self.settings.setValue("access/" + key, value)
+        if key in ("scale", "theme", "palette", "cursor"):
+            self.restyle()
+        if key == "reader":
+            self.reader_changed()
+        if key == "speak" and value:
+            self.announce("Announcements will be spoken.", force=True)
+
+    def reader_changed(self):
+        Handles.on = self.acc["reader"]
+        self.reader_action.setChecked(self.acc["reader"])
+        self.sync_access()
+
+    def reset_access(self):
+        for key, value in dict(scale=1.0, theme="standard", palette="vivid", focus=False, cursor=False, motion=False,
+                               speak=False, beep=False, reader=False).items():
+            self.acc[key] = value
+            self.settings.setValue("access/" + key, value)
+        self.reader_changed()
+        self.restyle()
+
+    def step_scale(self, by):
+        i = max(0, min(len(SCALES) - 1, SCALES.index(self.acc["scale"]) + by))
+        self.set_access("scale", SCALES[i])
+        self.announce(f"Text size {round(SCALES[i] * 100)} percent", force=True)
+
+    def open_access(self):
+        Access(self).exec()
+
+    def voice_available(self):
+        try:
+            from PySide6.QtTextToSpeech import QTextToSpeech  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+    def announce(self, words, force=False):
+        """Say something to whoever cannot see it: a screen reader if support for one is on, and the voice if
+        that is. Either also shows it at the bottom of the window; force shows it there regardless."""
+        if not words or not (self.ready or force):
+            return
+        self.said = words
+        if force or self.acc["reader"] or self.acc["speak"]:
+            self.statusBar().showMessage(words, 6000)
+        if self.acc["reader"]:
+            try:
+                QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(self, words))
+            except Exception:      # an accessibility bridge that will not take it must not stop the work
+                pass
+        if self.acc["speak"] and self.voice_available():
+            if self.voice is None:
+                from PySide6.QtTextToSpeech import QTextToSpeech
+                self.voice = QTextToSpeech(self)
+            self.voice.stop()
+            self.voice.say(words.replace("×", "and"))
+
+    def describe(self):
+        """The selection in words."""
+        k, t, s, p = self.selection[0], self.sel_track(), self.sel_section(), self.project
+        state = lambda t: (", muted" if t.mute else "") + (", solo" if t.solo else "")  # noqa: E731
+        result = self.status.text().replace("\n", " ")
+        if k == "cell" and t and s:
+            return f"Cell: track {t.name}{state(t)}, section {s.name}, {p.section_beats(s)} beats. {result}"
+        if k == "track" and t:
+            return f"Track {t.name}, sound {t.instrument}{state(t)}. Its code runs before each of its cells. {result}"
+        if k == "section" and s:
+            return f"Section {s.name}, {s.bars} bar{'s' if s.bars != 1 else ''}. Its code runs before each cell in it. {result}"
+        if k == "form":
+            return f"Form: which sections play, and when. {result}"
+        return f"Setup: code that runs before every cell. {p.tempo:g} beats a minute, {p.beats_per_bar} beats to the bar. {result}"
+
+    def go(self, kind):
+        p, t, s = self.project, self.sel_track(), self.sel_section()
+        if kind in ("setup", "form"):
+            self.select((kind,))
+        elif kind == "track" and (t or p.tracks):
+            self.select(("track", (t or p.tracks[0]).id))
+        elif kind == "section" and (s or p.sections):
+            self.select(("section", (s or p.sections[0]).id))
+        elif kind == "cell" and p.tracks and p.sections:
+            last = self.last_cell or ()
+            t = t or self.by_id(p.tracks, last[1] if last else None) or p.tracks[0]
+            s = s or self.by_id(p.sections, last[2] if last else None) or p.sections[0]
+            self.select(("cell", t.id, s.id))
+        self.editor.setFocus()
+
+    def pane(self, by):
+        """Move the keyboard between the arrangement, the code and the cell grid."""
+        panes = [w for w in (self.grid, self.editor, self.cells) if w.isVisible()]
+        here = QApplication.focusWidget()
+        i = next((i for i, w in enumerate(panes) if w is here or w.isAncestorOf(here)), -1) if here else -1
+        target = panes[(i + by) % len(panes)]
+        target.setFocus()
+        self.announce(target.accessibleName() + ". " + (self.cells.describe() if target is self.cells else self.describe()))
+
+    def sync_access(self):
+        """Bring the unseen handles over the drawn panes up to date."""
+        if self.ready:
+            self.grid.sync_access()
+            self.cells.sync_access()
+            self.ribbon.sync_access()
+
+    def toggle_flag(self, name, track=None):
+        t = track or self.sel_track()
+        if t:
+            self.checkpoint()
+            setattr(t, name, not getattr(t, name))
+            self.load_editor()
+            self.refresh()
+            self.announce(f"Track {t.name} " + ({"mute": "muted", "solo": "solo"}[name] if getattr(t, name)
+                                                else {"mute": "unmuted", "solo": "no longer solo"}[name]))
+
+    # -- view --------------------------------------------------------------------
+    def set_cell_text(self, key):
+        self.cell_text = key
+        self.settings.setValue("cells", key)
+        self.grid.update()
+
+    def step_cell(self, dx, dy):
+        """Move to the next cell over and keep typing: no mouse needed between cells."""
+        p, t, s = self.project, self.sel_track(), self.sel_section()
+        if not p.tracks or not p.sections:
+            return
+        ti = p.tracks.index(t) if t else 0
+        si = p.sections.index(s) if s else 0
+        if self.selection[0] == "cell":
+            ti, si = max(0, min(len(p.tracks) - 1, ti + dy)), max(0, min(len(p.sections) - 1, si + dx))
+        self.select(("cell", p.tracks[ti].id, p.sections[si].id))
+        self.editor.setFocus()
+
+    def reference_toggled(self):
+        on = self.show_help.isChecked()
+        self.settings.setValue("reference", on)
+        self.help.setVisible(on)
+        self.side_panel()
+
+    def side_panel(self):
+        """The right-hand column: as wide as it needs, gone when there is nothing in it."""
+        on, sound = self.show_help.isChecked(), self.sel_track() is not None
+        self.controls.setVisible(sound)
+        self.right.setVisible(on or sound)
+        want = 340 if on else 210
+        sizes = self.lower.sizes()
+        if self.right.isVisible() and sizes[1] != want and sum(sizes):
+            self.lower.setSizes([max(200, sum(sizes) - want), want])
+
+    def fit(self, force=False):
+        """Give the arrangement the height its tracks need, and the rest to the editor."""
+        if force:
+            self.fitted = True
+        total = sum(self.split.sizes())
+        if self.fitted and total:
+            need = HEADER_H + len(self.project.tracks) * ROW_H + 58 + (self.ribbon.height() if self.ribbon.isVisible() else 0)
+            top = max(150, min(need, int(total * 0.62)))
+            self.split.setSizes([top, total - top])
+
+    def fit_code(self):
+        """The code comes first; the cell grid beside it takes the width it needs, up to 45%."""
+        total = sum(self.code_split.sizes())
+        if self.code_fitted and total and self.cell_scroll.isVisible():
+            grid = max(200, min(self.cells.minimumWidth() + 24, int(total * 0.45)))
+            self.code_split.setSizes([total - grid, grid])
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        QTimer.singleShot(0, self, self.fit)
+        QTimer.singleShot(0, self, self.fit_code)
+
+    # -- selection -------------------------------------------------------------
+    def by_id(self, items, ident):
+        return next((x for x in items if x.id == ident), None)
+
+    def sel_track(self):
+        return self.by_id(self.project.tracks, self.selection[1]) if self.selection[0] in ("track", "cell") else None
+
+    def sel_section(self):
+        s = self.selection
+        ident = s[2] if s[0] == "cell" else s[1] if s[0] == "section" else None
+        return self.by_id(self.project.sections, ident)
+
+    def select(self, selection):
+        self.selection = selection
+        if selection[0] in ("track", "cell") and not self.sel_track() or \
+                selection[0] in ("section", "cell") and not self.sel_section():
+            self.selection = ("setup",)
+        self.typing = False
+        if self.selection[0] == "cell":
+            self.last_cell = self.selection
+        self.load_editor()
+        if self.player and self.player.playing and self.loop_box.isChecked():
+            self.player.retime(self.loop_range())
+        changed = self.heard[0] != self.selection
+        self.refresh()
+        if changed:
+            self.announce(self.describe())
+
+    def current_code(self):
+        k, t, s = self.selection[0], self.sel_track(), self.sel_section()
+        return (self.project.setup if k == "setup" else self.project.form if k == "form" else t.code if k == "track"
+                else s.code if k == "section" else self.project.cell(t, s))
+
+    def load_editor(self):
+        self.loading = True
+        k, t, s, p = self.selection[0], self.sel_track(), self.sel_section(), self.project
+        code = self.current_code()
+        if self.editor.toPlainText() != code:
+            self.editor.setPlainText(code)
+        self.title.setText({"setup": "Setup · runs before every cell",
+                            "form": "Form · which sections play, and when · a grid like any cell, with section names in it",
+                            "track": f"Track code · {t.name if t else ''} · runs before each of its cells",
+                            "section": f"Section code · {s.name if s else ''} · runs before each cell in it",
+                            "cell": (f"<span style='color:{TRACK_COLOURS[p.tracks.index(t) % len(TRACK_COLOURS)]}'>{t.name}</span>"
+                                     f" <span style='color:{DIM}'>×</span> "
+                                     f"<span style='color:{SECTION_COLOURS[p.sections.index(s) % len(SECTION_COLOURS)]}'>{s.name}</span>"
+                                     f" <span style='color:{DIM}'>· {p.section_beats(s)} beats</span>") if t and s else ""}[k])
+        self.cell_scroll.setVisible(k in ("cell", "form") and self.show_cells.isChecked())
+        if k == "form" or k == "cell" and t:
+            self.cells.colour = QColor(TRACK_COLOURS[p.tracks.index(t) % len(TRACK_COLOURS)] if t else ACCENT)
+            self.cells.words = set(self.score.section_names()) if k == "form" else set()
+            self.cells.load(code)
+            QTimer.singleShot(0, self, self.fit_code)
+        self.editor.setPlaceholderText(
+            "note(0, step: 1) | note(4, step: 1) | rest(2)" if k == "cell" else
+            "Intro | Verse | Verse(transpose: 5) | Out | @" if k == "form" else "def tune = steps([0, _, 4], step: 1/2)\nscale(\\minor, root: D3)")
+        self.track_box.setVisible(t is not None)
+        self.section_box.setVisible(s is not None)
+        self.project_box.setVisible(k == "setup")
+        self.strip.fit()
+        if t:
+            self.track_name.setText(t.name)
+            self.inst_button.setText(t.instrument)
+            self.gain.setValue(int(round(t.gain * 100)))
+            self.mute.setChecked(t.mute)
+            self.solo.setChecked(t.solo)
+        if s:
+            self.section_name.setText(s.name)
+            self.bars.setValue(s.bars)
+        self.bpb.setValue(p.beats_per_bar)
+        self.seed.setValue(p.seed)
+        self.tempo.setValue(p.tempo)
+        inst = self.library.get(t.instrument) if t else None
+        html = f"<p style='color:{BAD}'>{t.instrument} is not installed.</p>" if t else ""
+        if inst:
+            rows = "".join(f"<tr><td><code>{k}</code></td><td style='color:{DIM};padding-left:14px'>{v:.4g}</td></tr>"
+                           for k, v in inst.params.items())
+            kind = ("pitched" if inst.pitched else "unpitched: use note()") + (", held for the note's length" if inst.gated else ", rings out by itself")
+            html = (f"<h4>{inst.name.upper()} · {inst.group}</h4><p style='color:{DIM}'>{kind}</p>"
+                    f"<p>Controls, as keywords: <code>note(0, {next(iter(inst.params), 'amp')}: …)</code></p>"
+                    f"<table>{rows}</table>")
+        self.controls.setHtml(html)
+        self.side_panel()
+        self.loading = False
+
+    # -- change bookkeeping ----------------------------------------------------
+    def checkpoint(self):
+        """Remember the project as it is now, as one undo step."""
+        snap = self.project.to_json()
+        if not self.undo_stack or self.undo_stack[-1] != snap:
+            self.undo_stack.append(snap)
+            del self.undo_stack[:-200]
+        self.redo_stack.clear()
+
+    def restore(self, snap):
+        self.project.__dict__.update(Project.from_json(snap).__dict__)
+        self.grid.resize_to_project()
+        self.fit()
+        self.select(self.selection)
+
+    def undo(self):
+        if self.undo_stack:
+            self.redo_stack.append(self.project.to_json())
+            self.restore(self.undo_stack.pop())
+
+    def redo(self):
+        if self.redo_stack:
+            self.undo_stack.append(self.project.to_json())
+            self.restore(self.redo_stack.pop())
+
+    def changed(self, structure=False):
+        if structure:
+            self.grid.resize_to_project()
+            self.fit()
+            self.load_editor()
+            if self.player and self.player.playing:
+                self.player.retime(self.loop_range() if self.loop_box.isChecked() else None)
+        self.refresh()
+
+    def refresh(self):
+        k, t, s = self.selection[0], self.sel_track(), self.sel_section()
+        text, colour = "", DIM
+        if k == "cell" and t and s:
+            r = self.score.result(t, s)
+            if r.error:
+                text, colour = str(r.error) + ("\nStill playing the last version that worked." if r.stale else ""), BAD
+            elif self.project.cell(t, s).strip():
+                text = f"{len(r.events)} note{'s' if len(r.events) != 1 else ''}"
+            else:
+                text = "Empty cell: silent."
+        elif k == "form":
+            r, parts = self.score.form_result, self.score.parts
+            bars = self.score.length / self.project.beats_per_bar
+            if r.error:
+                text, colour = f"{r.error}\nPlaying the sections in order until this is fixed.", BAD
+            elif not self.project.form.strip():
+                text = "No form: the sections play once each, left to right."
+            else:
+                text = (f"{len(parts)} section{'s' if len(parts) != 1 else ''} over {bars:g} bars"
+                        + (f"; it does not stop by itself, so it is played for {FORM_BARS} bars. End a path with @ to stop."
+                           if bars >= FORM_BARS else ""))
+            e = r.error
+        else:
+            label = "setup" if k == "setup" else f"track {t.name}" if k == "track" and t else f"section {s.name}" if s else ""
+            e = self.score.header_error(label)
+            if e:
+                text, colour = str(e), BAD
+        err = (r.error if t and s else None) if k == "cell" else e
+        mine = err and (err.source == k if k in ("cell", "form") else True)
+        bad = err.cell if mine and k in ("cell", "form") else None
+        line = err.line if mine else None
+        if line != self.editor.bad_line:
+            self.editor.bad_line = line
+            self.editor.numbers.update()
+        if bad != self.cells.bad:
+            self.cells.bad = bad
+            self.cells.update()
+        self.status.setText(text)             # mistakes go under the code; anything else beside the title
+        self.status.setStyleSheet(f"color:{colour}")
+        self.status.setVisible(colour == BAD)
+        self.count.setText("" if colour == BAD else text)
+        self.count.setToolTip("" if colour == BAD else text)
+        was, wrong = self.heard, colour == BAD
+        self.heard = (self.selection, wrong, text)
+        if was[0] == self.selection and self.ready:       # the same code, with a new outcome
+            if wrong and (not was[1] or was[2] != text):
+                self.announce("Mistake. " + text.replace("\n", " "))
+                if self.acc["beep"] and not was[1]:
+                    QApplication.beep()
+            elif was[1] and not wrong:
+                self.announce("Fixed. " + text)
+        self.ribbon.arrange()
+        self.sync_access()
+        name = Path(self.path).stem if self.path else "Untitled"
+        self.setWindowTitle(f"{name}{' •' if self.project.to_json() != self.saved else ''} — tessera")
+        self.grid.update()
+
+    def code_typed(self):
+        if self.loading:
+            return
+        if not self.typing:
+            self.checkpoint()
+            self.typing = True
+        self.idle.start()
+        code, k, t, s = self.editor.toPlainText(), self.selection[0], self.sel_track(), self.sel_section()
+        if k == "setup":
+            self.project.setup = code
+        elif k == "form":
+            self.project.form = code
+            self.cells.load(code)
+            self.fit_code()
+        elif k == "track":
+            t.code = code
+        elif k == "section":
+            s.code = code
+        else:
+            self.project.set_cell(t, s, code)
+            self.cells.load(code)
+            self.fit_code()
+        self.debounce.start()
+
+    def grid_edited(self, code):
+        """An edit made in the cell grid: rewrite the text, as one undo step."""
+        self.typing = False
+        c = self.editor.textCursor()
+        c.select(QTextCursor.Document)
+        c.insertText(code)
+        self.typing = False
+        self.debounce.stop()
+        self.refresh()
+
+    def tidy(self):
+        neat = lang.tidy(self.editor.toPlainText())
+        if neat != self.editor.toPlainText():
+            c = self.editor.textCursor()
+            c.select(QTextCursor.Document)
+            c.insertText(neat)
+
+    def show_playheads(self, beat):
+        """Light the instructions sounding now, when the selected cell is the one playing."""
+        marks, t, s = [], self.sel_track(), self.sel_section()
+        if beat is not None and self.selection[0] == "form":
+            r = self.score.form_result
+            if not r.error and self.project.form == self.editor.toPlainText():
+                marks = [(a, b, h, x, y) for at, until, h, a, b, x, y in r.trace if at <= beat < until and b > a]
+        elif beat is not None and self.selection[0] == "cell" and t and s:
+            part = next((part for part in self.score.parts_at(beat) if part.section is s), None)
+            local = float(beat - part.start) if part else -1
+            r = self.score.result(t, s, part) if part else None
+            if r and not r.error and self.project.cell(t, s) == self.editor.toPlainText():
+                marks = [(a, b, h, x, y) for at, until, h, a, b, x, y in r.trace if at <= local < until and b > a]
+        if marks == self.marks:
+            return
+        self.marks = marks
+        self.cells.lit = {(x, y): h for _, _, h, x, y in marks if x is not None}
+        self.cells.update()
+        found = []
+        for a, b, h, _, _ in marks:
+            sel = QTextEdit.ExtraSelection()
+            colour = QColor(TRACK_COLOURS[h % len(TRACK_COLOURS)])
+            colour.setAlpha(90)
+            sel.format.setBackground(colour)
+            sel.cursor = QTextCursor(self.editor.document())
+            sel.cursor.setPosition(a)
+            sel.cursor.setPosition(b, QTextCursor.KeepAnchor)
+            found.append(sel)
+        self.editor.setExtraSelections(found)
+
+    # -- edits -----------------------------------------------------------------
+    def fill_instrument_menu(self, menu, chosen):
+        groups = {}
+        for inst in self.library.values():
+            groups.setdefault(inst.group, []).append(inst.name)
+        for group in sorted(groups):
+            sub = menu.addMenu(group)
+            for name in sorted(groups[group], key=str.lower):
+                sub.addAction(name).triggered.connect(lambda _=False, n=name: chosen(n))
+
+    def pick_instrument(self, chosen, where=None):
+        menu = QMenu(self)
+        self.fill_instrument_menu(menu, chosen)
+        menu.exec(where or self.grid.mapToGlobal(self.grid.rect().topLeft()))
+
+    def add_track(self, instrument, after=None):
+        self.checkpoint()
+        index = self.project.tracks.index(after) + 1 if after else None
+        t = self.project.add_track(instrument, index=index)
+        s = self.sel_section() or self.project.sections[0]
+        self.changed(structure=True)
+        self.select(("cell", t.id, s.id))
+
+    def after_removal(self, kind, items, index, ident):
+        """If what was selected has gone, move to its neighbour (or to setup when none is left)."""
+        sel = self.selection
+        slot = {"track": 1, "section": 2 if sel[0] == "cell" else 1}[kind]
+        if sel[0] in (kind, "cell") and sel[slot] == ident:
+            if items:
+                sel = list(sel)
+                sel[slot] = items[min(index, len(items) - 1)].id
+                self.selection = tuple(sel)
+            else:
+                self.selection = ("setup",)
+
+    def remove_track(self, track):
+        self.checkpoint()
+        index = self.project.tracks.index(track)
+        self.project.remove_track(track)
+        self.after_removal("track", self.project.tracks, index, track.id)
+        self.changed(structure=True)
+        self.select(self.selection)
+
+    def set_instrument(self, track, name):
+        if track:
+            self.checkpoint()
+            track.instrument = name
+            self.changed(structure=True)
+
+    def add_section(self, after=None):
+        self.checkpoint()
+        after = after or self.sel_section()
+        index = self.project.sections.index(after) + 1 if after else None
+        s = self.project.add_section(bars=after.bars if after else 4, index=index)
+        self.changed(structure=True)
+        t = self.sel_track()
+        self.select(("cell", t.id, s.id) if t else ("section", s.id))
+
+    def split_section(self, section, bar):
+        if not 0 < bar < section.bars:
+            return self.statusBar().showMessage("A one-bar section cannot be split.", 4000)
+        self.checkpoint()
+        self.project.split_section(section, bar)
+        self.changed(structure=True)
+
+    def duplicate_section(self, section):
+        self.checkpoint()
+        self.project.duplicate_section(section)
+        self.changed(structure=True)
+
+    def remove_section(self, section):
+        if len(self.project.sections) > 1:
+            self.checkpoint()
+            index = self.project.sections.index(section)
+            self.project.remove_section(section)
+            self.after_removal("section", self.project.sections, index, section.id)
+            self.changed(structure=True)
+            self.select(self.selection)
+
+    def rename(self, item, prompt):
+        name, ok = QInputDialog.getText(self, prompt, prompt, text=item.name)
+        if ok and name.strip():
+            self.checkpoint()
+            item.name = name.strip()
+            self.changed(structure=True)
+
+    def apply_name(self, item, field):
+        if item and field.text().strip() and field.text().strip() != item.name:
+            self.checkpoint()
+            item.name = field.text().strip()
+            self.changed(structure=True)
+
+    def gain_changed(self, value):
+        t = self.sel_track()
+        if t and not self.loading and abs(t.gain - value / 100) > 1e-6:
+            t.gain = value / 100
+            self.refresh()
+
+    def flag(self, name, on):
+        t = self.sel_track()
+        if t:
+            self.checkpoint()
+            setattr(t, name, on)
+            self.refresh()
+
+    def bars_changed(self, value):
+        s = self.sel_section()
+        if s and not self.loading and s.bars != value:
+            self.checkpoint()
+            s.bars = value
+            self.changed(structure=True)
+
+    def project_value(self, name, value):
+        if not self.loading and getattr(self.project, name) != value:
+            self.checkpoint()
+            setattr(self.project, name, value)
+            self.changed(structure=True)
+
+    def tempo_changed(self, value):
+        if not self.loading and self.project.tempo != value:
+            self.project.tempo = value
+            if self.player:
+                self.player.retime()
+            self.refresh()
+
+    def copy_cell(self, track, section):
+        self.clipboard = self.project.cell(track, section)
+
+    def paste_cell(self, track, section):
+        if self.clipboard is not None:
+            self.set_cell_code(track, section, self.clipboard)
+
+    def set_cell_code(self, track, section, code):
+        self.checkpoint()
+        self.project.set_cell(track, section, code)
+        self.load_editor()
+        self.refresh()
+
+    def zoom(self, factor):
+        self.grid.ppb = max(14.0, min(400.0, self.grid.ppb * factor))
+        self.grid.resize_to_project()
+
+    def import_synthdef(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import SynthDef", "", "Compiled SynthDefs (*.scsyndef)")
+        added = []
+        for p in paths:
+            try:
+                inst = instruments.load(p, "imported")
+            except Exception as e:
+                QMessageBox.warning(self, "Import SynthDef", f"{Path(p).name}: {e}")
+                continue
+            target = instruments.LIBRARY / "imported" / Path(p).name
+            target.parent.mkdir(exist_ok=True)
+            if Path(p).resolve() != target.resolve():
+                shutil.copyfile(p, target)
+            self.library[inst.name] = instruments.load(target, "imported")
+            if self.server:
+                self.server.loaded.discard(inst.name)
+            added.append(inst.name)
+        if added:
+            self.score.cache.clear()
+            self.statusBar().showMessage("Imported " + ", ".join(added) + ". Find them under Instrument → imported.", 8000)
+            self.refresh()
+
+    # -- files -----------------------------------------------------------------
+    def confirm_discard(self):
+        if self.project.to_json() == self.saved:
+            return True
+        return QMessageBox.question(self, "tessera", "Discard the changes to this project?",
+                                    QMessageBox.Discard | QMessageBox.Cancel) == QMessageBox.Discard
+
+    def adopt(self, project, path):
+        self.stop()
+        self.project.__dict__.update(project.__dict__)
+        self.score.cache.clear()
+        self.path = path
+        self.saved = self.project.to_json()
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.grid.resize_to_project()
+        self.fit(True)
+        p = self.project
+        self.select(("cell", p.tracks[0].id, p.sections[0].id) if p.tracks and p.sections else ("setup",))
+
+    def new(self):
+        if self.confirm_discard():
+            self.adopt(Project.blank(), None)
+
+    def open_dialog(self):
+        if self.confirm_discard():
+            path, _ = QFileDialog.getOpenFileName(self, "Open", "", "tessera projects (*.tessera)")
+            if path:
+                self.open(path, ask=False)
+
+    def open(self, path, example=False, ask=True):
+        if ask and not self.confirm_discard():
+            return
+        try:
+            project = Project.load(path)
+        except Exception as e:
+            return QMessageBox.warning(self, "Open", f"{Path(path).name} could not be opened: {e}")
+        self.adopt(project, None if example else str(path))
+
+    def save(self):
+        if not self.path:
+            return self.save_as()
+        self.project.save(self.path)
+        self.saved = self.project.to_json()
+        self.refresh()
+
+    def save_as(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save As", self.path or "untitled.tessera", "tessera projects (*.tessera)")
+        if path:
+            self.path = path if path.endswith(".tessera") else path + ".tessera"
+            self.save()
+
+    def export(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export WAV", "song.wav", "WAV (*.wav)")
+        if path:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                seconds = audio.render(self.project, self.score, self.library, path)
+                self.statusBar().showMessage(f"Wrote {seconds:.1f} s to {path}", 8000)
+            except Exception as e:
+                QMessageBox.warning(self, "Export WAV", str(e))
+            finally:
+                QApplication.restoreOverrideCursor()
+
+    def closeEvent(self, e):
+        if self.confirm_discard():
+            self.tick.stop()               # nothing more is sent once the sound is shut
+            self.watch.stop()
+            if self.player and self.player.playing:
+                self.player.stop()
+            if self.server:
+                self.server.close()
+            try:                           # the tick-box image made for this run
+                os.remove(os.path.join(tempfile.gettempdir(), f"tessera-tick-{os.getpid()}.png"))
+            except OSError:
+                pass
+            e.accept()
+        else:
+            e.ignore()
+
+    # -- sound -----------------------------------------------------------------
+    def start_sound(self):
+        try:
+            self.server = audio.Server()
+            self.player = audio.Player(self.project, self.score, self.library, self.server)
+            self.sound_label.setText("Sound ready  ")
+        except Exception as e:
+            self.server = self.player = None
+            self.sound_label.setText("No sound  ")
+            self.sound_label.setToolTip(str(e))
+            self.statusBar().showMessage(f"No sound: {e}", 15000)
+
+    def loop_range(self):
+        s = self.sel_section()
+        part = self.score.first(s) if s else None
+        if not part:            # nothing chosen, or the form never plays it: the whole song
+            return (0.0, self.score.length)
+        return (float(part.start), float(part.end))
+
+    def loop_changed(self, on):
+        self.grid.update()
+        if self.player and self.player.playing:
+            self.player.retime(self.loop_range() if on else None)
+
+    def toggle_play(self):
+        if self.player and self.player.playing:
+            return self.stop()
+        if not self.player or not self.server.alive():
+            if self.server:
+                self.server.close()
+            self.start_sound()
+            if not self.player:
+                return
+        s = self.sel_section()
+        part = self.score.first(s) if s else None
+        self.player.start(float(part.start) if part else 0, self.loop_range() if self.loop_box.isChecked() else None)
+        self.play_button.setText("■  Stop")
+
+    def stop(self):
+        if self.player and self.player.playing:
+            self.player.stop()
+        self.play_button.setText("▶  Play")
+        self.where.setText("")
+        self.show_playheads(None)
+        self.grid.update()
+        self.ribbon.update()
+
+    def pump(self):
+        pl = self.player
+        if not pl:
+            return
+        was = pl.playing
+        if was:
+            pl.pump()
+            beat = pl.position
+            if beat is not None:
+                bpb = self.project.beats_per_bar
+                if not self.acc["motion"] or int(beat) != self.drawn_beat:      # reduced motion: once a beat
+                    self.drawn_beat = int(beat)
+                    self.where.setText(f"  {int(beat // bpb) + 1:3d} . {int(beat % bpb) + 1}   {self.score.tempo_map.bpm(beat):.0f} bpm")
+                    self.grid.update()
+                    self.ribbon.update()
+                    self.show_playheads(beat)
+            if self.server.failures:
+                self.statusBar().showMessage("scsynth: " + self.server.failures[-1], 6000)
+                del self.server.failures[:]
+        if was and not pl.playing:
+            self.stop()
+
+
+def dark(app):
+    app.setStyle("Fusion")
+    pal = QPalette()
+    for role, colour in ((QPalette.Window, PANEL), (QPalette.WindowText, TEXT), (QPalette.Base, BASE),
+                         (QPalette.AlternateBase, PANEL), (QPalette.Text, TEXT), (QPalette.Button, RAISED),
+                         (QPalette.ButtonText, TEXT), (QPalette.Highlight, "#4a6fa5"), (QPalette.Mid, LINE), (QPalette.Dark, LINE), (QPalette.HighlightedText, "#fff"),
+                         (QPalette.ToolTipBase, PANEL), (QPalette.ToolTipText, TEXT), (QPalette.PlaceholderText, FAINT)):
+        pal.setColor(role, QColor(colour))
+    app.setPalette(pal)
+
+
+def launch(path=None):
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("tessera")
+    dark(app)
+    window = Main(path)
+    window.show()
+    sys.exit(app.exec())

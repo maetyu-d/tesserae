@@ -1,0 +1,294 @@
+"""Turn the project into timed notes: the form says which sections play when, the cells say what."""
+
+import bisect
+import dataclasses
+import math
+from dataclasses import dataclass
+from fractions import Fraction
+
+from . import lang
+
+FORM_BARS = 256        # a form that never stops is played this far
+
+
+@dataclass(frozen=True)
+class Part:
+    """One playing of a section."""
+    start: Fraction
+    beats: Fraction
+    section: object
+    visit: int = 0             # how many times it has played before
+    only: tuple = None         # track names, or None for all
+    mute: tuple = None
+    transpose: int = 0
+
+    @property
+    def end(self):
+        return self.start + self.beats
+
+    def plays(self, track):
+        return (self.only is None or track.name in self.only) and not (self.mute and track.name in self.mute)
+
+
+class TempoMap:
+    """Beats to seconds and back, through steps and glides of tempo."""
+
+    def __init__(self, tempo, changes=()):
+        """changes: (beat, bpm, beats to get there), in order of beat."""
+        segments, at, bpm = [], 0.0, float(tempo)          # (start beat, end beat, bpm at start, bpm at end)
+        target, until = bpm, 0.0                           # the glide in progress, if any
+
+        def value(beat):
+            return target if beat >= until else bpm + (target - bpm) * (beat - at) / (until - at)
+        for beat, to, glide in changes:
+            beat, glide = max(float(beat), at), float(glide)
+            now = value(beat)
+            if beat > at:
+                if until > at:
+                    segments.append((at, min(beat, until), bpm, value(min(beat, until))))
+                if beat > max(until, at):
+                    segments.append((max(until, at), beat, target, target))
+            at, bpm, target, until = beat, (now if glide else float(to)), float(to), beat + glide
+        if until > at:
+            segments.append((at, until, bpm, target))
+        segments.append((max(at, until), math.inf, target, target))
+        self.segments = segments
+        self.starts = [seg[0] for seg in segments]
+        self.times, t = [], 0.0
+        for seg in segments:
+            self.times.append(t)
+            t += self.span(seg, seg[1]) if seg[1] != math.inf else 0.0
+
+    @staticmethod
+    def span(seg, beat):
+        """Seconds from the start of a segment to a beat inside it."""
+        b0, b1, a, c = seg
+        if a == c:
+            return (beat - b0) * 60.0 / a
+        here = a + (c - a) * (beat - b0) / (b1 - b0)
+        return 60.0 * (b1 - b0) / (c - a) * math.log(here / a)
+
+    def seconds(self, beat):
+        beat = max(0.0, float(beat))
+        i = bisect.bisect_right(self.starts, beat) - 1
+        return self.times[i] + self.span(self.segments[i], beat)
+
+    def beat(self, seconds):
+        seconds = max(0.0, seconds)
+        i = bisect.bisect_right(self.times, seconds) - 1
+        b0, b1, a, c = self.segments[i]
+        t = seconds - self.times[i]
+        if a == c:
+            return b0 + t * a / 60.0
+        here = a * math.exp(t * (c - a) / (60.0 * (b1 - b0)))
+        return b0 + (here - a) * (b1 - b0) / (c - a)
+
+    def bpm(self, beat):
+        beat = max(0.0, float(beat))
+        b0, b1, a, c = self.segments[bisect.bisect_right(self.starts, beat) - 1]
+        return a if a == c else a + (c - a) * (beat - b0) / (b1 - b0)
+
+
+class Score:
+    def __init__(self, project, library):
+        self.project, self.library = project, library
+        self.cache = {}
+        self.form = None           # (key, parts, result)
+        self.tempo = None          # (key, TempoMap)
+        self.asked = {}            # section id -> (key, the tempo its code asks for)
+
+    # -- the form ------------------------------------------------------------------
+    def section_names(self):
+        """The sections the form can name: those whose names work as words in code."""
+        names = {}
+        for s in self.project.sections:
+            if s.name.isidentifier() and s.name not in lang.RESERVED and not lang.note_name(s.name):
+                names.setdefault(s.name, s)
+        return names
+
+    def run_form(self):
+        p = self.project
+        key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars) for s in p.sections))
+        if self.form and self.form[0] == key:
+            return self.form
+        parts, res, beat = [], lang.Result(), Fraction(0)
+        if p.form.strip():
+            names = self.section_names()
+            ctx = lang.Context(length=FORM_BARS * p.beats_per_bar, beats_per_bar=p.beats_per_bar, tempo=p.tempo,
+                               seed=p.seed, key="form", sections={n: p.section_beats(s) for n, s in names.items()})
+            res = lang.run([("setup", p.setup), ("form", p.form)], ctx)
+            if res.error and res.error.source != "form":
+                res = lang.run([("setup", ""), ("form", p.form)], ctx)      # setup's mistakes are shown on the cells
+            seen = {}
+            for start, name, length, only, mute, semitones in sorted(res.plays, key=lambda x: x[0]):
+                if length > 0:
+                    parts.append(Part(start, length, names[name], seen.get(name, 0), only, mute, semitones))
+                    seen[name] = seen.get(name, 0) + 1
+        if not parts or res.error:      # no form, or a broken one: left to right
+            parts = []
+            for s in p.sections:
+                parts.append(Part(beat, Fraction(p.section_beats(s)), s))
+                beat += p.section_beats(s)
+        self.form = (key, parts, res)
+        return self.form
+
+    @property
+    def parts(self):
+        return self.run_form()[1]
+
+    @property
+    def form_result(self):
+        return self.run_form()[2]
+
+    @property
+    def length(self):
+        return float(max((part.end for part in self.parts), default=0))
+
+    def first(self, section):
+        return next((part for part in self.parts if part.section is section), None)
+
+    def parts_at(self, beat):
+        return [part for part in self.parts if part.start <= beat < part.end]
+
+    # -- tempo ---------------------------------------------------------------------
+    def section_tempo(self, section):
+        """(bpm, beats to get there) if the section's code sets the song's tempo."""
+        p = self.project
+        if "tempo" not in section.code:
+            return None
+        key = (p.setup, section.code, p.beats_per_bar, p.seed, p.tempo, section.name)
+        hit = self.asked.get(section.id)
+        if not hit or hit[0] != key:
+            ctx = lang.Context(length=p.section_beats(section), beats_per_bar=p.beats_per_bar, tempo=p.tempo, seed=p.seed,
+                               section_name=section.name, key=f"tempo/{section.id}")
+            res = lang.run([("setup", p.setup), ("section " + section.name, section.code), ("cell", "")], ctx)
+            hit = self.asked[section.id] = (key, res.section_tempo)
+        return hit[1]
+
+    @property
+    def tempo_map(self):
+        p = self.project
+        key = (self.run_form()[0], tuple(s.code for s in p.sections))
+        if not self.tempo or self.tempo[0] != key:
+            _, parts, res = self.run_form()
+            changes = [] if res.error else [(float(at), bpm, float(glide)) for at, bpm, glide in res.tempos]
+            for part in parts:
+                asked = self.section_tempo(part.section)
+                if asked:
+                    changes.append((float(part.start), asked[0], float(asked[1])))
+            changes.sort(key=lambda c: c[0])
+            self.tempo = (key, TempoMap(p.tempo, changes))
+        return self.tempo[1]
+
+    # -- the cells -----------------------------------------------------------------
+    def sources(self, track, section):
+        return [("setup", self.project.setup), ("section " + section.name, section.code),
+                ("track " + track.name, track.code), ("cell", self.project.cell(track, section))]
+
+    def result(self, track, section, part=None):
+        """The evaluated cell: notes, or the error that stopped it. A part gives its own length and visit."""
+        p = self.project
+        code = p.cell(track, section)
+        if not code.strip():
+            return lang.Result()
+        inst = self.library.get(track.instrument)
+        length = part.beats if part else p.section_beats(section)
+        visit = part.visit if part else 0
+        first = part or self.first(section)
+        tempo = self.tempo_map.bpm(first.start) if first else p.tempo      # the song's tempo as the cell starts
+        ti, si = p.tracks.index(track), p.sections.index(section)
+        key = (p.setup, section.code, track.code, code, p.beats_per_bar,
+               tempo, p.seed, ti, si, track.name, section.name, track.instrument)
+        slot = (track.id, section.id, length, visit, tempo)
+        hit = self.cache.get(slot)
+        if hit and hit[0] == key:
+            return hit[1]
+        if len(self.cache) > 6000:
+            self.cache.clear()
+        if inst is None:
+            res = lang.Result(error=lang.CellError(f"instrument '{track.instrument}' is not in the library", "track " + track.name))
+        else:
+            ctx = lang.Context(length=length, beats_per_bar=p.beats_per_bar, tempo=tempo,
+                               section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
+                               seed=p.seed, key=f"{track.id}/{section.id}", pitched=inst.pitched, gated=inst.gated, params=inst.params)
+            res = lang.run(self.sources(track, section), ctx)
+        if res.error and hit and (hit[1].events or hit[1].gains):
+            # Keep playing the last version that worked while this one is being fixed.
+            res.events, res.gains, res.stale = hit[1].events, hit[1].gains, True
+        self.cache[slot] = (key, res)
+        return res
+
+    def header_error(self, label):
+        """The first error that comes from setup, a section's or a track's code."""
+        for t in self.project.tracks:
+            for s in self.project.sections:
+                e = self.result(t, s).error
+                if e and e.source == label:
+                    return e
+        return None
+
+    # -- gain ----------------------------------------------------------------------
+    def trims(self, track):
+        """A track's gain( ) moves over the whole song: [(start, end, from dB, to dB)], in order.
+
+        The level at any beat follows from what plays before it, so playing from
+        the middle or looping gives what playing from the top would.
+        """
+        moves = []
+        for part in self.parts:
+            if part.plays(track):
+                moves += [(float(part.start) + at, to, length) for at, to, length in self.result(track, part.section, part).gains]
+        moves.sort(key=lambda m: m[0])
+        segments = []
+        for start, to, length in moves:
+            segments.append((start, start + length, self.trim_at(segments, start), to))
+        return segments
+
+    @staticmethod
+    def trim_at(segments, beat):
+        """Decibels at a beat. A move that starts later takes over from one still running."""
+        level = 0.0
+        for start, end, a, b in segments:
+            if start > beat:
+                break
+            level = b if beat >= end else a + (b - a) * (beat - start) / (end - start)
+        return level
+
+    def trim_state(self, track, beat):
+        """(dB now, dB it is heading for, beats left to get there), or None if the track has no moves."""
+        segments = self.trims(track)
+        if not segments:
+            return None
+        running = [s for s in segments if s[0] <= beat]
+        if not running:
+            return 0.0, 0.0, 0.0
+        return self.trim_at(segments, beat), running[-1][3], max(0.0, running[-1][1] - beat)
+
+    def gains_between(self, start, end):
+        """Which tracks have a gain( ) starting in [start, end) beats."""
+        found = set()
+        for part in self.parts:
+            if part.start < end and part.end > start:
+                for track in self.project.tracks:
+                    if part.plays(track) and any(start <= float(part.start) + g[0] < end
+                                                 for g in self.result(track, part.section, part).gains):
+                        found.add(track.id)
+        return found
+
+    # -- notes ---------------------------------------------------------------------
+    def between(self, start, end):
+        """Notes starting in [start, end) beats: (beat, track, event), in order."""
+        found = []
+        for part in self.parts:
+            if part.start < end and part.end > start:
+                at = float(part.start)
+                for track in self.project.tracks:
+                    if not part.plays(track):
+                        continue
+                    for e in self.result(track, part.section, part).events:
+                        if start <= at + e.beat < end:
+                            if part.transpose and e.pitch is not None:
+                                e = dataclasses.replace(e, pitch=max(0, min(127, e.pitch + part.transpose)))
+                            found.append((at + e.beat, track, e))
+        found.sort(key=lambda x: x[0])
+        return found

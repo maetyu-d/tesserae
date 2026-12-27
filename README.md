@@ -1,0 +1,212 @@
+# tessera
+
+A grid of code cells that plays through SuperCollider. Tracks run down the side, sections of time run along the top, and each cell holds a few lines of code that write that track's notes for that stretch of time. Every track plays a compiled SynthDef through scsynth, as in boustro.
+
+"tessera" is a working name.
+
+## Run
+
+Needs Python 3.9+, PySide6 and SuperCollider (for `scsynth`).
+
+```bash
+python3 -m tessera
+```
+
+```bash
+python3 -m tessera examples/first-light.tessera
+```
+
+```bash
+python3 -m tessera examples/first-light.tessera --render song.wav
+```
+
+## Dividing the grid
+
+A new project is one track, one four-bar section and so one empty cell.
+
+- **By instrument:** click **+ track** and choose a SynthDef, or right-click a track.
+- **By time:** right-click a section header on a bar line and choose **Split at bar line**, drag a header's right edge to change its length, or click **+ section**.
+
+Click a cell to edit its code. The cell redraws as you type and, while playing, the change is heard from the next notes on. A cell with an error gets a red outline and keeps playing its last working version.
+
+Play and stop with Cmd-Return. Play starts from the selected section; **Loop section** repeats it.
+
+## Cell code
+
+The code in a cell is a small grid of its own, in the notation of boustro's guide. Each line is a row and `|` separates its cells. A playhead starts at the top left, heads right, wraps at the edges and keeps going until the section ends. Turns, sums and rewriting take no time; notes and rests do.
+
+```text
+// out along the top, back along the bottom
+> | note(0, step: 1/2) | note(2, step: 1/2) | v
+^ | note(7, step: 1/2) | note(4, step: 1/2) | <
+```
+
+While it plays, the instruction each playhead is on lights up in the editor. **Edit → Line Up Columns** straightens the grid.
+
+### The cell grid
+
+Above the text, the selected cell is drawn as the grid it describes. The two are one thing: typing in either rewrites the other, and defs, comments and `head` lines stay where they are in the text.
+
+- Click a cell and type; Return finishes, Esc cancels, Tab finishes and moves right. Arrow keys move, Delete clears, and copy, cut and paste work on one cell.
+- The dashed `+` cells at the right and bottom edges grow the grid.
+- Right-click for turns and mirrors, to start a playhead in a cell, and to insert or delete rows and columns. Playhead starts move with the rows and columns.
+- A small triangle marks where each playhead starts and which way it heads. While the cell plays, the cells sounding now light up in their playhead's colour. A cell with a mistake is outlined in red.
+- Column and row numbers along the edges are the ones `head 2 1` and `cell(2, 1)` use.
+
+**View → Cell Grid** hides it.
+
+### The View menu
+
+- **Arrangement Cells Show** chooses what each cell of the arrangement shows: its code on a dark panel with its notes underneath (the default), its notes with a caption (the cell's first line, if it is a `//` comment), or its notes alone. The choice is remembered.
+- **Language Reference** opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
+- **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
+
+With **Loop section** ticked, everything outside the looped section is dimmed. The playhead carries a flag with its bar and beat.
+
+### Accessibility
+
+**View → Accessibility…** (Ctrl+Alt+A; Ctrl is ⌘ on a Mac throughout) opens the choices. Each takes effect as you change it and is remembered. **Restore Defaults** undoes them all.
+
+| Choice | It does |
+|---|---|
+| Size of text and interface | 100% to 200%. Everything scales together: menus, boxes, the code, the arrangement, the form strip and the cell grid, including what you click on. The window never grows to fit: a long title is cut short and the row of track and section controls scrolls sideways when it runs out of room. **Larger Text** and **Smaller Text** (Ctrl+Alt+= and Ctrl+Alt+−) step through the sizes. |
+| Theme | **High contrast** is white on black with brighter lines and code colours. Text and code colours are at least 7:1 against their background, the strictest WCAG ratio. |
+| Track and section colours | **Colour-blind safe** swaps in colours that stay apart under the common kinds of colour blindness. |
+| Strong outline | A thick outline follows the keyboard focus between panes, boxes and buttons. |
+| Wide text cursor | Four times as wide, in the code. |
+| Reduce motion | While playing, playheads and lit cells move once a beat instead of continuously. |
+| Screen reader support | Off to begin with. Lets a screen reader explore what is drawn, and sends it announcements: see below. Also **View → Screen Reader Support** (Ctrl+Alt+R). |
+| Speak announcements aloud | Speaks what is selected, and mistakes and fixes, in the computer's voice. |
+| Sound a cue for a mistake | The system alert sounds when working code stops working. |
+
+Nothing rests on colour alone: a mistake has a `!` badge, a lit mute or solo button is ringed, the playing section in the form strip has a `▶`, and the selected cell has a heavier outline while the arrangement has the keyboard.
+
+**Everything by keyboard.**
+
+| Keys | They do |
+|---|---|
+| F6, Shift+F6 | Move between the arrangement, the code and the cell grid. |
+| Arrow keys in the arrangement | Move between cells. Up from the top row reaches the section headers, left from the first column the track headers, and the corner is setup. |
+| Return, Space, M, S, F in the arrangement | Edit the code, play or stop, mute, solo, open the form. |
+| Shift+F10 or the Menu key | The menu a right-click would give, in the arrangement and the cell grid. |
+| Ctrl+1 to Ctrl+5 | Setup, form, this track's code, this section's code, back to the cell. |
+| Ctrl+Alt+arrows | The neighbouring cell, from anywhere. |
+| Ctrl+Alt+M, Ctrl+Alt+S | Mute or solo the track, from anywhere. |
+| Ctrl+I | Describe the selection: its track, section, length and what its code gives. |
+
+**Screen readers.** Everything to do with screen readers and speech is off until you turn it on. Menus, boxes and buttons are named for a screen reader either way. With **Screen reader support** on, everything drawn is also a real element a screen reader can move through, read and press, laid exactly over what it names:
+
+| Pane | What a screen reader finds |
+|---|---|
+| Arrangement | A group for the headers (setup, each section, *Add a section*), then a group per track holding its header, its **Mute** and **Solo** tick boxes and one button per cell, then *Add a track*. A cell reads as `arp, Verse: 144 notes`, `empty` or `mistake. …`, with its code as the description. |
+| Cell grid | A group per row, one button per cell: `Column 1, row 0: note(root)`, with arrows read as `turn right` and so on, and playhead starts and mistakes said. |
+| Form strip | The **Form** button, then one button per part in playing order: `Part 2 of 6: Verse, from bar 5, 8 bars, at 0:08, 118 beats a minute`. |
+
+Pressing an element selects it, as a click would; the selected one's name begins `Selected.` The elements follow scrolling, zooming, the text size and every edit. They draw nothing, take no Tab stops and let the mouse through, so nothing changes for anyone not using a screen reader.
+
+Moving the selection, moving in the cell grid, a mistake appearing and a mistake being fixed are also announced, and shown at the bottom of the window.
+
+Two limits. This version of the toolkit cannot present a true table, so a screen reader does not say "row 2, column 3" by itself; each name carries its track and section, or its column and row, instead. And the tree has been read and pressed through macOS's accessibility interface, but not listened to in VoiceOver.
+
+| Write | It does |
+|---|---|
+| `note(0, step: 1/2, hold: 1, hits: 3, amp: 0.1)` | Plays, then waits `step` beats. `hold` is how long the note sounds and starts as the step. `[0, 2, 4]` is a chord, `hits` divides the step into strokes, and other settings are the SynthDef's own controls. `note()` uses the sound's own pitch, for drums. |
+| `emit(0)`, `rest(1)`, `wait(1)` | Play without moving on; wait. |
+| `set(step: 1/2, amp: 0.1)` | Defaults for this playhead. The step starts at 1/4. |
+| `gain(-6)`, `gain(-60, beats: 8)` | Turns the whole track down 6 dB, or fades it to −60 dB over eight beats: its notes, ratchets and tails together. 0 is unchanged and −160 is silent. A fade is a straight line in decibels, and a new `gain` takes over from wherever the last one had reached. |
+| `scale(\minor, root: D3)`, `chord(0, voices: 4, inversion: 1)` | Numbers are steps of the scale: C major from `C4` until `scale` says otherwise, so `note(0)` is middle C and `note(7)` the C above. `scale(\midi)` makes them piano-key numbers. Names such as `Fs3` and `Bb3` are fixed pitches whatever the scale, and `D3 + 7` is seven semitones up. |
+| `>` `<` `^` `v`, `turn(\left)`, `branch(question, \down, \right)` | Steer. |
+| `L` `R` `U`, `turn(\clockwise)` | Turn from the playhead's own heading: anticlockwise, clockwise, back. `\clockwise`, `\anticlockwise`, `\back` and `\ahead` work wherever a direction does, so a path made of them plays the same whichever way it is entered. |
+| `fork(\down)` | A second playhead leaves this cell that way, with this one's settings; this one carries on. A fork on a looping path makes another every lap, up to 32, so guard it: `if(beat == 0, { fork(\down) })`. |
+| `if(question, { note(7) }, { note(0) })` | One instruction or the other. |
+| `mask([1, 0, 1], { note(0) }, rotate: 1)`, `transpose(12, { note(0) })` | Wrap an instruction. |
+| `fill: note(9)`, `flow(fill, 4)`, `jump(fill)`, `stop()` | Name a place, visit it for four beats, go there, end. |
+| `cell(1, 0).set(\degree, t % 8)`, `.replace({ … })`, `.transpose(12)`, `.get(\degree)` | Rewrite the grid as it runs. `here.offset(1, 0)` and place names work too. Each pass of a section starts from the written grid. |
+| `k = 3` | Sets a name for this playhead. |
+| `def tune = steps([0, _, 4], step: 1/2)`, `play(tune)` | A phrase, with `.transpose`, `.mirror()`, `.with([beat, pitch])` and `.without(beat)`. `phrase([0, 0], [3/2, 4], beats: 4)` places notes by beat. |
+| `def root = seq(bar, 0, 5, 3)` | An expression worked out at each use. |
+| `def ping(k) { note(k, step: 1) }` | Your own instruction. Each value is worked out once when it is used, so `ping(rand(8))` draws one number. |
+| `head 0 1` | On its own line: a playhead at column 0, row 1. Add `<`, `^` or `v` for a direction. The first `head` line replaces the default playhead. |
+
+From HELIX come the glyphs `/` and `\` (mirrors), `#` (skip a cell), `?` (random turn), `@` (stop) and `.` (empty), and the functions `seq` `pick` `rand` `chance` (percent) `every` `euclid` `bit` `rot` `bounce` `ramp` `clamp` `wrap` `fold`. Also: `choose(list, weights: list)`, `walk(min: 0, max: 7, step: 1)`, which starts at `min` and moves one step up or down each time, and `min` `max` `abs` `floor` `sin`.
+
+Numbers to use: `t` (quarter-beats), `beat`, `bar`, `n` (notes this playhead has played), `x`, `y`, `sectionLength`, `sectionProgress`, `beatsPerBar`, `section`, `track`, `tempo`, and `flowStep`, `flowProgress` inside a flow. All count from the start of the section. Whole-number ratios stay exact.
+
+Chance repeats exactly, and each cell keeps its own draws when tracks or sections are added or moved. Change the project's seed for another take. The glyphs also work inside `{ }`, as in `if(n == 8, { @ })`.
+
+## The form
+
+The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened with the `form` button at the left of the strip above the arrangement. With no form, the sections play once each, left to right.
+
+The form is a grid like any cell, read by the same playheads, with the same arrows, mirrors, `branch`, `if`, `jump`, `flow`, `fork`, `head` lines and place names. The difference is what takes time: a section's name plays that section, and the playhead waits there until it ends.
+
+```text
+Intro | again: Verse | Verse(bars: 2, only: [\kick, \hat]) | Verse(transpose: 5) | if(n < 6, { jump(again) }) | Out | @
+```
+
+| | |
+|---|---|
+| `Verse` | Play the section called Verse, for its own length. |
+| `Verse(bars: 2)` | Play it for two bars. Its cells run for that length, so a shorter visit is its opening and a longer one carries on. |
+| `Verse(only: [\kick, \hat])`, `Verse(mute: \arp)` | Choose which tracks sound, by name. |
+| `Verse(transpose: 5)` | Move its pitched notes by that many semitones. |
+| `@` | Stop this playhead. The song ends when every playhead has stopped. A form that never stops is played for 256 bars. |
+| `fork(\down)`, `head 0 1` | More than one playhead: their sections sound together. |
+| `n` | How many sections this playhead has played, for `if` and `branch`; `chance(50)` and `choose` work too and repeat with the project's chance seed. |
+
+In a cell, `visit` is how many times the form has played that section before, so a cell can change each time round: `note(seq(visit, 0, 3, 5))`.
+
+The strip above the arrangement shows the song played out, in real time: each section in its own colour (the same as the square by its name), layered sections on separate rows, and slower passages wider. Underneath runs the tempo, with its value wherever it settles, and the song's length at the right. Clicking a block selects that section. The playhead jumps between section columns as the form moves, and the form's own grid lights up while it is selected. **Loop section** loops the selected section's first playing.
+
+A mistake in the form outlines its button in red and the sections play in order until it is fixed. A section's name has to be one word, without spaces, to be used in the form.
+
+## Tempo
+
+`tempo(90)` sets a tempo in beats a minute, and `tempo(140, beats: 16)` glides to it. What it changes depends on where it is written.
+
+| Where | What it sets |
+|---|---|
+| The form | The song's tempo from that point in the playhead's path: `Intro | tempo(140, beats: 16) | Verse | tempo(90) | Out`. |
+| A section's code | The song's tempo from each time that section starts. |
+| A track's code, or the start of a cell | That track's own tempo. The cell still fills the section's time, with more or fewer of its own beats: at `tempo(180)` against a song at 120, three of its beats pass for every two of the song's. |
+
+- The song's tempo stays until the next change, across sections, like `gain`. The Tempo box in the toolbar is where it starts.
+- A track's own tempo is read against the song's tempo as the section starts. `tempo(tempo * 3/2)` keeps a fixed ratio whatever the song is doing; `tempo(90)` is 90 whatever the song is doing. If the song glides during the section, the track glides with it.
+- A track's own tempo cannot glide or change part-way through a cell, and `tempo` cannot go in setup.
+- While playing, the toolbar shows the tempo at the playhead.
+
+### Track fades
+
+A track's `gain` stays until the next one, across sections. The level at any bar follows from the cells before it, so starting playback in the middle of the song or looping a section gives the level that playing from the top would. A white line across a cell shows the track's level there, with 0 dB at the top edge and −60 dB at the bottom.
+
+`gain` is separate from the track's Level slider, mute and solo, which apply on top of it. It only reaches instruments with an `out` control, which is all but four of the bundled ones.
+
+In a section's code, `gain` fades every track in that section:
+
+```text
+gain(-18) | gain(0, beats: 12)
+```
+
+### Not carried over
+
+boustro's control ramps on a single control and modulation, effects, sampling, capture, playheads listening to each other, shared harmony, Roman-numeral chords and voice leading, and changing instrument with `use`; HELIX's stack, colours, stacked-fifths pitch, and forking walkers.
+
+### Shared code
+
+The top-left corner, each section header and each track header hold code too. It runs before every cell it covers, in that order: setup, section, track. It can hold `def` lines, `scale`, `set`, `gain`, `tempo` and `name = value`, and nothing that plays or steers. A `def` in a cell replaces a shared one with the same name. A `set` in setup or section code skips any control the track's sound lacks, so one line can cover many instruments; in track code that is an error.
+
+## Instruments
+
+`instruments/` holds 115 compiled SynthDefs copied from boustro: its tone, the acid bank, the SH-101 voices and SCLOrkSynths (GPL v3; licences are beside the files). **Grid → Import SynthDef…** copies a version 2 `.scsyndef` into `instruments/imported/`.
+
+tessera reads the controls from the file. A `freq` control makes the instrument pitched, a `gate` control is closed when the note's hold ends, and an `out` control lets the track's level, mute and solo apply. A SynthDef without `gate` must free itself.
+
+## Layout
+
+| | |
+|---|---|
+| `tessera/model.py` | Project, tracks, sections, cells, JSON files |
+| `tessera/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
+| `tessera/score.py` | Cells to timed notes, cached per edit |
+| `tessera/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
+| `tessera/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
