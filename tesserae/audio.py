@@ -141,10 +141,18 @@ class Mix:
             hertz = lambda pitch: 440.0 * 2 ** ((pitch - 69) / 12)
             if event.glide:
                 source, over = event.glide
-                steps = max(2, min(48, round(over * 32)))
+                steps = max(2, min(480, round(over * 32)))
                 self.bends = [(over * i / steps, [message("/n_set", node, "freq", hertz(source + (event.pitch - source) * i / steps))])
                               for i in range(1, steps + 1)]
             args += ["freq", hertz(event.glide[0] if event.glide else event.pitch)]
+        for control, points in event.moves or ():      # a control that moves while the note sounds, in small steps
+            steps = max(2, min(480, round(event.hold * 24)))
+            last = len(points) - 1
+            for i in range(1, steps + 1):
+                place = i / steps * last
+                j = min(int(place), last - 1)
+                self.bends.append((event.hold * i / steps,
+                                   [message("/n_set", node, control, points[j] + (points[j + 1] - points[j]) * (place - j))]))
         if inst.routed:
             args += ["out", bus]
         start.append(message("/s_new", inst.name, node, 0, group, *args))

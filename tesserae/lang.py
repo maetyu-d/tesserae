@@ -71,6 +71,7 @@ class Event:
     pitch: object          # MIDI number, or None for the instrument's own pitch
     controls: dict = field(default_factory=dict)
     glide: tuple = None    # (the pitch it slides from, over how many beats), or None
+    moves: tuple = None    # ((control, its shape while the note sounds), ...), or None
 
 
 @dataclass
@@ -732,6 +733,7 @@ class Head:
         self.key = f"{seed}/{ident}"
         self.rng = Dice(self.key)
         self.voiced = None      # the pitches it sounded last, for the next to glide from
+        self.echoes = []        # (how many, how far apart, how much quieter): each note it plays comes again
         self.drifts = {}        # the points a drift has passed through, so each is drawn once
         self.drawn = set()      # the names whose values were left to chance
         self.slot = EMPTY
@@ -749,7 +751,7 @@ class Head:
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
-INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+INSTRUCTIONS = {"echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
@@ -759,7 +761,7 @@ MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetin
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
-RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp"}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp", "beating"}
 
 
 def function(name, low, high=None):
@@ -876,6 +878,18 @@ def _curve(h, points):
     if not isinstance(points, list) or not 1 <= len(points) <= 64:
         raise Problem("curve takes up to 64 numbers for its shape from start to end, as in amp: curve([0, 0.3, 0])")
     return Curve(float(number(v, "curve")) for v in points)
+
+
+class Over(list):
+    """Made by over( ): a control's shape while one note sounds, from its start to the end of its hold."""
+
+
+@function("over", 1)
+def _over(h, points):
+    """A control that moves while the note sounds: amp: over([0, 0.2, 0]) swells and dies inside one long note."""
+    if not isinstance(points, list) or not 2 <= len(points) <= 64:
+        raise Problem("over takes 2 to 64 numbers, the control's shape while the note sounds, as in amp: over([0, 0.2, 0])")
+    return Over(float(number(v, "over")) for v in points)
 
 
 class Tuning(list):
@@ -1670,8 +1684,9 @@ class Machine:
                 break
             if odds is not None and not h.rng.random() * 100 < odds:
                 continue
-            values = {c: float(along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve) else
-                               v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
+            values = {c: float(v[0] if isinstance(v, Over) else along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve)
+                               else v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
+            moves = tuple((c, tuple(v)) for c, v in merged.items() if isinstance(v, Over)) or None
             length = float(stroke if hold is None else hold)
             over = glide[k % len(glide)] if isinstance(glide, list) and glide else glide
             over = min(max(float(over), 0.0), length) if is_number(over) else 0.0
@@ -1680,7 +1695,17 @@ class Machine:
                     raise Problem(f"more than {MAX_EVENTS} notes in one cell")
                 source = h.voiced[min(i, len(h.voiced) - 1)] if over and h.voiced and p is not None else None
                 bend = (source, over) if source is not None and source != p else None
-                self.out.events.append(Event(float(at), length, p, values, bend))
+                made = [Event(float(at), length, p, values, bend, moves)]
+                for count, gap, fade in h.echoes:       # each comes again, later and quieter
+                    for e in list(made):
+                        level = e.controls.get("amp", (self.ctx.params or {}).get("amp") if isinstance(self.ctx.params, dict) else None)
+                        for n in range(1, count + 1):
+                            if e.beat + n * gap < end:
+                                quieter = e.controls if level is None else {**e.controls, "amp": level * fade ** n}
+                                made.append(dataclasses.replace(e, beat=e.beat + n * gap, controls=quieter))
+                if len(self.out.events) + len(made) > MAX_EVENTS:
+                    raise Problem(f"more than {MAX_EVENTS} notes in one cell")
+                self.out.events += made
             if pitches and pitches[0] is not None:
                 h.voiced = pitches
 
@@ -2503,6 +2528,25 @@ class Machine:
         yield from self.perform(q.instruction, h, q.env)
         h.muted = was
 
+    def do_echo(self, h, env, args, named):
+        """echo(3, 3/4, { play(tune) }): every note in the block comes again three times, three quarters of a beat apart,
+        each quieter than the last. It is an echo made of notes, so it can be seen, rolled and baked like any others."""
+        example = "echo(3, 3/4, { play(tune) })"
+        if len(args) != 3 or set(named) - {"fade"}:
+            raise Problem(f"echo takes how many, how far apart in beats, and what to play, with fade: if you like, as in {example}")
+        count, gap = whole(self.value(args[0], h, env), "echo"), self.span(h, self.value(args[1], h, env), "echo")
+        fade = float(number(self.value(named["fade"], h, env), "fade")) if "fade" in named else 0.6
+        if not 1 <= count <= 16 or not 0 <= fade <= 1:
+            raise Problem("an echo comes 1 to 16 times, and fade: goes from 0 to 1")
+        if len(h.echoes) >= 3:
+            raise Problem("echoes go three deep")
+        q = self.quoted(args[2], h, env)
+        h.echoes.append((count, float(gap), fade))
+        try:
+            yield from self.perform(q.instruction, h, q.env)
+        finally:
+            h.echoes.pop()
+
     def do_transpose(self, h, env, args, named):
         self.exactly(args, named, 2, 2, "transpose(semitones, { instruction })")
         by, q = number(self.value(args[0], h, env), "transpose"), self.quoted(args[1], h, env)
@@ -2634,7 +2678,7 @@ class Machine:
         for i, item in enumerate(items):
             if isinstance(item, Blank):
                 continue
-            each = {k: v[count % len(v)] if isinstance(v, list) and v else v for k, v in extra.items()}
+            each = {k: v[count % len(v)] if isinstance(v, list) and v and not isinstance(v, Over) else v for k, v in extra.items()}
             notes.append(self.make_note(h, i * step, item, step, each))
             count += 1
         return Phrase(notes, len(items) * step, step)
@@ -2665,7 +2709,7 @@ class Machine:
         line = {"up": up, "down": down, "updown": up + down[1:-1], "downup": down + up[1:-1],
                 "converge": [x for pair in zip(up, down) for x in pair][:len(up)]}[str(shape)]
         step = beats(got["step"], "step") if "step" in got else h.step
-        notes = [self.make_note(h, i * step, t, step, {k: v[i % len(v)] if isinstance(v, list) and v and not isinstance(v, Curve)
+        notes = [self.make_note(h, i * step, t, step, {k: v[i % len(v)] if isinstance(v, list) and v and not isinstance(v, (Curve, Over))
                                                       else v for k, v in extra.items()}) for i, t in enumerate(line)]
         return Phrase(notes, len(line) * step, step)
 
@@ -2801,6 +2845,52 @@ class Machine:
                 n["beat"], n["step"] = n["beat"] * by, n["step"] * by
                 n["hold"] = None if n["hold"] is None else n["hold"] * by
             return Phrase(notes, phrase.length * by, phrase.column * by)
+        elif name == "then" and args and all(isinstance(a, Phrase) for a in args):
+            length = phrase.length                      # one after another
+            for other in args:
+                notes += [{**n, "beat": n["beat"] + length} for n in other.notes]
+                length += other.length
+            if len(notes) > MAX_EVENTS or length > 4096:
+                raise Problem("that makes a phrase too long to play")
+            return Phrase(notes, length, phrase.column)
+        elif name == "morph" and len(args) == 2 and isinstance(args[0], Phrase):
+            other, far = args[0], min(max(float(number(args[1], "morph")), 0.0), 1.0)      # somewhere between the two
+            mine, theirs = (sorted(x, key=lambda n: n["beat"]) for x in (notes, [dict(n) for n in other.notes]))
+            near = Fraction(far).limit_denominator(480)
+            mix = lambda a, b: (a + (b - a) * near).limit_denominator(480)
+
+            def between(a, b):
+                if isinstance(a, Pitch) and isinstance(b, Pitch) and a.value == int(a.value) and b.value == int(b.value):
+                    return Pitch(int(round(a.value + (b.value - a.value) * far)))
+                if is_number(a) and is_number(b):
+                    return int(round(a + (b - a) * far))
+                return a if far < 0.5 else b
+            notes = [{**(a if far < 0.5 else b), "beat": mix(Fraction(a["beat"]), Fraction(b["beat"])),
+                      "degree": between(a["degree"], b["degree"])} for a, b in zip(mine, theirs)]
+            longer = mine if far < 0.5 else theirs      # the notes only one of them has stay while it is the nearer
+            notes += longer[len(notes):]
+            length = max(mix(Fraction(phrase.length), Fraction(other.length)), SHORTEST)
+            return Phrase([n for n in notes if n["beat"] < length], length, phrase.column)
+        elif name == "shift" and len(args) == 1:
+            by = whole(args[0], "shift")                # so many steps of the scale, where transpose counts semitones
+            steps, root = h.scale
+            period, size = getattr(steps, "period", 12), len(steps)
+
+            def step_of(d):                             # a named note takes the nearest step of the scale
+                if not isinstance(d, Pitch):
+                    return d
+                octave = math.floor((d.value - root) / period)
+                near = min(range(size + 1), key=lambda i: abs(root + period * octave + (steps[i] if i < size else period) - d.value))
+                return octave * size + near
+
+            def moved(d):
+                return [moved(one) for one in d] if isinstance(d, list) else step_of(d) + by if isinstance(d, Pitch) or is_number(d) else d
+            if steps == CHROMATIC:
+                for n in notes:
+                    n["semitones"] += by
+            else:
+                for n in notes:
+                    n["degree"] = moved(n["degree"])
         elif name == "share" and len(args) == 2:
             among, which = whole(args[0], "share"), whole(args[1], "share")     # one line passed between several players
             if not 1 <= among <= 64 or not 0 <= which < among:
@@ -2848,8 +2938,8 @@ class Machine:
                     n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
             raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), share(2, 0), at(3), "
-                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), with([beat, pitch]), "
-                          "with(phrase), without(beat), and by chance keep(50), shuffle(), wander(2) and displace(1)")
+                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), shift(2), with([beat, pitch]), "
+                          "with(phrase), then(phrase), morph(phrase, 1/2), without(beat), and by chance keep(50), shuffle(), wander(2) and displace(1)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
 
@@ -3032,6 +3122,16 @@ class Machine:
             return self.make_phrase(h, env, args, named)
         if name == "arp":
             return self.make_arp(h, env, args, named)
+        if name == "beating":
+            got = self.only(h, env, args, named, ["note", "rate"], 2)
+            rate = float(number(got["rate"], "beating"))
+            if not -64 <= rate <= 64:
+                raise Problem("beating(0, 2) is a note that beats against note 0 twice a second; up to 64 a second, either side")
+            key = self.midi(h, got["note"])     # where it sounds, under any transposition, since beats are counted there
+            if key is None:
+                return got["note"]              # an instrument with no pitch has nothing to beat
+            hertz = 440.0 * 2 ** ((key - 69) / 12)
+            return Pitch(69 + 12 * math.log2(max(hertz + rate, 1.0) / 440.0) - h.semitones)
         if name == "walk":
             got = self.only(h, env, args, named, ["min", "max", "step", "spread", "start"])
             low, high = whole(got.get("min", 0), "walk"), whole(got.get("max", 7), "walk")
@@ -3110,7 +3210,7 @@ class Machine:
 
     def unknown(self, name, h):
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
-            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp"}
+            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp", "beating"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
         return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
 

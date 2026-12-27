@@ -1,0 +1,178 @@
+{
+  "tempo": 120,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Echoes: a drone that breathes and beats, and a sequence whose echoes fall between its own notes.\nscale(\\dorian, root: E3)\ndef tune = steps([0, 2, 4, 2, 7, 4, 2, 4], step: 1/2)\ndef other = steps([0, 4, 7, 9, 7, 4, 9, 7], step: 1/2)\n",
+  "form": "Tone | Pulse | Turn | Close | @\n",
+  "tracks": [
+    {
+      "id": 6,
+      "name": "drone",
+      "instrument": "apadMH",
+      "code": "scale(\\dorian, root: E2)\nset(amp: 0.12)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "high",
+      "instrument": "apadMH",
+      "code": "set(amp: 0.06)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "seq",
+      "instrument": "marimba1",
+      "code": "set(amp: 0.15)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "thirds",
+      "instrument": "kalimba",
+      "code": "scale(\\dorian, root: E4)\nset(amp: 0.07)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\dorian, root: E2)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.16)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 11,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "set(amp: 0.2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Tone",
+      "bars": 8,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Pulse",
+      "bars": 8,
+      "code": ""
+    },
+    {
+      "id": 4,
+      "name": "Turn",
+      "bars": 8,
+      "code": ""
+    },
+    {
+      "id": 5,
+      "name": "Close",
+      "bars": 8,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 6,
+      "section": 1,
+      "code": "// Radigue and Lucier: one tone for the whole section. Its level moves while it sounds,\n// and a second note half a cycle a second above it makes it throb\nnote([0, beating(0, 1/2)], step: 32, hold: 32, amp: over([0, 0.12, 0.048, 0.12, 0.072]))\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "note([0, beating(0, 1/2)], step: 32, hold: 32, amp: over([0.072, 0.036, 0.072]))\n"
+    },
+    {
+      "track": 6,
+      "section": 4,
+      "code": "note([0, beating(0, 1/2)], step: 32, hold: 32, amp: over([0.072, 0.036, 0.072]))\n"
+    },
+    {
+      "track": 6,
+      "section": 5,
+      "code": "note([0, beating(0, 1/2)], step: 32, hold: 32, amp: over([0.072, 0.12, 0]))\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "// a fifth above, beating faster, arriving late and leaving early\nrest(8) | note([4, beating(4, 3/2)], step: 24, hold: 20, amp: over([0, 0.06, 0]))\n"
+    },
+    {
+      "track": 7,
+      "section": 5,
+      "code": "note([4, beating(4, 3/2)], step: 32, hold: 30, amp: over([0, 0.06, 0.06, 0]))\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "// Göttsching: every note comes again three quarters of a beat later, and again, quieter each time\necho(3, 3/4, { play(tune) })\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "// over the eight bars the tune turns into the other, note against note\necho(3, 3/4, { play(tune.morph(other, bar / 7)) })\n"
+    },
+    {
+      "track": 8,
+      "section": 5,
+      "code": "echo(3, 3/4, { play(other) }, fade: 0.75)\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "// the same turning tune two steps of the scale higher: thirds that stay in the key\nplay(tune.morph(other, bar / 7).shift(2), pan: sway(8))\n"
+    },
+    {
+      "track": 9,
+      "section": 5,
+      "code": "echo(2, 1/2, { play(other.shift(2).build(bar + 1), pan: sway(8)) })\n"
+    },
+    {
+      "track": 10,
+      "section": 3,
+      "code": "note(0, step: 3, hold: 2) | note(0, step: 3, hold: 2) | note(4, step: 2, hold: 2)\n"
+    },
+    {
+      "track": 10,
+      "section": 4,
+      "code": "note(0, step: 3, hold: 2) | note(0, step: 3, hold: 2) | note(4, step: 2, hold: 2)\n"
+    },
+    {
+      "track": 10,
+      "section": 5,
+      "code": "note(0, step: 3, hold: 2) | note(0, step: 3, hold: 2) | note(4, step: 2, hold: 2)\n"
+    },
+    {
+      "track": 11,
+      "section": 3,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 11,
+      "section": 4,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 11,
+      "section": 5,
+      "code": "if(bar < 6, { note(0, step: 1) }, { rest(1) })\n"
+    }
+  ],
+  "next_id": 12,
+  "version": 2
+}

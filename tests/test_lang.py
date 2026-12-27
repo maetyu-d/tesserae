@@ -683,6 +683,60 @@ class Stochastic(unittest.TestCase):
         self.assertEqual([round(e.controls["amp"], 2) for e in r.events], [0.1, 0.2, 0.3, 0.4])
         self.fails("note(0, amp: curve(3))", "its shape from start to end", params={"amp"})
 
+    def test_a_control_that_moves_while_a_note_sounds(self):
+        r = self.run_cell("scale(\\midi) | note(60, step: 4, amp: over([0, 0.2, 0]))", params={"amp"})
+        self.assertEqual((r.events[0].controls["amp"], r.events[0].moves), (0.0, (("amp", (0.0, 0.2, 0.0)),)))
+        r = self.run_cell("def tune = steps([60, 62], step: 2, amp: over([0.1, 0.3]))\nscale(\\midi) | play(tune)", params={"amp"})
+        self.assertEqual([e.moves for e in r.events], [(("amp", (0.1, 0.3)),)] * 2)         # each note its own shape
+        self.fails("note(0, amp: over(3))", "the control's shape while the note sounds", params={"amp"})
+        self.fails("note(0, wobble: over([0, 1]))", "no control 'wobble'", params={"amp"})
+        from tesserae import audio, instruments, lang
+        from tesserae.model import Project
+        mix, inst = audio.Mix(), next(i for i in instruments.scan().values() if i.pitched)
+        mix.note(Project.blank().tracks[0], inst, lang.Event(0.0, 4.0, 60, {"amp": 0.0}, None, (("amp", (0.0, 0.2, 0.0)),)), 1.0, 0)
+        levels = [audio.decode(m[0])[1][-1] for _, m in mix.bends]
+        self.assertEqual(len(levels), 96)
+        self.assertAlmostEqual(max(levels), 0.2, places=3)
+        self.assertAlmostEqual(levels[-1], 0.0, places=6)
+        self.assertEqual(mix.bends[-1][0], 4.0)                                             # it ends as the note does
+
+    def test_an_echo_made_of_notes(self):
+        r = self.run_cell("scale(\\midi) | echo(2, 3/4, { note(60, step: 4, amp: 0.4) })", params={"amp"})
+        self.assertEqual([(e.beat, round(e.controls["amp"], 3)) for e in r.events], [(0, 0.4), (0.75, 0.24), (1.5, 0.144)])
+        r = self.run_cell("echo(2, 1/4, { note(0, step: 4) }, fade: 0.5)", params={"amp": 0.2})
+        self.assertEqual([(e.beat, e.controls.get("amp")) for e in r.events], [(0, None), (0.25, 0.1), (0.5, 0.05)])     # from the instrument's own level
+        r = self.run_cell("def tune = steps([60, 62, 64], step: 1)\nscale(\\midi) | echo(1, 1/2, { play(tune) }) | note(72, step: 1)")
+        self.assertEqual([(e.beat, e.pitch) for e in r.events], [(0, 60), (0.5, 60), (1, 62), (1.5, 62), (2, 64), (2.5, 64), (3, 72)])
+        r = self.run_cell("scale(\\midi) | echo(3, 3, { note(60, step: 4) })")
+        self.assertEqual([e.beat for e in r.events], [0, 3])                                # none after the cell ends
+        self.fails("echo(0, 1, { note(0) })", "1 to 16 times")
+        self.fails("echo(2, 1)", "how many, how far apart")
+
+    def test_a_note_that_beats(self):
+        hertz = lambda p: 440.0 * 2 ** ((p - 69) / 12)
+        a, b = self.pitches("scale(\\midi) | note([69, beating(69, 2)], step: 4)")
+        self.assertAlmostEqual(hertz(b) - hertz(a), 2, places=6)
+        a, b = self.pitches("scale(\\major, root: 45) | transpose(12, { note([0, beating(0, 3)], step: 4) })")
+        self.assertAlmostEqual(hertz(b) - hertz(a), 3, places=6)                            # counted where it sounds
+        a, b = self.pitches("scale(\\midi) | note([40, beating(40, -1/2)], step: 4)")
+        self.assertAlmostEqual(hertz(a) - hertz(b), 0.5, places=6)
+        self.fails("note(beating(0, 900))", "up to 64 a second")
+
+    def test_phrases_joined_morphed_and_shifted(self):
+        tune = ("def tune = phrase([0, 60], [1, 62], [3/2, 67], [2, 60], beats: 4)\n"
+                "def other = phrase([0, 72], [1/2, 70], [1, 69], beats: 2)\nscale(\\midi) | ")
+        got = lambda code, **kw: [(e.beat, e.pitch) for e in self.run_cell(code, **kw).events]
+        self.assertEqual(got(tune + "play(tune.then(other))", length=6),
+                         [(0, 60), (1, 62), (1.5, 67), (2, 60), (4, 72), (4.5, 70), (5, 69)])
+        self.assertEqual(got(tune + "play(tune.morph(other, 0))"), got(tune + "play(tune)"))
+        self.assertEqual(got(tune + "play(tune.morph(other, 1))", length=2), got(tune + "play(other)", length=2))
+        self.assertEqual(got(tune + "play(tune.morph(other, 1/2))", length=3), [(0, 66), (0.75, 66), (1.25, 68)])
+        scale = "def tune = steps([0, 2, 4], step: 1)\nscale(\\major, root: 60) | "
+        self.assertEqual(got(scale + "play(tune.with(tune.shift(2)))", length=3), [(0, 60), (0, 64), (1, 64), (1, 67), (2, 67), (2, 71)])
+        named = "def tune = steps([C4, E4, G4, Fs4], step: 1)\nscale(\\major, root: 60) | play(tune.shift(2))"
+        self.assertEqual([p for _, p in got(named)], [64, 67, 71, 69])                      # a note outside the scale takes the nearest step
+        self.assertEqual([p for _, p in got("def tune = steps([60, 62], step: 1)\nscale(\\midi) | play(tune.shift(2))", length=2)], [62, 64])
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -1022,6 +1076,38 @@ class ProcessExample(unittest.TestCase):
         self.assertEqual(len({e.pitch for e in notes("one", score.parts[9]) if 12 <= e.beat < 16}), 5)
         still = notes("one", score.parts[10])
         self.assertEqual({e.pitch % 12 for e in still}, {2, 9, 5})                      # the same notes, wherever they fall
+
+
+class EchoesExample(unittest.TestCase):
+    """The example with a drone that breathes and beats, and an echoed sequence that turns into another."""
+    def test_long_tones_echoes_and_beats(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "echoes.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        by = {t.name: t for t in p.tracks}
+        parts = {q.section.name: q for q in score.parts}
+        notes = lambda name, section: score.result(by[name], parts[section].section, parts[section]).events
+        for q in score.parts:
+            for t in p.tracks:
+                self.assertIsNone(score.result(t, q.section, q).error, f"{t.name}, {q.section.name}")
+        hertz = lambda pitch: 440.0 * 2 ** ((pitch - 69) / 12)
+        for section in parts:                                       # one tone a section, beating once in two seconds
+            low, above = notes("drone", section)
+            self.assertEqual((low.hold, len(low.moves)), (32, 1))
+            self.assertAlmostEqual(hertz(above.pitch) - hertz(low.pitch), 0.5, places=6)
+        heard = notes("seq", "Pulse")
+        dry = [e for e in heard if e.controls["amp"] == 0.15]
+        self.assertEqual((len(dry), len(heard)), (64, 248))         # each note three times more, but for the last few
+        self.assertEqual(sorted({round(e.controls["amp"] / 0.15, 3) for e in heard}), [0.216, 0.36, 0.6, 1])
+        first = lambda name, bar: [e.pitch for e in notes(name, "Turn") if bar * 4 <= e.beat < bar * 4 + 4 and e.controls["amp"] == 0.15]
+        self.assertEqual(first("seq", 0), [52, 55, 59, 55, 64, 59, 55, 59])         # the tune
+        self.assertEqual(first("seq", 7), [52, 59, 64, 67, 64, 59, 67, 64])         # the other
+        self.assertNotIn(first("seq", 3), (first("seq", 0), first("seq", 7)))       # and between
+        dorian = {4, 6, 7, 9, 11, 1, 2}
+        self.assertTrue({e.pitch % 12 for e in notes("thirds", "Turn")} <= dorian)  # thirds that stay in the key
 
 
 if __name__ == "__main__":

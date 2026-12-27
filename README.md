@@ -388,6 +388,18 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 
 `examples/process.tesserae` puts one eight-note pattern through all of these: it is built up a note at a time over eight rounds, phased against itself while a third part plays what results, turned into arpeggios that grow by a note a bar, and at last slowed, scattered across the octaves and left with uneven silences.
 
+### Long tones, echoes and beats
+
+**Movement inside a note.** `amp: over([0, 0.2, 0])` moves a control while the note sounds, from the start of its hold to the end: `note(0, step: 64, hold: 64, amp: over([0, 0.2, 0.05, 0.2, 0]))` is one tone that breathes for sixty-four beats, as Éliane Radigue's do. It works on any control the instrument has (`cutoff: over([200, 4000])` is a filter sweep), and beside `glide:`, which moves the pitch, so `note(7, hold: 32, glide: 32)` is Alvin Lucier's slow sweep. Like a glide it is done by moving the sounding note in small steps; an instrument that fixes a control when the note starts will not follow, and Bake leaves such cells as they are.
+
+**Echo.** `echo(3, 3/4, { play(tune) })` plays everything in the block again three times, three quarters of a beat apart, each 0.6 as loud as the last; `fade: 0.8` dies away more slowly. It is an echo made of notes, not of sound, so it shows in the cell, can be rolled again, and the echoes of a fast line fall between its notes as they do in Göttsching and Harmonia. Echoes stop at the end of the cell.
+
+**Beating.** `beating(0, 2)` is a note two cycles a second above note 0, wherever note 0 sounds, so `note([0, beating(0, 2)], hold: 32)` throbs twice a second; a negative rate goes below. Two beatings at different rates over one drone make the slow patterns of Lucier and Radigue.
+
+**Phrases joined, morphed and shifted.** `a.then(b)` is one phrase after the other. `a.morph(b, 1/2)` is half way between them, note against note in time and pitch, so `tune.morph(other, bar / 8)` turns one tune into another over eight bars. `tune.shift(2)` moves a phrase up two steps of the scale, where `transpose` counts semitones: `tune.with(tune.shift(2))` is thirds that stay in the key, and a named note first takes the nearest step.
+
+`examples/echoes.tesserae` uses all of these: a drone that holds one beating tone through each section while its level moves, a sequence whose echoes fall between its own notes, and a tune that morphs into another over eight bars with a second part a third above it.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

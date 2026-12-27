@@ -55,6 +55,8 @@ def phrase(events, beats, rate=1):
     for e in events:
         if e.glide:
             raise Refused("a glide depends on the note before it, and cannot be written out note by note")
+        if e.moves:
+            raise Refused("a control that moves while a note sounds cannot be written out as a number")
         if e.pitch is not None and not (e.pitch == int(e.pitch) and 12 <= e.pitch <= 127):
             raise Refused("a pitch between semitones, or below C0, cannot be written as a note name")
     shared = {}                 # settings every note has: written once
