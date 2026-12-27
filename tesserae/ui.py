@@ -1,5 +1,6 @@
 """The window: a grid of code cells above an editor for whatever is selected."""
 
+import bisect
 import functools
 import os
 import tempfile
@@ -134,6 +135,16 @@ two playheads layer their sections · <code>@</code> ends the song.</p>
 <p><code>play(from(\\bass).transpose(12))</code> what the bass plays in this section · <code>play(last.rotate(1))</code> what this cell played the time before</p>
 <p>In a track's code, <code>voice(\\high, lift: 7)</code> plays the whole track again with those values.
 In the form, <code>count(\\hat)</code> is how many notes it played in the section just played.</p>
+<h4>SPACE</h4>
+<p><code>pace(1/4)</code> travel takes time: every cell a playhead enters lasts a quarter-beat, so an empty cell
+or <code>.</code> is a rest and the shape of the path is the rhythm. Cells that play or rest keep their own length;
+arrows, mirrors, turns, jumps and settings take none.</p>
+<p><code>lattice(1, 2)</code> position sets pitch: a <code>note()</code> with no pitch plays one scale step higher for
+each column to the right and two higher for each row up, from the top-left cell. <code>tone</code> is that pitch,
+as in <code>note(tone + 7)</code>.</p>
+<p><code>edges(\\bounce)</code> playheads turn back at the edges instead of coming round. Diagonals:
+<code>turn(\\downRight)</code>, <code>head 0 0 &gt;v</code>.</p>
+<p>View &gt; Arrangement Cells Show &gt; Board and Notes draws each cell's grid, with its playheads moving.</p>
 <p>Grid &gt; Bake writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
 <p><code>tempo(90)</code> · <code>tempo(140, beats: 16)</code> glides there. In the form or a section's code it is
@@ -585,9 +596,11 @@ class CellGrid(QWidget):
     @staticmethod
     def triangle(centre, d, size):
         (dx, dy), c = d, centre
+        if dx and dy:                           # a diagonal: the same size as the others
+            dx, dy = dx * 0.7071, dy * 0.7071
         tip = QPointF(c.x() + dx * size, c.y() + dy * size)
-        return QPolygonF([tip, QPointF(c.x() - dx * size - dy * size, c.y() - dy * size - dx * size),
-                          QPointF(c.x() - dx * size + dy * size, c.y() - dy * size + dx * size)])
+        return QPolygonF([tip, QPointF(c.x() - dx * size - dy * size, c.y() - dy * size + dx * size),
+                          QPointF(c.x() - dx * size + dy * size, c.y() - dy * size - dx * size)])
 
     @painted
     def paintEvent(self, _, p):
@@ -660,7 +673,7 @@ class CellGrid(QWidget):
                 r = self.rect(x, y)
                 p.setBrush(QColor(TRACK_COLOURS[i % len(TRACK_COLOURS)]))
                 p.setPen(QPen(QColor("#101116"), 1))
-                p.drawPolygon(self.triangle(QPointF(r.x() + 8, r.y() + 8), self.ARROWS[d], 4.5))
+                p.drawPolygon(self.triangle(QPointF(r.x() + 8, r.y() + 8), lang.heading(d), 4.5))
         if self.hasFocus() or self.editing:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(ACCENT), 1.6))
@@ -715,8 +728,9 @@ class CellGrid(QWidget):
         words = {">": "turn right", "<": "turn left", "^": "turn up", "v": "turn down", "@": "stop", "#": "skip",
                  "?": "random turn", "/": "mirror", "\\": "mirror", "L": "turn anticlockwise", "R": "turn clockwise", "U": "turn back"}
         start = next((d for a, b, d in self.heads if (a, b) == (x, y)), None)
+        ways = {">": "right", "<": "left", "^": "up", "v": "down"}
         return (f"Column {x}, row {y}: {words.get(text, text)}"
-                + (f". A playhead starts here, heading {words[start][5:]}" if start else "")
+                + (f". A playhead starts here, heading {' and '.join(ways[c] for c in reversed(start))}" if start else "")
                 + (". This cell has a mistake" if (x, y) == self.bad else ""))
 
     def focusNextPrevChild(self, _):
@@ -783,7 +797,9 @@ class CellGrid(QWidget):
             m.addAction("Clear", lambda: self.put(x, y, ""))
         m.addSeparator()
         start = m.addMenu("Start a Playhead Here")
-        for d, label in ((">", "Heading right"), ("<", "Heading left"), ("^", "Heading up"), ("v", "Heading down")):
+        for d, label in ((">", "Heading right"), ("<", "Heading left"), ("^", "Heading up"), ("v", "Heading down"),
+                         (">v", "Heading down and right"), ("<v", "Heading down and left"),
+                         (">^", "Heading up and right"), ("<^", "Heading up and left")):
             start.addAction(label, lambda d=d: self.start_head(x, y, d))
         if any(hd[:2] == (x, y) for hd in self.heads) and len(self.heads) > 1:
             m.addAction("Remove the Playhead Start", lambda: self.start_head(x, y, None))
@@ -1018,6 +1034,7 @@ class Grid(QWidget):
             firsts.setdefault(part.section.id, part)
         column = {s.id: (sx, w) for s, sx, w in spans}
         rows_at, below = self.layout()
+        now = self.main.player.position if self.main.player else None        # the beat sounding, while playing
         for ti, (track, y, voice_rows) in enumerate(rows_at):
             colour = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
             audible = proj.audible(track)
@@ -1060,7 +1077,20 @@ class Grid(QWidget):
                 p.drawRoundedRect(r, 5, 5)
                 p.save()
                 p.setClipRect(r)
-                if code.strip():
+                grid, starts = lang.board(track.code, code) if self.main.cell_text == "board" else ((), ())
+                if grid:                    # the cell's grid of operations, playheads lit, with its notes beneath
+                    tag = ("↳ rule" if r.width() >= 170 else "↳") if res.rule else ""
+                    keep = QFontMetricsF(small).horizontalAdvance(tag) + 10 if tag else 0     # room for the tag beside the board
+                    band = self.draw_board(p, r, grid, starts, colour, self.lit_cells(track, s, now), audible, res.rule, keep)
+                    if tag:                 # nothing written here: it is the track's rule, tagged and a little fainter
+                        p.setFont(small)
+                        p.setPen(QColor(DIM))
+                        p.drawText(QRectF(r.x(), r.y() + 4, r.width() - 6, 14), Qt.AlignRight | Qt.AlignVCenter, tag)
+                        p.setOpacity(0.75 if audible else 0.4)
+                    self.draw_roll(p, band.adjusted(4, 0, -4, -3), res.events + more, proj.section_beats(s),
+                                   colour.lighter(120) if audible else QColor(DIM))
+                    p.setOpacity(1.0)
+                elif code.strip():
                     show = self.main.cell_text
                     events, beats = res.events + more, proj.section_beats(s)
                     band = r                # where the notes and the level line are drawn
@@ -1329,6 +1359,84 @@ class Grid(QWidget):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255, 150), 1.3))
         p.drawPolyline(points)
+
+    def lit_cells(self, track, section, beat):
+        """Where a cell's playheads are at this beat of the song: {(column, row): playhead number}."""
+        if beat is None:
+            return {}
+        part = next((q for q in self.main.score.parts_at(beat) if q.section is section and q.plays(track)), None)
+        if part is None:
+            return {}
+        res = self.main.score.result(track, section, part)
+        if res.error:
+            return {}
+        local, trace, lit = float(beat - part.start), res.trace, {}
+        i = bisect.bisect_right(trace, (local, float("inf")))
+        for at, until, head, _, _, x, y in reversed(trace[max(0, i - 400):i]):
+            if until > local and x is not None and (x, y) not in lit:
+                lit[(x, y)] = head
+        return lit
+
+    PLAYS = re.compile(r"(?:[A-Za-z_]\w*\s*:\s*)?(note|emit|chord|play|flow|steps|phrase)\b")
+
+    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0):
+        """A cell's grid of operations, small, at the top of its box. Returns the band left under it for the notes."""
+        columns, pad = max(len(row) for row in rows), 5
+        room = r.height() - pad - 30                    # the notes keep a band of their own
+        th = max(4.0, min(20.0, room / len(rows)))
+        p.setFont(mono(9 if th >= 15 else 8))
+        fm = QFontMetricsF(p.font())
+        longest = max((fm.horizontalAdvance(text) for row in rows for text in row), default=0.0)
+        # tiles as wide as their longest text when there is room, so a board stays a compact map of its cell
+        tw = max(4.0, min(max(30.0, longest + 16), (r.width() - 2 * pad - keep) / columns))
+        words = tw >= 26 and th >= 12
+        dim = 1.0 if audible else 0.5
+        marked = {(x, y) for x, y, _ in starts} if tw >= 9 and th >= 9 else set()
+        for y, row in enumerate(rows):
+            for x in range(columns):
+                text = row[x] if x < len(row) else ""
+                t = QRectF(r.x() + pad + x * tw, r.y() + pad + y * th, tw - 1.5, th - 1.5)
+                if t.right() > r.right() or t.bottom() > r.bottom():
+                    continue
+                plays = bool(self.PLAYS.match(text))
+                fill = QColor(colour.lighter(115)) if plays else QColor(10, 11, 15)
+                fill.setAlphaF((0.62 if plays else 0.42) * dim * (0.8 if ruled else 1.0))
+                p.setPen(Qt.NoPen)
+                p.setBrush(fill)
+                p.drawRoundedRect(t, 2.5, 2.5)
+                if (x, y) in lit:               # a playhead is here now
+                    glow = QColor(TRACK_COLOURS[lit[(x, y)] % len(TRACK_COLOURS)]).lighter(125)
+                    glow.setAlpha(225)
+                    p.setBrush(glow)
+                    p.setPen(QPen(QColor(255, 255, 255, 230), 1.2))
+                    p.drawRoundedRect(t, 2.5, 2.5)
+                ink = QColor("#111216") if (x, y) in lit else QColor(TEXT)
+                ink.setAlphaF((1.0 if (x, y) in lit else 0.92) * dim)
+                if text in CellGrid.ARROWS:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(ink)
+                    p.drawPolygon(CellGrid.triangle(t.center(), CellGrid.ARROWS[text], max(2.0, min(tw, th) / 3.4)))
+                elif not text:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(255, 255, 255, int(70 * dim)))
+                    p.drawEllipse(t.center(), 1.1, 1.1)
+                elif text in lang.GLYPHS or text in lang.TURNS:
+                    if th >= 9:
+                        p.setPen(ink)
+                        p.drawText(t, Qt.AlignCenter, text)
+                elif words:
+                    p.setPen(ink)
+                    inset = 9 if (x, y) in marked else 3        # clear of the mark where a playhead sets out
+                    p.drawText(t.adjusted(inset, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                               fm.elidedText(text, Qt.ElideRight, t.width() - inset - 2))
+        for i, (x, y, d) in enumerate(starts):          # where each playhead sets out
+            if y < len(rows) and x < columns and (x, y) in marked:
+                p.setPen(QPen(QColor("#101116"), 0.8))
+                p.setBrush(QColor(TRACK_COLOURS[i % len(TRACK_COLOURS)]).lighter(120))
+                at = QPointF(r.x() + pad + x * tw + 4.5, r.y() + pad + y * th + (th - 1.5) / 2)
+                p.drawPolygon(CellGrid.triangle(at, lang.heading(d), 3.0))
+        top = r.y() + pad + len(rows) * th + 2
+        return QRectF(r.x(), top, r.width(), max(0.0, r.bottom() - top))
 
     @staticmethod
     def draw_roll(p, r, events, length, colour):
@@ -1800,7 +1908,7 @@ class Main(QMainWindow):
         self.marks = []           # instructions lit in the editor
         self.settings = app_settings()
         self.cell_text = self.settings.value("cells", "over")          # what arrangement cells show with their notes
-        if self.cell_text not in ("over", "notes", "caption"):
+        if self.cell_text not in ("over", "notes", "caption", "board"):
             self.cell_text = "over"
         self.fitted = True        # the arrangement keeps to its tracks until its divider is dragged
         s = self.settings
@@ -2041,7 +2149,8 @@ class Main(QMainWindow):
         m.addSeparator()
         sub = m.addMenu("Arrangement Cells Show")
         group = QActionGroup(self)
-        for key, text in (("over", "Code and Notes"), ("caption", "Notes and a Caption"), ("notes", "Notes Only")):
+        for key, text in (("board", "Board and Notes"), ("over", "Code and Notes"), ("caption", "Notes and a Caption"),
+                          ("notes", "Notes Only")):
             a = act(sub, text, lambda key=key: self.set_cell_text(key))
             a.setCheckable(True)
             a.setChecked(key == self.cell_text)
@@ -2571,7 +2680,7 @@ class Main(QMainWindow):
             local = float(beat - part.start) if part else -1
             r = self.score.result(t, s, part) if part else None
             if r and not r.error and not r.rule and self.project.cell(t, s) == self.editor.toPlainText():
-                marks = [(a, b, h, x, y) for at, until, h, a, b, x, y in r.trace if at <= local < until and b > a]
+                marks = [(a, b, h, x, y) for at, until, h, a, b, x, y in r.trace if at <= local < until]
         if marks == self.marks:
             return
         self.marks = marks

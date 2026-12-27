@@ -36,7 +36,8 @@ CHROMATIC = SCALES["chromatic"]
 PITCH_NAMES = ("C", "Cs", "D", "Eb", "E", "F", "Fs", "G", "Ab", "A", "Bb", "B")
 RIGHT, LEFT, UP, DOWN = (1, 0), (-1, 0), (0, -1), (0, 1)
 ARROWS = {">": RIGHT, "<": LEFT, "^": UP, "v": DOWN}
-DIRECTIONS = {"right": RIGHT, "left": LEFT, "up": UP, "down": DOWN}
+DIRECTIONS = {"right": RIGHT, "left": LEFT, "up": UP, "down": DOWN,
+              "upRight": (1, -1), "upLeft": (-1, -1), "downRight": (1, 1), "downLeft": (-1, 1)}
 GLYPHS = {".", "@", "/", "\\", "#", "?"}
 TURNS = {"L": "anticlockwise", "R": "clockwise", "U": "back"}      # cells that turn the playhead from its own heading
 RELATIVE = {"ahead": lambda dx, dy: (dx, dy), "back": lambda dx, dy: (-dx, -dy),
@@ -224,7 +225,8 @@ def direction(v, heading):
         return DIRECTIONS[v]
     if isinstance(v, Symbol) and v in RELATIVE:
         return RELATIVE[v](*heading)
-    raise Problem("a direction is \\right, \\left, \\up or \\down, or a turn: \\clockwise, \\anticlockwise, "
+    raise Problem("a direction is \\right, \\left, \\up or \\down, a diagonal such as \\downRight, "
+                  "or a turn: \\clockwise, \\anticlockwise, "
                   f"\\back or \\ahead; not {describe(v)}")
 
 
@@ -423,7 +425,12 @@ def split_cells(text):
 
 
 DEF = re.compile(r"\s*def\s+([A-Za-z_]\w*)\s*(\(([^()]*)\))?\s*(=|(?=\{))")
-HEAD = re.compile(r"\s*head\s+(\d+)\s+(\d+)\s*([<>^v]?)\s*$")
+HEAD = re.compile(r"\s*head\s+(\d+)\s+(\d+)\s*([<>]?[\^v]?)\s*$")       # `>v` heads down and right
+
+
+def heading(arrows):
+    """The direction a `head` line gives: one arrow, or two for a diagonal."""
+    return (sum(ARROWS[c][0] for c in arrows), sum(ARROWS[c][1] for c in arrows)) if arrows else RIGHT
 LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:(?!:)")
 
 
@@ -480,7 +487,7 @@ def read(code, label):
                 raise Problem("write def name = value, or def name(a, b) { instruction }")
             m = HEAD.match(text)
             if m:
-                prog.heads.append((int(m.group(1)), int(m.group(2)), ARROWS[m.group(3) or ">"], line))
+                prog.heads.append((int(m.group(1)), int(m.group(2)), heading(m.group(3)), line))
                 continue
             row = []
             for offset, cell in split_cells(text):
@@ -542,6 +549,25 @@ def layout(code):
     heads = [(int(m.group(1)), int(m.group(2)), m.group(3) or ">")
              for m in (HEAD.match(text) for _, _, text in logical_lines(code)) if m]
     return [cells for _, _, cells in grid_rows(code)], heads or [(0, 0, ">")]
+
+
+@functools.lru_cache(maxsize=2048)
+def board(track_code, cell_code):
+    """What a cell's playheads walk, for drawing: (rows of cell text, playhead starts as (column, row, arrows)).
+    A cell left empty on a track with a rule shows the rule."""
+    if cell_code.strip():
+        rows, heads = layout(cell_code)
+    else:
+        try:
+            prog = read(track_code, "track")
+        except (CellError, Problem):
+            return (), ()
+        start = next((y for y, row in enumerate(prog.rows) if not all(prepares(s) for s in row)), None)
+        if start is None:
+            return (), ()
+        rows, heads = layout(track_code)
+        rows = rows[start:]
+    return tuple(tuple(r) for r in rows), tuple(heads)
 
 
 def format_rows(rows):
@@ -613,11 +639,16 @@ class Head:
         self.rng = random.Random(f"{seed}/{ident}")
         self.slot = EMPTY
         self.played = None      # in the form: which of the plays this playhead made last
+        self.pace = None        # with a pace, every cell entered takes this long unless it steers or sets
+        self.lattice = None     # (steps a column, steps a row up): a bare note( ) plays the pitch of its place
+        self.edges = "wrap"     # or "bounce"
 
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
-                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice"}
-VALUES = {"visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
+                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges"}
+# Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges"}
+VALUES = {"tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
 RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "from", "last", "count"}
@@ -807,6 +838,7 @@ class Machine:
         self.out = Result()
         self.work = self.depth = 0
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
+        self.paced = 0          # silent steps taken under a pace
         self.where, self.spot = ("cell", None), None
         self.queue = []
         self.seed = f"{ctx.seed}/{ctx.key or (ctx.track, ctx.section)}"
@@ -847,6 +879,7 @@ class Machine:
             self.out.trace = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.trace]
         self.out.events.sort(key=lambda e: e.beat)
         self.out.gains.sort(key=lambda g: g[0])
+        self.out.trace.sort(key=lambda t: t[0])       # in order of time, so the moment's playheads can be found quickly
         return self.out
 
     def enter(self, h, slot):
@@ -869,20 +902,59 @@ class Machine:
             raise Problem(f"a playhead goes round{where} without playing or resting; give its path a note or rest"
                           + (", or turn it towards one" if where else ""))
         h.moved = False
+        before, x, y = h.time, h.x, h.y
         if slot.instruction is not None:
             yield from self.perform(slot.instruction, h, {})
+        if h.pace and h.time == before and not h.stopped and not self.free(slot.instruction):
+            # Travel takes time: a cell that played nothing is a rest of one step.
+            self.paced += 1
+            if self.paced > MAX_EVENTS:
+                raise Problem(f"more than {MAX_EVENTS} steps in one cell; try a longer pace")
+            yield from self.pass_time(h, h.pace, slot if slot.x is not None else Slot(None, None, 0, 0, "cell", x, y))
         if not h.moved:
             self.move(h)
 
-    def move(self, h, by=1):
-        h.x, h.y = (h.x + h.d[0] * by) % self.width, (h.y + h.d[1] * by) % self.height
+    @staticmethod
+    def free(ins):
+        """Whether a cell only steers the playhead or sets something up, so that a pace does not count it."""
+        if ins is None:
+            return False
+        if ins[0] in ("turn", "assign"):
+            return True
+        if ins[0] == "glyph":
+            return True                     # mirrors, turns, skip, random turn and stop; `.` is no instruction at all
+        node = ins[1]
+        return node[0] == "method" or node[0] == "call" and node[1] in FREE
 
-    def pass_time(self, h, duration):
+    def onward(self, x, y, d, edges):
+        """One cell on from (x, y): the new place and heading. Edges wrap round, or turn the playhead back."""
+        dx, dy = d
+        if edges == "bounce":
+            if not 0 <= x + dx < self.width:
+                dx = -dx
+            if not 0 <= y + dy < self.height:
+                dy = -dy
+            nx, ny = x + dx, y + dy             # a grid one cell across has nowhere to go: stay on that line
+            return (nx if 0 <= nx < self.width else x), (ny if 0 <= ny < self.height else y), (dx, dy)
+        return (x + dx) % self.width, (y + dy) % self.height, d
+
+    def move(self, h, by=1):
+        for _ in range(by):
+            h.x, h.y, h.d = self.onward(h.x, h.y, h.d, h.edges)
+
+    def tone(self, h):
+        """The lattice's pitch where the playhead stands, in steps of the scale; 0 with no lattice."""
+        if h.lattice is None:
+            return 0
+        return h.lattice[0] * h.x - h.lattice[1] * h.y
+
+    def pass_time(self, h, duration, slot=None):
         """Move a playhead's clock on, stopping at the end of the flow it is in."""
+        slot = slot or h.slot
         until = h.time + duration
         if h.deadline is not None:
             until = min(until, h.deadline)
-        self.out.trace.append((float(h.time), float(until), h.id, h.slot.start, h.slot.end, h.slot.x, h.slot.y))
+        self.out.trace.append((float(h.time), float(until), h.id, slot.start, slot.end, slot.x, slot.y))
         h.time, h.idle = until, 0
         h.seen.clear()
         h.steps += 1
@@ -1038,7 +1110,10 @@ class Machine:
         got, extra = self.take(h, env, args, named, ["degree", "step", "hold", "hits"])
         if len(args) > 1:
             raise Problem("a note takes one pitch; put a chord in [ ] and name the rest, as in step: 1/2")
-        yield from self.strike(h, got.get("degree"), got, extra, advance)
+        degree = got.get("degree")
+        if degree is None and h.lattice is not None:
+            degree = self.tone(h)           # no pitch given: the place it stands on gives it
+        yield from self.strike(h, degree, got, extra, advance)
 
     def do_emit(self, h, env, args, named):
         yield from self.do_note(h, env, args, named, advance=False)
@@ -1073,6 +1148,33 @@ class Machine:
             # Shared code covers many sounds; each takes the settings it has.
             extra = {k: v for k, v in extra.items() if k in self.ctx.params}
         h.defaults.update(self.check_controls(extra))
+        return
+        yield
+
+    def do_pace(self, h, env, args, named):
+        """Travel takes time: every cell entered lasts this long, unless it plays, rests, steers or sets."""
+        got = self.only(h, env, args, named, ["step"], 1)
+        h.pace = beats(got["step"], "pace", zero=True) or None
+        if h.pace:
+            h.step = h.pace         # notes and rests that give no length of their own keep in step
+        return
+        yield
+
+    def do_lattice(self, h, env, args, named):
+        """Position sets pitch: a note( ) with no pitch plays so many scale steps for each column and row."""
+        got = self.only(h, env, args, named, ["across", "up"])
+        if not got:
+            h.lattice = None
+        else:
+            h.lattice = (whole(got.get("across", 0), "lattice"), whole(got.get("up", 0), "lattice"))
+        return
+        yield
+
+    def do_edges(self, h, env, args, named):
+        kind = self.only(h, env, args, named, ["kind"], 1)["kind"]
+        if not isinstance(kind, Symbol) or kind not in ("wrap", "bounce"):
+            raise Problem("edges are \\wrap, where a playhead comes back in on the other side, or \\bounce, where it turns back")
+        h.edges = str(kind)
         return
         yield
 
@@ -1196,8 +1298,9 @@ class Machine:
         if len(self.heads) >= MAX_HEADS:
             raise Problem(f"more than {MAX_HEADS} playheads; a fork on a loop makes another every lap, "
                           "so guard it, as in if(beat == 0, { fork(\\down) })")
-        child = Head(len(self.heads), (h.x + d[0]) % self.width, (h.y + d[1]) % self.height, d,
-                     f"{self.seed}/fork{h.rng.random()}")
+        x, y, d = self.onward(h.x, h.y, d, h.edges)
+        child = Head(len(self.heads), x, y, d, f"{self.seed}/fork{h.rng.random()}")
+        child.pace, child.lattice, child.edges = h.pace, h.lattice, h.edges
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
@@ -1553,7 +1656,7 @@ class Machine:
         if name in ("here", "world"):
             raise Problem(f"write {name}.{'offset(1, 0)' if name == 'here' else 'cell(0, 0)'}")
         return {"t": lambda: math.floor(h.time * 4), "beat": lambda: h.time, "sectionBeat": lambda: h.time,
-                "n": lambda: h.notes, "x": lambda: h.x, "y": lambda: h.y,
+                "n": lambda: h.notes, "x": lambda: h.x, "y": lambda: h.y, "tone": lambda: self.tone(h),
                 "bar": lambda: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda: c.beats_per_bar,
                 "section": lambda: c.section, "track": lambda: c.track, "tempo": lambda: self.tempo_now, "visit": lambda: c.visit,
                 "sectionLength": lambda: self.length, "sectionProgress": lambda: h.time / self.length,
@@ -1694,7 +1797,7 @@ def shown(v):
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges"))
 
 
 def split_rule(prog, label):

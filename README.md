@@ -49,15 +49,44 @@ Above the text, the selected cell is drawn as the grid it describes. The two are
 
 - Click a cell and type; Return finishes, Esc cancels, Tab finishes and moves right. Arrow keys move, Delete clears, and copy, cut and paste work on one cell.
 - The dashed `+` cells at the right and bottom edges grow the grid.
-- Right-click for turns and mirrors, to start a playhead in a cell, and to insert or delete rows and columns. Playhead starts move with the rows and columns.
+- Right-click for turns and mirrors, to start a playhead in a cell heading any of eight ways, and to insert or delete rows and columns. Playhead starts move with the rows and columns.
 - A small triangle marks where each playhead starts and which way it heads. While the cell plays, the cells sounding now light up in their playhead's colour. A cell with a mistake is outlined in red.
 - Column and row numbers along the edges are the ones `head 2 1` and `cell(2, 1)` use.
 
 **View → Cell Grid** hides it.
 
+### Space
+
+By default a cell is read like a line of text: only notes and rests take time, and every pitch is written out. Three settings make the grid itself count, so that where a playhead goes decides what is heard. Each belongs to the playhead that meets it (a fork inherits them), and all three can go in a track's code or the setup to cover every cell.
+
+- **`pace(1/4)`: travel takes time.** Every cell a playhead enters lasts a quarter-beat. An empty cell or `.` is a rest, a note with no `step` of its own lasts one step, and the shape of the path is the rhythm: a loop nine cells round is a nine-step pattern. Arrows, mirrors, `L R U`, `#`, `?`, jumps, `name = value` and settings take no time. A cell that might play, such as `if(chance(50), { note() })`, is still a step when it stays silent, so the rhythm holds. `pace(0)` turns it off.
+- **`lattice(1, 2)`: position sets pitch.** A `note()` with no pitch plays the pitch of its place: the top-left cell is the root, each column to the right is one scale step higher and each row up is two higher (so rows further down are lower). A pitch you write still wins, and `tone` is the place's pitch for sums: `note(tone + 7)`, `chord(tone)`. `lattice(4, 2)` lays fifths across and thirds up. `lattice()` turns it off; sounds without pitch ignore it.
+- **`edges(\bounce)`: edges turn a playhead back** instead of bringing it in on the other side, without repeating the edge cell. `edges(\wrap)` is the default.
+
+Playheads can also travel diagonally: `turn(\downRight)`, `fork(\upLeft)` and the other two, or a start such as `head 0 0 >v` (down and right; `<^` is up and left). With bouncing edges a diagonal playhead crosses the board like a billiard ball.
+
+```text
+// in the track's code: every cell of the track is a board
+pace(1/4)
+lattice(1, 2)
+edges(\bounce)
+```
+
+```text
+// in a cell: one playhead bouncing round, sounding the cells it lands on
+head 0 0 >v
+note() | .      | note() | .      | .      | note()
+.      | note() | .      | .      | note() | .
+.      | .      | note() | note() | .      | .
+note() | .      | .      | .      | note() | .
+```
+
+Moving a `note()` to another cell changes both when it sounds and what it plays, and a second `head` line sends another playhead over the same board. `examples/boards.tesserae` is built this way.
+
 ### The View menu
 
-- **Arrangement Cells Show** chooses what each cell of the arrangement shows: its code on a dark panel with its notes underneath (the default), its notes with a caption (the cell's first line, if it is a `//` comment), or its notes alone. The choice is remembered.
+- **Arrangement Cells Show** chooses what each cell of the arrangement shows: its board with its notes underneath, its code on a dark panel with its notes underneath (the default), its notes with a caption (the cell's first line, if it is a `//` comment), or its notes alone. The choice is remembered.
+- **Board and Notes** draws every cell as the grid its playheads walk: cells that play are filled in the track's colour, arrows are drawn as arrows, empty cells as dots, and a small triangle marks where each playhead sets out. While the song plays, the cell each playhead is on lights up, in every track at once. A cell left empty on a track with a rule shows the rule.
 - **Language Reference** opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
 - **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
 
@@ -207,7 +236,7 @@ gain(-18) | gain(0, beats: 12)
 
 ### Not carried over
 
-boustro's control ramps on a single control and modulation, effects, sampling, capture, shared harmony, Roman-numeral chords and voice leading, and changing instrument with `use`; HELIX's stack, colours, stacked-fifths pitch, and forking walkers.
+boustro's control ramps on a single control and modulation, effects, sampling, capture, shared harmony, Roman-numeral chords and voice leading, and changing instrument with `use`; HELIX's stack, colours, and forking walkers.
 
 ### Track rules
 

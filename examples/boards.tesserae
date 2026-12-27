@@ -1,0 +1,103 @@
+{
+  "tempo": 104,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Every cell here is a board: where a playhead goes decides what is heard.\n// Five notes that agree with each other, so any path is a tune.\nscale([0, 3, 5, 7, 10], root: D4)\n",
+  "form": "// Twice round each\nDrift | Circuit | Drift | Circuit | @\n",
+  "tracks": [
+    {
+      "id": 4,
+      "name": "bells",
+      "instrument": "boustroTone",
+      "code": "set(hold: 1/3, amp: 0.07)\npace(1/4)           // travel takes time: every cell entered is a quarter-beat\nlattice(1, 2)       // position sets pitch: a step higher each column, two each row up\nedges(\\bounce)     // playheads turn back at the edges\n",
+      "gain": 0.7,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "scale([0, 3, 5, 7, 10], root: D2)\nset(amp: 0.25)\npace(1/2)\nlattice(2, 3)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "pace(1/4)\n",
+      "gain": 0.5,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.08)\npace(1/4)\n",
+      "gain": 0.5,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Drift",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Circuit",
+      "bars": 4,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 4,
+      "section": 1,
+      "code": "// one playhead sets out down and right and bounces round the board: a path thirty steps long\nhead 0 0 >v\nnote() | .      | note() | .      | .      | note()\n.      | note() | .      | .      | note() | .\n.      | .      | note() | note() | .      | .\nnote() | .      | .      | .      | note() | .\n"
+    },
+    {
+      "track": 4,
+      "section": 3,
+      "code": "// two playheads on one circuit, half a lap apart; nine steps a lap against sixteen to the bar\nhead 0 0\nhead 4 2 <\n> | note() | note() | .      | v\n. | .      | .      | .      | note()\n^ | note() | .      | note() | <\n"
+    },
+    {
+      "track": 5,
+      "section": 1,
+      "code": "// the shape is the rhythm: four half-beats round\n> | note() | .      | v\n^ | .      | note() | <\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "// a longer way round: seven half-beats\n> | note() | .      | .      | v\n. | .      | .      | .      | note()\n^ | .      | note() | .      | <\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "// two playheads, two rows: one on the beat, one just before it\nhead 0 0\nhead 0 1 <\nnote() | .              | . | .\n.      | note(amp: 0.3) | . | .\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "note() | . | . | note() | . | . | note() | .\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "// ? turns at random; the chance seed makes it the same walk every time\nnote() | .      | note() | ?\n.      | note() | ?      | note()\nnote() | ?      | .      | note()\n?      | note() | note() | .\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "edges(\\bounce) | note() | . | note() | note() | .\n"
+    }
+  ],
+  "next_id": 8,
+  "version": 2
+}
