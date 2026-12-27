@@ -245,6 +245,18 @@ class Crossing(unittest.TestCase):
         self.hear(["edges(\\cross) | . | turn(\\down)", "note(1) | . | cell(2, 1).set(\\degree, 71)\n. | . | note(70, step: 1)"],
                   "71@0 71@1 71@2 71@3")
 
+    def test_a_cell_that_reads_the_visitor_is_passed_by(self):
+        def read(kind, name, extra=None):
+            raise AssertionError("the visitor must not be asked to read itself")
+        cells = ["edges(\\cross) | turn(\\down) | .", ". | play(from(\\t0))\n. | note(70, step: 1)"]
+        boards = tuple((f"t{i}", (("setup", MIDI), ("section s", ""), (f"track t{i}", ""), ("cell", c))) for i, c in enumerate(cells))
+        r = run(list(boards[0][1]), Context(length=2, boards=boards, at=0, track_name="t0", read=read))
+        self.assertIsNone(r.error, str(r.error))
+        self.assertEqual(([e.pitch for e in r.events], r.reads), ([70, 70], []))
+        boards = (boards[0], ("t1", (("setup", MIDI), ("section s", ""), ("track t1", "k = count(\\t0)"), ("cell", ". | note(70, step: 1)"))))
+        r = run(list(boards[0][1]), Context(length=2, boards=boards, at=0, track_name="t0", read=read))
+        self.assertEqual((r.error, [e.pitch for e in r.events]), (None, [70, 70]))      # nor by that track's starting values
+
     def test_the_form_has_no_neighbours(self):
         r = run([("form", "edges(\\cross) | turn(\\down) | A")], Context(length=8, sections={"A": 4}))
         self.assertIn("the form has no neighbours", str(r.error))
@@ -277,6 +289,30 @@ class InTheSong(unittest.TestCase):
         self.assertEqual([(e.beat, e.pitch) for e in self.score.result(self.p.tracks[0], self.drift).events], bells)
         self.p.set_cell(self.p.tracks[1], self.drift, "note( | ")
         self.assertIn("cannot cross bass's board", str(self.score.result(self.rover, self.drift).error))
+
+    def test_shared_space_settings_do_not_reach_the_form(self):
+        before = [(q.section.name, q.start) for q in self.score.parts]
+        self.p.setup += "\npace(1/4)\nedges(\\bounce)\nlattice(1, 2)\n"
+        self.assertIsNone(self.score.form_result.error)
+        self.assertEqual([(q.section.name, q.start) for q in self.score.parts], before)
+        self.p.form = "pace(2) | Drift | . | Circuit | @"            # the form's own code can still ask
+        self.assertEqual([(q.section.name, float(q.start)) for q in self.score.parts], [("Drift", 0.0), ("Circuit", 18.0)])
+
+    def test_a_track_can_read_one_that_crosses_its_board(self):
+        echo = self.p.add_track("boustroTone", "echo")
+        self.p.set_cell(echo, self.drift, "play(from(\\rover).transpose(-12))")
+        heard, rover = self.score.result(echo, self.drift), self.score.result(self.rover, self.drift)
+        self.assertIsNone(rover.error, str(rover.error))
+        self.assertIsNone(heard.error, str(heard.error))
+        self.assertEqual(len(heard.events), len(rover.events))
+
+    def test_baking_a_track_counts_its_crossing_cells(self):
+        from tesserae import bake
+        before = [(e.beat, e.pitch) for e in self.score.result(self.rover, self.drift).events]
+        bake.track(self.score, self.rover)
+        self.assertNotIn("head", self.p.cell(self.rover, self.drift))
+        res = self.score.result(self.rover, self.drift)
+        self.assertEqual(([(e.beat, e.pitch) for e in res.events], res.visits), (before, []))
 
     def test_a_track_that_does_not_cross_ignores_its_neighbours(self):
         kick = self.p.tracks[2]

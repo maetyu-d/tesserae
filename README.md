@@ -57,7 +57,7 @@ Above the text, the selected cell is drawn as the grid it describes. The two are
 
 ### Space
 
-By default a cell is read like a line of text: only notes and rests take time, and every pitch is written out. Three settings make the grid itself count, so that where a playhead goes decides what is heard. Each belongs to the playhead that meets it (a fork inherits them), and all three can go in a track's code or the setup to cover every cell.
+By default a cell is read like a line of text: only notes and rests take time, and every pitch is written out. Three settings make the grid itself count, so that where a playhead goes decides what is heard. Each belongs to the playhead that meets it (a fork inherits them), and all three can go in a track's code or the setup to cover every cell. Set in the setup they cover the tracks' cells but not the form, which keeps its own time unless its own code asks.
 
 - **`pace(1/4)`: travel takes time.** Every cell a playhead enters lasts a quarter-beat. An empty cell or `.` is a rest, a note with no `step` of its own lasts one step, and the shape of the path is the rhythm: a loop nine cells round is a nine-step pattern. Arrows, mirrors, `L R U`, `#`, `?`, jumps, `name = value` and settings take no time. A cell that might play, such as `if(chance(50), { note() })`, is still a step when it stays silent, so the rhythm holds. `pace(0)` turns it off.
 - **`lattice(1, 2)`: position sets pitch.** A `note()` with no pitch plays the pitch of its place: the top-left cell is the root, each column to the right is one scale step higher and each row up is two higher (so rows further down are lower). A pitch you write still wins, and `tone` is the place's pitch for sums: `note(tone + 7)`, `chord(tone)`. `lattice(4, 2)` lays fifths across and thirds up. `lattice()` turns it off; sounds without pitch ignore it.
@@ -66,7 +66,7 @@ By default a cell is read like a line of text: only notes and rests take time, a
 - **`edges(\cross)`: the tracks are neighbours.** Left and right still wrap, but over the top and bottom edges lie the boards of the tracks above and below in the same section, so the section is one tall board. A playhead that crosses walks the other track's cells, same column, and plays what it finds there in its own sound: its own instrument, scale, pace, lattice and settings. Past the last track it comes round to the first.
   - What it finds is that track's cell, or its rule where the cell is empty; a track with nothing there is passed over. The other track's own playheads and settings are untouched, and its board is not changed by the visit.
   - Names in the other track's cells mean what they mean there: its defs and place names apply while the visitor is on that board. A value that track's code starts with (`k = 2`) is taken only if the visitor has no value of that name.
-  - The other track's `tempo( )` and `gain( )` cells are passed by: its tempo and fades are its own. A place worked out on one board (`p = cell(3, 1)`) belongs to that board, and using it on a smaller one is refused.
+  - The other track's `tempo( )` and `gain( )` cells are passed by: its tempo and fades are its own. A place worked out on one board (`p = cell(3, 1)`) belongs to that board, and using it on a smaller one is refused. A cell there that reads the visitor itself, such as `play(from(\rover))` met by the rover, is passed by as if empty, so a track can read one that crosses its board.
   - A board with a mistake cannot be crossed, and says so. Write `edges(\cross)` out in the track's code or the cell's, so tesserae knows the cell depends on its neighbours.
   - In the board view the visitor lights the other track's cells in its own track's colour, the boards of that section share one tile width so columns line up, and the cell is marked `⇅` with the tracks it reached.
 
@@ -326,7 +326,7 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 | | |
 |---|---|
 | Grid > Bake the Cell (Ctrl+B) | The selected cell becomes the notes it plays, as one `play(phrase( ... ))` with each note's beat, pitch and settings. Works on any cell: one that plays its track's rule, one that reads other cells, or one whose chance you want to keep as it fell. Also in a cell's right-click menu. |
-| Grid > Bake the Track's Generated Cells (Ctrl+Shift+B) | Every cell on the selected track that plays the rule or reads other cells. Cells written by hand are left alone. |
+| Grid > Bake the Track's Generated Cells (Ctrl+Shift+B) | Every cell on the selected track that plays the rule, reads other cells or crosses onto other tracks' boards. Cells written by hand are left alone. |
 | Grid > Bake the Form (Ctrl+Alt+B) | The form becomes the sections it played, in a row, with the values each was passed: loops, chance and `count` are played out. |
 
 - Baking is checked: the plain version has to play exactly what was playing, or nothing is changed and the status bar says why. One undo brings the code back.

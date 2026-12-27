@@ -835,6 +835,10 @@ def flat(items):
     return items
 
 
+class PassBy(Exception):
+    """A cell a visiting playhead leaves alone, as if it were empty."""
+
+
 class Machine:
     def __init__(self, ctx, header, program, defs):
         self.ctx, self.header, self.defs = ctx, header, defs
@@ -916,7 +920,10 @@ class Machine:
         h.moved = False
         before, x, y = h.time, h.x, h.y
         if slot.instruction is not None:
-            yield from self.perform(slot.instruction, h, {})
+            try:
+                yield from self.perform(slot.instruction, h, {})
+            except PassBy:
+                pass
         if h.pace and h.time == before and not h.stopped and not self.free(slot.instruction):
             # Travel takes time: a cell that played nothing is a rest of one step.
             self.paced += 1
@@ -988,7 +995,10 @@ class Machine:
             h.met.add(to)
             for slot in self.away[to][5]:
                 if slot.instruction[0] == "assign" and slot.instruction[1] not in h.vars:
-                    h.vars[slot.instruction[1]] = self.value(slot.instruction[2], h, {})
+                    try:
+                        h.vars[slot.instruction[1]] = self.value(slot.instruction[2], h, {})
+                    except PassBy:          # a value made by reading the visitor itself: left unset
+                        pass
 
     def fetch(self, index):
         name, sources = self.ctx.boards[index]
@@ -1215,9 +1225,16 @@ class Machine:
         return
         yield
 
+    def elsewhere(self):
+        """Whether a space setting is being made for the form by shared code: the setup covers every cell,
+        but the form keeps its own time and edges unless its own code says otherwise."""
+        return self.ctx.sections is not None and self.where[0] != "form"
+
     def do_pace(self, h, env, args, named):
         """Travel takes time: every cell entered lasts this long, unless it plays, rests, steers or sets."""
         got = self.only(h, env, args, named, ["step"], 1)
+        if self.elsewhere():
+            return
         h.pace = beats(got["step"], "pace", zero=True) or None
         if h.pace:
             h.step = h.pace         # notes and rests that give no length of their own keep in step
@@ -1227,6 +1244,8 @@ class Machine:
     def do_lattice(self, h, env, args, named):
         """Position sets pitch: a note( ) with no pitch plays so many scale steps for each column and row."""
         got = self.only(h, env, args, named, ["across", "up"])
+        if self.elsewhere():
+            return
         if not got:
             h.lattice = None
         else:
@@ -1239,7 +1258,8 @@ class Machine:
         if not isinstance(kind, Symbol) or kind not in ("wrap", "bounce", "cross"):
             raise Problem("edges are \\wrap, where a playhead comes back in on the other side, \\bounce, where it turns back, "
                           "or \\cross, where the top and bottom lead onto the next track's board")
-        h.edges = str(kind)
+        if not self.elsewhere():
+            h.edges = str(kind)
         return
         yield
 
@@ -1498,6 +1518,8 @@ class Machine:
         """What another track plays in this section, or what this cell played the time before, as a phrase."""
         if self.ctx.sections is not None:
             raise Problem("the form plays sections; from( ) and last read notes, so they belong in cells and rules")
+        if kind == "from" and name == self.ctx.track_name and self.grid is not self.home[0]:
+            raise PassBy()      # on another track's board, a cell that reads this very track: nothing for it to hear
         label = name or "last"
         if label not in self.out.reads:
             self.out.reads.append(label)

@@ -112,11 +112,11 @@ def cell(score, track, section):
 def generated(score, track, section):
     """Whether a cell's notes come from somewhere other than code written in it."""
     r = score.result(track, section)
-    return not r.error and (r.rule or bool(r.reads))
+    return not r.error and (r.rule or bool(r.reads) or bool(r.visits))
 
 
 def track(score, which):
-    """Bake every cell on a track that plays its rule or reads other cells."""
+    """Bake every cell on a track that plays its rule, reads other cells or crosses onto other tracks' boards."""
     done, refused = 0, []
     for s in score.project.sections:
         if generated(score, which, s):
@@ -126,7 +126,7 @@ def track(score, which):
             except Refused as e:
                 refused.append(f"{s.name}: {e}")
     if not done and not refused:
-        raise Refused(f"{which.name} has no cells that play a rule or read other cells")
+        raise Refused(f"{which.name} has no cells that play a rule, read other cells or cross to other tracks")
     said = f"Baked {done} cell{'s' if done != 1 else ''} on {which.name}"
     return said + (". Left alone: " + "; ".join(refused) if refused else "")
 

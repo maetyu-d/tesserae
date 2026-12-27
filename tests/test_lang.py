@@ -248,9 +248,9 @@ class Language(unittest.TestCase):
         for code in ("note(1, step: 1/9000, hits: 256)", "a = [1] | a = [a, a] | note(a[0] == a[1])",
                      "note(a)\ndef a = b+b+b+b\ndef b = c+c+c+c\ndef c = d+d+d+d\ndef d = f+f+f+f\ndef f = t+t+t+t",
                      "play(steps([1], step: 1/9000), beats: 9999999)"):
-            start = time.time()
+            start = time.process_time()         # this process's own work, so a busy machine does not fail it
             go(code, length=1024)
-            self.assertLess(time.time() - start, 3, code)
+            self.assertLess(time.process_time() - start, 3, code)
 
     def test_tidy(self):
         self.assertEqual(tidy("note(0)|v\n.|note(12)  | <\ndef a = 1"),

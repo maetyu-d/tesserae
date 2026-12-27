@@ -826,6 +826,7 @@ class Grid(QWidget):
         self.ppb = 74.0          # pixels per bar
         self.drag = None         # (section, start x, start bars) while resizing
         self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
+        self.trim_memo = None    # each track's fades, until something changes
         self.visitors = {}       # per part: the tracks whose playheads cross to other boards; cleared likewise
         self.folded = set()      # ids of tracks whose voices are drawn in the track's own cells, not on rows
         self.tall = None         # the height last laid out, to notice voices coming and going
@@ -886,6 +887,7 @@ class Grid(QWidget):
         """Voices come and go as code is edited: keep the rows, and what screen readers reach, in step."""
         self.tiles_key.clear()
         self.visitors.clear()
+        self.trim_memo = None
         if self.bottom() != self.tall:
             self.resize_to_project()
             self.main.fit()
@@ -1037,7 +1039,9 @@ class Grid(QWidget):
         code_font = mono(11)
         char_w = QFontMetricsF(code_font).horizontalAdvance("0")
 
-        trims = {t.id: self.main.score.trims(t) for t in proj.tracks}
+        if self.trim_memo is None:          # worked out once per change, not on every repaint
+            self.trim_memo = {t.id: self.main.score.trims(t) for t in proj.tracks}
+        trims = self.trim_memo
         firsts = {}                      # each section's first playing in the form
         for part in self.main.score.parts:
             firsts.setdefault(part.section.id, part)
@@ -2086,7 +2090,8 @@ class Main(QMainWindow):
         # Transport: play or stop, where the song is, and whether the section loops.
         self.play_button = QPushButton("▶  Play")
         self.play_button.setCursor(Qt.PointingHandCursor)
-        self.play_button.setToolTip("Play from the selected section, or stop (Ctrl+Return)")
+        self.play_button.setToolTip("Play from the selected section, or stop ("
+                                    + QKeySequence("Ctrl+Return").toString(QKeySequence.NativeText) + ")")
         self.play_button.clicked.connect(self.toggle_play)
         bar.addWidget(self.play_button)
         gap(8)
