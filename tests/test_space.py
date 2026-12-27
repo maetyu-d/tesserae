@@ -172,6 +172,102 @@ class Diagonals(Heard):
         self.fails("turn(\\upways) | note(60)", "a diagonal such as \\downRight")
 
 
+def among(cells, at=0, length=4, tracks=None, setup=MIDI):
+    """Run one track's cell with the others' boards around it, top to bottom."""
+    tracks = tracks or [""] * len(cells)
+    boards = tuple((f"t{i}", (("setup", setup), ("section s", ""), (f"track t{i}", tracks[i]), ("cell", c)))
+                   for i, c in enumerate(cells))
+    return run(list(boards[at][1]), Context(length=length, boards=boards, at=at, track_name=f"t{at}"))
+
+
+class Crossing(unittest.TestCase):
+    def hear(self, cells, expected, visits=None, **kw):
+        r = among(cells, **kw)
+        self.assertIsNone(r.error, str(r.error))
+        self.assertEqual(" ".join(f"{e.pitch}@{e.beat:g}" for e in r.events), expected)
+        if visits is not None:
+            self.assertEqual([(a, n, x, y) for a, _, _, n, x, y in r.visits], visits)
+        return r
+
+    def test_over_the_bottom_edge_is_the_next_tracks_board(self):
+        self.hear(["edges(\\cross) | turn(\\down) | note(60, step: 1)\n. | note(61, step: 1)",
+                   "note(70, step: 1) | note(71, step: 1) | note(72, step: 1)"],
+                  "61@0 71@1 61@2 71@3", [(1.0, "t1", 1, 0), (3.0, "t1", 1, 0)])
+
+    def test_over_the_top_edge_is_the_one_above_and_the_ends_join(self):
+        # up from the first track comes in at the bottom of the last
+        self.hear(["edges(\\cross) | note(60, step: 1) | turn(\\up)", "note(70, step: 1)", "note(80, step: 1)\nnote(81, step: 1)"],
+                  "60@0 81@1 80@2 70@3", [(1.0, "t2", 0, 1), (2.0, "t2", 0, 0), (3.0, "t1", 0, 0)])
+
+    def test_the_column_is_kept_and_wraps_on_a_narrower_board(self):
+        self.hear(["head 2 0 v\n. | . | note(60, step: 1)", "note(70, step: 1) | note(71, step: 1)"],
+                  "60@0 70@1 70@2 70@3", tracks=["edges(\\cross)", ""])    # column 2 of a board two across is column 0, and stays 0
+
+    def test_a_diagonal_crosses_too(self):
+        self.hear(["head 0 0 >v\nedges(\\cross) | . | .\n. | note(60, step: 1) | .",
+                   "note(70, step: 1) | note(71, step: 1) | note(72, step: 1) | note(73, step: 1)"],
+                  "60@0 72@1 60@2 72@3", [(1.0, "t1", 2, 0), (3.0, "t1", 2, 0)])
+
+    def test_it_plays_in_its_own_settings(self):
+        r = self.hear(["edges(\\cross) | turn(\\down) | .", ". | note()"], "64@0 64@0.5 64@1 64@1.5", length=2,
+                      tracks=["set(amp: 0.3)\npace(1/2)\nlattice(2, 0)", "set(amp: 0.9)\npace(1/8)\nlattice(5, 0)"], setup="")
+        self.assertEqual({e.controls["amp"] for e in r.events}, {0.3})
+
+    def test_the_other_tracks_names_apply_on_its_board(self):
+        # its defs and places, and a starting value only where the visitor has none
+        self.hear(["k = 1 | edges(\\cross) | turn(\\down) | .", "top: note(60 + k + j, step: 1) | note(base, step: 1) | jump(top, \\right)\ndef base = 70"],
+                  "61@0 70@1", tracks=["", "k = 5\nj = 0"], length=2)
+
+    def test_a_rule_is_a_board_and_a_track_with_nothing_is_passed_over(self):
+        self.hear(["edges(\\cross) | turn(\\down) | .", "", "", "// nothing"], "72@0 72@1", length=2,
+                  tracks=["", "", ". | note(72, step: 1)", ""], visits=[(0.0, "t2", 1, 0), (1.0, "t2", 1, 0)])
+
+    def test_a_fork_and_a_flow_come_home(self):
+        self.hear(["edges(\\cross) | if(t == 0, { fork(\\down) }) | note(60, step: 1)", "note(70, step: 1) | note(71, step: 1)"],
+                  "60@0 71@0 60@1 71@1", length=2)
+        self.hear(["edges(\\cross) | flow(cell(2, 0), \\down, 2) | note(60, step: 1)", "note(70, step: 1) | . | note(72, step: 1)"],
+                  "60@0 72@1 60@2 60@3 72@4", length=5)
+
+    def test_the_visit_changes_nothing_for_the_other_track(self):
+        cells = ["edges(\\cross) | turn(\\down) | cell(0, 0).set(\\degree, 99) | .", "note(70, step: 1) | note(71, step: 1)"]
+        self.assertEqual([e.pitch for e in among(cells, at=1).events], [70, 71, 70, 71])
+
+    def test_mistakes(self):
+        r = among(["edges(\\cross) | turn(\\down) | note(60)", "bad( | "])
+        self.assertIn("cannot cross t1's board while it has a mistake", str(r.error))
+        self.assertIn("there are none here", str(among(["edges(\\cross) | turn(\\down) | note(60)"]).error))
+        r = run([("cell", "edges(\\cross) | turn(\\down) | note(60)")], Context(length=4))
+        self.assertIn("write edges(\\cross) out", str(r.error))
+        self.assertIn("without playing or resting", str(among(["edges(\\cross) | turn(\\down)", ""]).error))
+
+
+class InTheSong(unittest.TestCase):
+    def setUp(self):
+        self.p = Project.load(EXAMPLE)
+        self.score = Score(self.p, instruments.scan())
+        self.rover, self.drift = self.p.tracks[-1], self.p.sections[0]
+
+    def test_the_rover_reaches_every_track(self):
+        res = self.score.result(self.rover, self.drift)
+        self.assertIsNone(res.error, str(res.error))
+        self.assertEqual({v[3] for v in res.visits}, {"bells", "bass", "kick", "hat"})
+
+    def test_editing_a_neighbour_changes_what_the_visitor_plays(self):
+        before = [(e.beat, e.pitch) for e in self.score.result(self.rover, self.drift).events]
+        bells = [(e.beat, e.pitch) for e in self.score.result(self.p.tracks[0], self.drift).events]
+        self.p.set_cell(self.p.tracks[1], self.drift, "note() | note()\nnote() | note()")
+        self.assertNotEqual([(e.beat, e.pitch) for e in self.score.result(self.rover, self.drift).events], before)
+        self.assertEqual([(e.beat, e.pitch) for e in self.score.result(self.p.tracks[0], self.drift).events], bells)
+        self.p.set_cell(self.p.tracks[1], self.drift, "note( | ")
+        self.assertIn("cannot cross bass's board", str(self.score.result(self.rover, self.drift).error))
+
+    def test_a_track_that_does_not_cross_ignores_its_neighbours(self):
+        kick = self.p.tracks[2]
+        first = self.score.result(kick, self.drift)
+        self.p.set_cell(self.p.tracks[1], self.drift, "note( | ")
+        self.assertIs(self.score.result(kick, self.drift), first)
+
+
 class Board(unittest.TestCase):
     def test_a_cell_shows_its_own_grid(self):
         self.assertEqual(lang.board("set(step: 1)", "// two\nhead 1 1 >v\na | b\nc | d"),
@@ -229,14 +325,19 @@ class Window(unittest.TestCase):
         drift, circuit = self.p.sections
         self.assertEqual(self.w.grid.lit_cells(bells, drift, None), {})
         self.w.player = types.SimpleNamespace(position=0.3, playing=True)
-        self.assertEqual(self.w.grid.lit_cells(bells, drift, 0.3), {(1, 1): 0})         # one step down and right
+        own = lambda lit: {k: v for k, v in lit.items() if isinstance(v, int)}      # not the rover's visits
+        self.assertEqual(own(self.w.grid.lit_cells(bells, drift, 0.3)), {(1, 1): 0})    # one step down and right
         self.assertEqual(self.w.grid.lit_cells(bells, circuit, 0.3), {})                # not the section playing
-        self.assertEqual(self.w.grid.lit_cells(bells, circuit, 16.1), {(1, 0): 0, (3, 2): 1})   # two on the circuit
-        self.assertEqual(self.w.grid.lit_cells(bass, circuit, 16.1), {(1, 0): 0})
+        self.assertEqual(own(self.w.grid.lit_cells(bells, circuit, 16.1)), {(1, 0): 0, (3, 2): 1})   # two on the circuit
+        self.assertEqual(own(self.w.grid.lit_cells(bass, circuit, 16.1)), {(1, 0): 0})
+        visitor = self.w.grid.lit_cells(bass, drift, 1.6)                 # the rover, in its own colour, on the bass's board
+        self.assertEqual({k: v for k, v in visitor.items() if isinstance(v, int)}, {(1, 1): 0})
+        self.assertEqual([k for k, v in visitor.items() if not isinstance(v, int)], [(2, 1)])
+        self.assertIsNotNone(self.w.grid.shared_tiles(drift, 300))
         self.assertFalse(self.w.grid.grab().isNull())
         self.p.set_cell(bells, drift, "note( | ")
         self.w.refresh()
-        self.assertEqual(self.w.grid.lit_cells(bells, drift, 0.3), {})                  # a mistake lights nothing
+        self.assertEqual(own(self.w.grid.lit_cells(bells, drift, 0.3)), {})             # a mistake lights nothing
         self.assertFalse(self.w.grid.grab().isNull())
 
     def test_the_cell_grid_lights_a_playhead_on_an_empty_cell(self):

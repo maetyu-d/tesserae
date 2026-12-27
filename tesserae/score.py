@@ -284,8 +284,11 @@ class Score:
         given = first.given if first else ()        # with no part named, the section's first playing
         tempo = self.tempo_map.bpm(first.start) if first else p.tempo      # the song's tempo as the cell starts
         ti, si = p.tracks.index(track), p.sections.index(section)
+        # A playhead that crosses onto other tracks' boards depends on what is written there.
+        boards = (tuple((t.name, tuple(self.sources(t, section))) for t in p.tracks)
+                  if any("\\cross" in text for _, text in self.sources(track, section)) else None)
         key = (p.setup, section.code, track.code, code, p.beats_per_bar,
-               tempo, p.seed, ti, si, track.name, section.name, track.instrument)
+               tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards)
         slot = self.slot(voice, section, part)
         hit = self.cache.get(slot)
         if hit and hit[0] == key and (hit[2] is None or hit[2] == self.stamp()):
@@ -301,7 +304,7 @@ class Score:
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
                                seed=p.seed, key=f"{track.id}/{section.id}", pitched=inst.pitched, gated=inst.gated, params=inst.params,
                                given=dict(given), read=self.reader(voice, section, part), taken=others,
-                               voice=voice.name if voice is not track else None)
+                               voice=voice.name if voice is not track else None, boards=boards, at=ti)
             self.reading.append(me)
             try:
                 res = lang.run(self.sources(track, section), ctx)

@@ -63,6 +63,12 @@ By default a cell is read like a line of text: only notes and rests take time, a
 - **`lattice(1, 2)`: position sets pitch.** A `note()` with no pitch plays the pitch of its place: the top-left cell is the root, each column to the right is one scale step higher and each row up is two higher (so rows further down are lower). A pitch you write still wins, and `tone` is the place's pitch for sums: `note(tone + 7)`, `chord(tone)`. `lattice(4, 2)` lays fifths across and thirds up. `lattice()` turns it off; sounds without pitch ignore it.
 - **`edges(\bounce)`: edges turn a playhead back** instead of bringing it in on the other side, without repeating the edge cell. `edges(\wrap)` is the default.
 
+- **`edges(\cross)`: the tracks are neighbours.** Left and right still wrap, but over the top and bottom edges lie the boards of the tracks above and below in the same section, so the section is one tall board. A playhead that crosses walks the other track's cells, same column, and plays what it finds there in its own sound: its own instrument, scale, pace, lattice and settings. Past the last track it comes round to the first.
+  - What it finds is that track's cell, or its rule where the cell is empty; a track with nothing there is passed over. The other track's own playheads and settings are untouched, and its board is not changed by the visit.
+  - Names in the other track's cells mean what they mean there: its defs and place names apply while the visitor is on that board. A value that track's code starts with (`k = 2`) is taken only if the visitor has no value of that name.
+  - A board with a mistake cannot be crossed, and says so. Write `edges(\cross)` out in the track's code or the cell's, so tesserae knows the cell depends on its neighbours.
+  - In the board view the visitor lights the other track's cells in its own track's colour, the boards of that section share one tile width so columns line up, and the cell is marked `⇅` with the tracks it reached.
+
 Playheads can also travel diagonally: `turn(\downRight)`, `fork(\upLeft)` and the other two, or a start such as `head 0 0 >v` (down and right; `<^` is up and left). With bouncing edges a diagonal playhead crosses the board like a billiard ball.
 
 ```text

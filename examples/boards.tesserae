@@ -40,6 +40,15 @@
       "gain": 0.5,
       "mute": false,
       "solo": false
+    },
+    {
+      "id": 8,
+      "name": "rover",
+      "instrument": "boustroTone",
+      "code": "// A playhead with hardly a board of its own: it walks on through every other track's board\n// and plays what it finds there, in its own sound and with its own settings.\nset(amp: 0.04, hold: 1/8)\npace(1/4)\nlattice(1, 2)\nedges(\\cross)      // over the top and bottom edges lie the neighbouring tracks' boards\n",
+      "gain": 0.4,
+      "mute": false,
+      "solo": false
     }
   ],
   "sections": [
@@ -96,8 +105,18 @@
       "track": 7,
       "section": 3,
       "code": "edges(\\bounce) | note() | . | note() | note() | .\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "// down and right through bells, bass, kick and hat, then round again\nhead 0 0 >v\ntranspose(24, { note() }) | . | .\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "// straight down the fourth column of every board\nhead 3 0 v\n. | . | . | transpose(24, { note() })\n"
     }
   ],
-  "next_id": 8,
+  "next_id": 9,
   "version": 2
 }

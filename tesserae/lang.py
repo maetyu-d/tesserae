@@ -84,6 +84,8 @@ class Result:
     rate: object = 1                            # this cell's own tempo, as a multiple of the song's
     # Timed instructions: (beat, until, head, start and end in the text, column, row).
     trace: list = field(default_factory=list)
+    # Time spent on other tracks' boards: (beat, until, head, that track's name, column, row).
+    visits: list = field(default_factory=list)
 
 
 @dataclass
@@ -108,6 +110,9 @@ class Context:
     read: object = None
     taken: frozenset = None    # names a voice cannot take: the other tracks'
     voice: str = None          # when this is a voice of the track: its name
+    # For edges(\cross): every track's code for this section, top to bottom, as (name, sources), and which is this one.
+    boards: tuple = None
+    at: int = 0
 
 
 # -- values ---------------------------------------------------------------------
@@ -641,7 +646,9 @@ class Head:
         self.played = None      # in the form: which of the plays this playhead made last
         self.pace = None        # with a pace, every cell entered takes this long unless it steers or sets
         self.lattice = None     # (steps a column, steps a row up): a bare note( ) plays the pitch of its place
-        self.edges = "wrap"     # or "bounce"
+        self.edges = "wrap"     # or "bounce", or "cross": over the top and bottom lie the neighbouring tracks' boards
+        self.board = None       # which track's board it stands on; None is its own
+        self.met = set()        # boards whose track's starting values it has picked up
 
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
@@ -835,6 +842,8 @@ class Machine:
         self.height = len(program.rows)
         self.grid = [list(r) + [EMPTY] * (self.width - len(r)) for r in program.rows]
         self.places = program.places
+        self.home = (self.grid, self.width, self.height, self.places, self.defs)
+        self.away = {}          # other tracks' boards, read when a playhead first crosses to them
         self.out = Result()
         self.work = self.depth = 0
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
@@ -868,6 +877,7 @@ class Machine:
                 heapq.heappush(queue, (h.time, h.id, h, self.travel(h)))
         while queue:
             _, ident, h, journey = heapq.heappop(queue)
+            self.stand(h)
             if next(journey, None) is not None and h.time < self.length:
                 heapq.heappush(queue, (h.time, ident, h, journey))
         rate = self.out.rate
@@ -877,9 +887,11 @@ class Machine:
                 e.beat, e.hold = e.beat / rate, e.hold / rate
             self.out.gains = [(at / float(rate), to, length / float(rate)) for at, to, length in self.out.gains]
             self.out.trace = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.trace]
+            self.out.visits = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.visits]
         self.out.events.sort(key=lambda e: e.beat)
         self.out.gains.sort(key=lambda g: g[0])
         self.out.trace.sort(key=lambda t: t[0])       # in order of time, so the moment's playheads can be found quickly
+        self.out.visits.sort(key=lambda t: t[0])
         return self.out
 
     def enter(self, h, slot):
@@ -940,7 +952,53 @@ class Machine:
 
     def move(self, h, by=1):
         for _ in range(by):
-            h.x, h.y, h.d = self.onward(h.x, h.y, h.d, h.edges)
+            if h.edges == "cross" and not 0 <= h.y + h.d[1] < self.height:
+                self.cross(h)
+            else:
+                h.x, h.y, h.d = self.onward(h.x, h.y, h.d, h.edges)
+
+    # -- other tracks' boards -------------------------------------------------------
+    def stand(self, h):
+        """Make the board this playhead stands on the one the machine reads."""
+        if h.board is None:
+            self.grid, self.width, self.height, self.places, self.defs = self.home
+        else:
+            self.grid, self.width, self.height, self.places, self.defs, _ = self.away[h.board]
+
+    def cross(self, h):
+        """Leave over the top or bottom edge, onto the next track's board: same column, nearest row."""
+        boards = self.ctx.boards
+        if not boards or len(boards) < 2:
+            raise Problem("edges(\\cross) leads to the tracks above and below, and there are none here" if boards
+                          else "write edges(\\cross) out in the track's code or the cell's, so the other tracks can be found")
+        dx, dy = h.d
+        to = self.ctx.at if h.board is None else h.board
+        for _ in boards:                    # the next track that has a board; one with nothing there is passed over
+            to = (to + dy) % len(boards)
+            if to != self.ctx.at and to not in self.away:
+                self.away[to] = self.fetch(to)
+            if to == self.ctx.at or self.away[to][0]:
+                break
+        h.board = None if to == self.ctx.at else to
+        self.stand(h)
+        h.x, h.y = (h.x + dx) % self.width, 0 if dy > 0 else self.height - 1
+        if h.board is not None and to not in h.met:
+            # It keeps its own settings; a value the other track's code starts with fills in only where it has none.
+            h.met.add(to)
+            for slot in self.away[to][5]:
+                if slot.instruction[0] == "assign" and slot.instruction[1] not in h.vars:
+                    h.vars[slot.instruction[1]] = self.value(slot.instruction[2], h, {})
+
+    def fetch(self, index):
+        name, sources = self.ctx.boards[index]
+        label = f"{name}'s cell"
+        try:
+            header, defs, cell, _ = assemble([*sources[:-1], (label, sources[-1][1])])
+        except (CellError, Problem) as e:
+            raise Problem(f"a playhead cannot cross {name}'s board while it has a mistake ({e})")
+        width = max((len(r) for r in cell.rows), default=0)
+        grid = [list(r) + [EMPTY] * (width - len(r)) for r in cell.rows]
+        return grid, width, len(grid), cell.places, defs, header
 
     def tone(self, h):
         """The lattice's pitch where the playhead stands, in steps of the scale; 0 with no lattice."""
@@ -954,7 +1012,10 @@ class Machine:
         until = h.time + duration
         if h.deadline is not None:
             until = min(until, h.deadline)
-        self.out.trace.append((float(h.time), float(until), h.id, slot.start, slot.end, slot.x, slot.y))
+        if h.board is None:
+            self.out.trace.append((float(h.time), float(until), h.id, slot.start, slot.end, slot.x, slot.y))
+        else:
+            self.out.visits.append((float(h.time), float(until), h.id, self.ctx.boards[h.board][0], h.x, h.y))
         h.time, h.idle = until, 0
         h.seen.clear()
         h.steps += 1
@@ -1172,8 +1233,9 @@ class Machine:
 
     def do_edges(self, h, env, args, named):
         kind = self.only(h, env, args, named, ["kind"], 1)["kind"]
-        if not isinstance(kind, Symbol) or kind not in ("wrap", "bounce"):
-            raise Problem("edges are \\wrap, where a playhead comes back in on the other side, or \\bounce, where it turns back")
+        if not isinstance(kind, Symbol) or kind not in ("wrap", "bounce", "cross"):
+            raise Problem("edges are \\wrap, where a playhead comes back in on the other side, \\bounce, where it turns back, "
+                          "or \\cross, where the top and bottom lead onto the next track's board")
         h.edges = str(kind)
         return
         yield
@@ -1298,13 +1360,16 @@ class Machine:
         if len(self.heads) >= MAX_HEADS:
             raise Problem(f"more than {MAX_HEADS} playheads; a fork on a loop makes another every lap, "
                           "so guard it, as in if(beat == 0, { fork(\\down) })")
-        x, y, d = self.onward(h.x, h.y, d, h.edges)
-        child = Head(len(self.heads), x, y, d, f"{self.seed}/fork{h.rng.random()}")
+        child = Head(len(self.heads), h.x, h.y, d, f"{self.seed}/fork{h.rng.random()}")
         child.pace, child.lattice, child.edges = h.pace, h.lattice, h.edges
+        child.board, child.met = h.board, set(h.met)
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
+        self.move(child)        # one cell on, which may be over an edge
+        child.d = d if child.edges != "bounce" else child.d
+        self.stand(h)
         self.heads.append(child)
         heapq.heappush(self.queue, (child.time, child.id, child, self.travel(child)))
         return
@@ -1385,6 +1450,7 @@ class Machine:
         if len(h.flows) >= MAX_FLOWS:
             raise Problem("too many flows inside flows")
         saved = h.x, h.y, h.d, h.deadline, h.steps, h.slot
+        board = h.board
         end = h.time + length if h.deadline is None else min(h.time + length, h.deadline)
         h.flows.append((h.time, end))
         h.x, h.y, h.deadline, h.steps = to.x, to.y, end, 0
@@ -1393,6 +1459,8 @@ class Machine:
             yield from self.visit(h)
         h.flows.pop()
         h.x, h.y, h.d, h.deadline, h.steps, h.slot = saved
+        h.board = board
+        self.stand(h)
         h.steps += 1
         h.moved = False
         self.where, self.spot = (h.slot.source, h.slot.line), h.slot
@@ -1829,6 +1897,37 @@ def has_rule(code):
         return True
 
 
+def assemble(sources, header_only=False):
+    """Read [(label, code), ...], the last being the cell: (the slots that prepare, the defs, the grid to walk,
+    whether that grid is the track's rule)."""
+    defs, header, rule = {}, [], None
+    for label, code in sources[:-1]:
+        prog = read(code, label)
+        defs.update(prog.defs)
+        if label.startswith("track "):
+            slots, rule = split_rule(prog, label)
+            header += slots
+            continue
+        if prog.heads or prog.places:
+            raise CellError("playheads and place names belong in cells", label)
+        for slot in (s for row in prog.rows for s in row if s.instruction):
+            if not prepares(slot):
+                raise CellError("this code can only prepare: def lines, set( ), scale( ), gain( ), tempo( ) and name = value. "
+                                "Put notes and turns in cells, or in a track's code as its rule", label, slot.line)
+            header.append(slot)
+    cell = read(sources[-1][1], sources[-1][0])
+    ruled = rule is not None and not sources[-1][1].strip() and not header_only
+    if header_only:
+        cell = Program()
+    if ruled:
+        cell = rule
+    defs.update(cell.defs)
+    for name in cell.places:
+        if name in defs:
+            raise CellError(f"'{name}' names both a place and a def", "cell")
+    return header, defs, cell, ruled
+
+
 def run(sources, ctx, header_only=False):
     """Evaluate [(label, code), ...]; the last one is the cell. Returns a Result.
     header_only runs just the code before the cell, for what it sets up.
@@ -1843,31 +1942,7 @@ def run(sources, ctx, header_only=False):
     def failed(error):          # what it read still matters: mending that cell may mend this one
         return Result(error=error, reads=list(machine.out.reads) if machine else [])
     try:
-        defs, header, rule = {}, [], None
-        for label, code in sources[:-1]:
-            prog = read(code, label)
-            defs.update(prog.defs)
-            if label.startswith("track "):
-                slots, rule = split_rule(prog, label)
-                header += slots
-                continue
-            if prog.heads or prog.places:
-                raise CellError("playheads and place names belong in cells", label)
-            for slot in (s for row in prog.rows for s in row if s.instruction):
-                if not prepares(slot):
-                    raise CellError("this code can only prepare: def lines, set( ), scale( ), gain( ), tempo( ) and name = value. "
-                                    "Put notes and turns in cells, or in a track's code as its rule", label, slot.line)
-                header.append(slot)
-        cell = read(sources[-1][1], sources[-1][0])
-        ruled = rule is not None and not sources[-1][1].strip() and not header_only
-        if header_only:
-            cell = Program()
-        if ruled:
-            cell = rule
-        defs.update(cell.defs)
-        for name in cell.places:
-            if name in defs:
-                raise CellError(f"'{name}' names both a place and a def", "cell")
+        header, defs, cell, ruled = assemble(sources, header_only)
         machine = Machine(ctx, header, cell, defs)
         machine.out.rule = ruled
         return machine.run()
