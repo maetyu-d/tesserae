@@ -708,7 +708,8 @@ class Head:
 
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
-                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take"}
+                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
+                "cloud"}
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
 FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
@@ -740,6 +741,113 @@ def _rand(h, count):
 @function("chance", 1)
 def _chance(h, percent):
     return int(h.rng.random() * 100 < number(percent, "chance"))
+
+
+# Chance with a shape, after Xenakis: where the numbers fall, not only whether they do.
+@function("uniform", 2)
+def _uniform(h, low, high):
+    low, high = float(number(low, "uniform")), float(number(high, "uniform"))
+    return low + (high - low) * h.rng.random()
+
+
+@function("gauss", 2)
+def _gauss(h, centre, spread):
+    """Mostly near the centre: two in three fall within one spread of it."""
+    spread = float(number(spread, "gauss"))
+    if spread < 0:
+        raise Problem("gauss needs a spread of zero or more, as in gauss(4, 2)")
+    return float(number(centre, "gauss")) + (h.rng.gauss(0, spread) if spread else 0.0)
+
+
+@function("cauchy", 2)
+def _cauchy(h, centre, spread):
+    """Mostly very near the centre, with now and then a long leap. Leaps stop at a hundred spreads."""
+    spread = float(number(spread, "cauchy"))
+    if spread < 0:
+        raise Problem("cauchy needs a spread of zero or more, as in cauchy(4, 1)")
+    leap = math.tan(math.pi * (h.rng.random() - 0.5))
+    return float(number(centre, "cauchy")) + spread * max(-100.0, min(100.0, leap))
+
+
+@function("linear", 2)
+def _linear(h, near, far):
+    """Between two numbers, most often close to the first and ever more rarely towards the second."""
+    near, far = float(number(near, "linear")), float(number(far, "linear"))
+    return near + (far - near) * (1 - math.sqrt(1 - h.rng.random()))
+
+
+@function("expo", 1)
+def _expo(h, mean):
+    """A waiting time: usually shorter than the mean, sometimes much longer. Never more than twenty times it."""
+    mean = float(number(mean, "expo"))
+    if mean <= 0:
+        raise Problem("expo needs a mean above zero, as in expo(1/2)")
+    return min(h.rng.expovariate(1 / mean), 20 * mean)
+
+
+@function("poisson", 1)
+def _poisson(h, mean):
+    """How many things happen when on average `mean` do: a whole number."""
+    mean = float(number(mean, "poisson"))
+    if not 0 <= mean <= 1000:
+        raise Problem("poisson needs a mean from 0 to 1000")
+    if mean > 50:
+        return max(0, int(round(h.rng.gauss(mean, math.sqrt(mean)))))
+    count, product, limit = 0, h.rng.random(), math.exp(-mean)
+    while product > limit:
+        count, product = count + 1, product * h.rng.random()
+    return count
+
+
+@function("round", 1, 2)
+def _round(h, value, grain=1):
+    """The nearest whole number, or the nearest multiple of a grain: round(expo(1/2), 1/4)."""
+    number(value, "round")
+    grain = Fraction(number(grain, "round")).limit_denominator(9600)
+    if grain <= 0:
+        raise Problem("round needs a grain above zero, as in round(x, 1/4)")
+    return tidy_number(math.floor(Fraction(value) / grain + Fraction(1, 2)) * grain)
+
+
+class Sieve(list):
+    """Steps made by sieve( ): they repeat every `period` semitones, which need not be 12."""
+    period = 12
+
+
+class Steps(tuple):
+    """A scale's steps that repeat at some distance other than an octave."""
+    period = 12
+
+    def __eq__(self, other):
+        return tuple.__eq__(self, other) and getattr(other, "period", 12) == self.period
+
+    def __ne__(self, other):
+        return not self == other
+
+    __hash__ = tuple.__hash__
+
+
+@function("sieve", 1, MANY)
+def _sieve(h, *classes):
+    """Xenakis's sieves: every semitone that falls in any of the classes [every, from]. sieve([3, 0], [4, 1]) is every
+    third semitone from 0 together with every fourth from 1; the pattern repeats where the classes line up again."""
+    pairs = []
+    for c in classes:
+        c = c if isinstance(c, list) else [c, 0]
+        if len(c) != 2:
+            raise Problem("a sieve is made of classes [every, from], as in sieve([3, 0], [4, 1])")
+        every, start = whole(c[0], "sieve"), whole(c[1], "sieve")
+        if not 1 <= every <= 48:
+            raise Problem("in a sieve, 'every' goes from 1 to 48")
+        pairs.append((every, start % every))
+    period = 1
+    for every, _ in pairs:
+        period = period * every // math.gcd(period, every)
+    if period > 96:
+        raise Problem(f"that sieve only repeats every {period} semitones; choose classes that line up within 96")
+    out = Sieve(i for i in range(period) if any(i % every == start for every, start in pairs))
+    out.period = period
+    return out
 
 
 @function("choose", 1)
@@ -1314,7 +1422,7 @@ class Machine:
             pitch = root + number(degree, "a pitch")       # semitones can be fractions
         else:
             octave, i = divmod(whole(number(degree, "a pitch"), "a scale step"), len(steps))
-            pitch = root + 12 * octave + steps[i]
+            pitch = root + getattr(steps, "period", 12) * octave + steps[i]
         pitch = float(pitch) + h.semitones
         if not 0 <= pitch <= 127:
             raise Problem(f"that is pitch {pitch:g}, outside 0 to 127" + (
@@ -1384,6 +1492,69 @@ class Machine:
         tones = [root + 2 * i + (size if i < inversion else 0) for i in range(voices)]
         yield from self.strike(h, tones, got, extra)
 
+    def do_cloud(self, h, env, args, named):
+        """A mass of notes described by how many there are and where they tend to lie, not one by one."""
+        got, extra = self.take(h, env, args, named, ["density", "around", "spread", "beats", "grain", "hold", "low", "high", "shape"])
+        controls = self.check_controls(extra)
+        length = beats(got["beats"], "a cloud") if "beats" in got else Fraction(self.ctx.beats_per_bar)
+
+        def pair(key, default, what):
+            """A setting that may glide across the cloud: one number, or [at its start, at its end]."""
+            v = got.get(key, default)
+            v = v if isinstance(v, list) else [v, v]
+            if len(v) != 2:
+                raise Problem(f"{what} is one number, or two for where it starts and ends, as in {key}: [2, 8]")
+            return float(number(v[0], what)), float(number(v[1], what))
+        thin, thick = pair("density", 4, "density")
+        centre = pair("around", self.tone(h), "around")
+        width = pair("spread", 2, "spread")
+        if not (0 <= thin <= 64 and 0 <= thick <= 64):
+            raise Problem("density counts notes a beat, from 0 to 64")
+        if min(width) < 0:
+            raise Problem("spread is zero or more")
+        grain = beats(got["grain"], "grain") if "grain" in got else None
+        hold = beats(got["hold"], "hold") if "hold" in got else h.hold if h.hold is not None else grain or Fraction(1, 4)
+        low = whole(got["low"], "low") if "low" in got else None
+        high = whole(got["high"], "high") if "high" in got else None
+        if low is not None and high is not None and high < low:
+            raise Problem("a cloud's high is at or above its low")
+        shape = got.get("shape", Symbol("gauss"))
+        draw = {"gauss": lambda c, w: c + h.rng.gauss(0, w) if w else c,
+                "uniform": lambda c, w: c + w * (2 * h.rng.random() - 1),
+                "cauchy": lambda c, w: c + w * max(-100.0, min(100.0, math.tan(math.pi * (h.rng.random() - 0.5))))}.get(
+                    str(shape) if isinstance(shape, Symbol) else None)
+        if draw is None:
+            raise Problem("a cloud's shape is \\gauss, \\uniform or \\cauchy")
+        span, top, t, seen, made = float(length), max(thin, thick), 0.0, set(), 0
+        while top > 0:                           # notes arrive at random at the densest rate; where it is thinner, some are dropped
+            t += h.rng.expovariate(top)
+            if t >= span:
+                break
+            along = t / span
+            if h.rng.random() * top >= thin + (thick - thin) * along:
+                continue
+            degree = int(round(draw(centre[0] + (centre[1] - centre[0]) * along, width[0] + (width[1] - width[0]) * along)))
+            for _ in range(64):                 # low and high throw it back, as a walk's walls do
+                if high is not None and degree > high:
+                    degree = 2 * high - degree
+                elif low is not None and degree < low:
+                    degree = 2 * low - degree
+                else:
+                    break
+            if low is not None and high is not None:
+                degree = max(low, min(high, degree))
+            at = Fraction(t).limit_denominator(9600)
+            if grain:
+                at = (at // grain) * grain
+                if (at, degree) in seen:
+                    continue
+                seen.add((at, degree))
+            self.sound(h, h.time + at, degree, hold, hold, 1, controls)
+            made += 1
+        if made and not h.muted:
+            h.notes += 1
+        yield from self.pass_time(h, length)
+
     def do_rest(self, h, env, args, named):
         got = self.only(h, env, args, named, ["beats"])
         yield from self.pass_time(h, beats(got["beats"], "a rest") if "beats" in got else h.step)
@@ -1444,8 +1615,13 @@ class Machine:
         yield
 
     def do_scale(self, h, env, args, named):
-        got = self.only(h, env, args, named, ["name", "root"], 1)
+        got = self.only(h, env, args, named, ["name", "root", "period"], 1)
         name = got["name"]
+        period = whole(got["period"], "period") if "period" in got else getattr(name, "period", 12)
+        if not 1 <= period <= 96:
+            raise Problem("a scale repeats every 1 to 96 semitones")
+        if period != 12 and not isinstance(name, list):
+            raise Problem("period: goes with a scale written as a list, as in scale([0, 3, 7, 10], period: 14)")
         root = got.get("root", Pitch(0 if name == "midi" else 60))
         root = root.value if isinstance(root, Pitch) else number(root, "root")
         if name == "midi":
@@ -1454,6 +1630,9 @@ class Machine:
             raise Problem("a scale needs at least one step, as in scale([0, 2, 7], root: C3)")
         elif isinstance(name, list):
             steps = tuple(whole(s, "a scale") for s in flat(name))
+            if period != 12:
+                steps = Steps(steps)
+                steps.period = period
         elif isinstance(name, Symbol) and name in SCALES:
             steps = SCALES[name]
         else:
@@ -2040,17 +2219,29 @@ class Machine:
         if name == "phrase":
             return self.make_phrase(h, env, args, named)
         if name == "walk":
-            got = self.only(h, env, args, named, ["min", "max", "step"])
+            got = self.only(h, env, args, named, ["min", "max", "step", "spread", "start"])
             low, high = whole(got.get("min", 0), "walk"), whole(got.get("max", 7), "walk")
             size = whole(got.get("step", 1), "walk")
-            if high < low or size < 1:
-                raise Problem("walk needs max at or above min, and a step of 1 or more")
+            spread = float(number(got["spread"], "spread")) if "spread" in got else None
+            if high < low or size < 1 or (spread is not None and spread < 0):
+                raise Problem("walk needs max at or above min, a step of 1 or more, and a spread of zero or more")
+            if "spread" in got and "step" in got:
+                raise Problem("a walk takes step: (always that far) or spread: (mostly short moves, some long), not both")
             at = h.walks.get(id(node))         # each walk in the code keeps its own place
-            at = low if at is None else at + size * h.rng.choice((-1, 1))
-            if at > high:
-                at = max(low, 2 * high - at)
-            elif at < low:
-                at = min(high, 2 * low - at)
+            if at is None:
+                at = max(low, min(high, whole(got["start"], "start"))) if "start" in got else low
+            elif spread is not None:            # a move drawn from a bell curve: Brownian, between two walls
+                at += int(round(h.rng.gauss(0, spread)))
+            else:
+                at += size * h.rng.choice((-1, 1))
+            for _ in range(64):                 # the walls throw it back
+                if at > high:
+                    at = 2 * high - at
+                elif at < low:
+                    at = 2 * low - at
+                else:
+                    break
+            at = max(low, min(high, at))
             h.walks[id(node)] = at
             return at
         if name == "choose" and named:

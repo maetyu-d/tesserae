@@ -126,6 +126,14 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <p><code>seq(i, a, b…)</code> <code>pick(a, b…)</code> <code>rand(8)</code> <code>chance(30)</code> <code>choose(list, weights: list)</code> <code>walk(min: 0, max: 7)</code>
 <code>every(4, i)</code> <code>euclid(3, 8, i)</code> <code>bit(v, i)</code> <code>rot(v, by, width)</code>
 <code>bounce(i, 5)</code> <code>ramp(i, 8, 0, 1)</code> <code>clamp</code> <code>wrap</code> <code>fold</code></p>
+<h4>CHANCE WITH A SHAPE</h4>
+<p><code>gauss(4, 2)</code> mostly near 4 · <code>cauchy(4, 1)</code> near 4 with rare leaps · <code>linear(0, 8)</code> mostly near 0 ·
+<code>uniform(0, 8)</code> · <code>expo(1/2)</code> a waiting time · <code>poisson(3)</code> a count · <code>round(x, 1/4)</code></p>
+<p><code>cloud(density: 6, around: 4, spread: 3, beats: 4)</code> fills the time with notes: so many a beat, lying round a pitch.
+<code>density: [0, 12]</code> thickens across it; <code>grain: 1/4</code> keeps a grid; <code>low:</code> <code>high:</code> are walls;
+<code>shape: \\uniform</code> or <code>\\cauchy</code>.</p>
+<p><code>walk(min: 0, max: 14, spread: 2)</code> drifts between two walls · <code>scale(sieve([3, 0], [4, 1]))</code> every third semitone
+from 0 with every fourth from 1 · <code>scale([0, 3, 7], period: 9)</code></p>
 <h4>THE FORM</h4>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>

@@ -257,5 +257,148 @@ class Language(unittest.TestCase):
                          "note(0) | v\n.       | note(12) | <\ndef a = 1")
 
 
+class Stochastic(unittest.TestCase):
+    """Chance with a shape: distributions, clouds, walks between walls, and sieves."""
+    def run_cell(self, code, length=4, **kw):
+        return run([("setup", "scale(\\midi)"), ("track t", kw.pop("track", "")), ("cell", code)], Context(length=length, **kw))
+
+    def pitches(self, code, **kw):
+        r = self.run_cell(code, **kw)
+        self.assertIsNone(r.error, str(r.error))
+        return [e.pitch for e in r.events]
+
+    def fails(self, code, words, **kw):
+        r = self.run_cell(code, **kw)
+        self.assertIsNotNone(r.error, code)
+        self.assertIn(words, str(r.error))
+
+    def test_distributions_have_their_shapes(self):
+        n = 400
+        near = self.pitches("note(60 + round(gauss(0, 3)), step: 1/4)", length=n / 4)
+        self.assertEqual(len(near), n)
+        self.assertTrue(-0.6 < sum(near) / n - 60 < 0.6)
+        self.assertTrue(0.55 < sum(abs(p - 60) <= 3 for p in near) / n < 0.9)       # two in three within one spread
+        self.assertTrue(min(near) < 56 and max(near) > 64)
+        leaps = self.pitches("note(60 + clamp(round(cauchy(0, 1)), -40, 40), step: 1/4)", length=n / 4)
+        self.assertTrue(sum(abs(p - 60) <= 1 for p in leaps) / n > 0.5 and max(abs(p - 60) for p in leaps) > 12)
+        lean = self.pitches("note(60 + floor(linear(0, 10)), step: 1/4)", length=n / 4)
+        self.assertTrue(set(lean) <= set(range(60, 70)) and lean.count(60) > 2.5 * lean.count(68))
+        flat = self.pitches("note(60 + floor(uniform(0, 4)), step: 1/4)", length=n / 4)
+        self.assertEqual(set(flat), {60, 61, 62, 63})
+        counts = self.pitches("note(60 + poisson(3), step: 1/4)", length=n / 4)
+        self.assertTrue(2.6 < sum(counts) / n - 60 < 3.4 and min(counts) == 60)
+        self.assertEqual(set(self.pitches("note(60 + poisson(0) + round(gauss(2, 0)))")), {62})
+
+    def test_waiting_times_and_rounding(self):
+        r = self.run_cell("note(60, step: max(1/8, round(expo(1/2), 1/8)))", length=200)
+        gaps = [b.beat - a.beat for a, b in zip(r.events, r.events[1:])]
+        self.assertTrue(0.4 < sum(gaps) / len(gaps) < 0.62, sum(gaps) / len(gaps))
+        self.assertTrue(sum(g < 0.5 for g in gaps) > len(gaps) / 2 and max(gaps) > 1.5)     # mostly short, some long
+        self.assertTrue(all((g * 8) == int(g * 8) for g in gaps))
+        self.assertEqual(self.pitches("note(round(60.5)) | note(round(59.4)) | note(60 + round(7, 4)) | note(60 + round(-1.5))", length=1),
+                         [61, 59, 68, 59])
+        for code, words in (("note(60 + gauss(0, -1))", "spread of zero or more"), ("note(60, step: expo(0))", "mean above zero"),
+                            ("note(round(1, 0))", "grain above zero"), ("note(poisson(-1))", "0 to 1000"), ("note(gauss(1))", "gauss takes 2")):
+            self.fails(code, words)
+
+    def test_the_same_take_gives_the_same_numbers(self):
+        code = "take({}) | note(60 + round(gauss(0, 5)) + poisson(2), step: max(1/4, round(expo(1/2), 1/4)))"
+        self.assertEqual(self.pitches(code.format(1), length=16), self.pitches(code.format(1), length=16))
+        self.assertNotEqual(self.pitches(code.format(1), length=16), self.pitches(code.format(2), length=16))
+
+    def test_a_cloud_has_a_density_and_a_centre(self):
+        r = self.run_cell("cloud(density: 6, around: 60, spread: 3, beats: 100)", length=100)
+        self.assertIsNone(r.error)
+        count = len(r.events)
+        self.assertTrue(520 < count < 680, count)
+        self.assertTrue(59.5 < sum(e.pitch for e in r.events) / count < 60.5)
+        self.assertTrue(all(0 <= e.beat < 100 for e in r.events) and r.events == sorted(r.events, key=lambda e: e.beat))
+        self.assertTrue(all(a.beat != b.beat for a, b in zip(r.events, r.events[1:])))      # free time: no two together
+        self.assertEqual(self.pitches("cloud(density: 0, beats: 2) | note(60)"), [60])      # a silent cloud still takes its time
+        r = self.run_cell("cloud(density: 6, around: 60) | note(72, step: 4)", length=8)
+        self.assertEqual([(e.pitch, e.beat) for e in r.events if e.pitch == 72], [(72, 4)])   # one bar unless told
+
+    def test_a_cloud_can_thicken_glide_and_keep_to_a_grid(self):
+        r = self.run_cell("cloud(density: [0, 12], around: [48, 72], spread: [0, 2], beats: 40, grain: 1/4, low: 48, high: 74)", length=40)
+        self.assertIsNone(r.error)
+        first, second = [e for e in r.events if e.beat < 20], [e for e in r.events if e.beat >= 20]
+        self.assertTrue(len(second) > 2 * len(first) > 0, (len(first), len(second)))
+        self.assertTrue(sum(e.pitch for e in second) / len(second) > sum(e.pitch for e in first) / len(first) + 8)
+        self.assertTrue(all(e.beat * 4 == int(e.beat * 4) and 48 <= e.pitch <= 74 for e in r.events))
+        self.assertEqual(len({(e.beat, e.pitch) for e in r.events}), len(r.events))         # on a grid, never the same note twice
+        walls = self.pitches("cloud(density: 10, around: 60, spread: 40, low: 58, high: 62, beats: 20)", length=20)
+        self.assertEqual(set(walls), {58, 59, 60, 61, 62})
+        self.assertTrue(min(self.pitches("cloud(density: 10, around: 60, spread: 6, low: 60, beats: 10)", length=10)) >= 60)
+        flat = self.pitches("cloud(density: 10, around: 60, spread: 2, shape: \\uniform, beats: 20)", length=20)
+        self.assertEqual(set(flat), {58, 59, 60, 61, 62})
+        wide = self.pitches("cloud(density: 10, around: 60, spread: 1, shape: \\cauchy, low: 30, high: 90, beats: 40)", length=40)
+        self.assertTrue(max(abs(p - 60) for p in wide) > 12)
+        r = self.run_cell("cloud(density: 4, around: 60, amp: 0.3, hold: 2)")
+        self.assertTrue(r.events and all(e.controls["amp"] == 0.3 and e.hold == 2 for e in r.events))
+
+    def test_a_cloud_on_a_lattice_and_under_a_pace(self):
+        r = self.run_cell(". | . | cloud(density: 4, spread: 0, beats: 2)", track="lattice(1, 2)\nscale(\\midi, root: 60)\n")
+        self.assertEqual({e.pitch for e in r.events}, {62})                                 # centred on the place it stands
+        r = self.run_cell("cloud(density: 6, around: 60, spread: 0, beats: 1) | . | cloud(density: 6, around: 72, spread: 0, beats: 1)",
+                          track="pace(1)\n")
+        self.assertTrue(all((e.pitch == 60) == (int(e.beat) in (0, 3)) for e in r.events) and {e.pitch for e in r.events} == {60, 72})
+
+    def test_a_cloud_says_what_is_wrong(self):
+        for code, words in (("cloud(density: 65)", "from 0 to 64"), ("cloud(density: [1, 2, 3])", "one number, or two"),
+                            ("cloud(spread: -1)", "spread is zero or more"), ("cloud(shape: \\square)", "\\gauss, \\uniform or \\cauchy"),
+                            ("cloud(low: 5, high: 2)", "at or above its low"), ("cloud(beats: 0)", "longer than zero"),
+                            ("cloud(around: \\up)", "needs a number"), ("cloud(wobble: 2)", "no control 'wobble'")):
+            self.fails(code, words.replace("\\\\", "\\"), params={"amp"})
+
+    def test_a_walk_with_a_spread(self):
+        line = self.pitches("note(walk(min: 50, max: 70, spread: 3, start: 60), step: 1/4)", length=100)
+        moves = [abs(b - a) for a, b in zip(line, line[1:])]
+        self.assertEqual(line[0], 60)
+        self.assertTrue(all(50 <= p <= 70 for p in line))
+        self.assertTrue(0 in moves and max(moves) >= 6 and sum(m <= 3 for m in moves) / len(moves) > 0.6)   # mostly short, some long
+        self.assertTrue(min(line) <= 52 and max(line) >= 68)                                # it reaches the walls and comes back
+        plain = self.pitches("note(walk(min: 60, max: 63), step: 1/4)", length=16)
+        self.assertTrue(all(abs(b - a) == 1 for a, b in zip(plain, plain[1:])) and plain[0] == 60)
+        self.assertEqual(set(self.pitches("note(walk(min: 60, max: 61, spread: 50), step: 1/4)", length=20)), {60, 61})
+        self.fails("note(walk(spread: 2, step: 2))", "not both")
+        self.fails("note(walk(spread: -2))", "spread of zero or more")
+
+    def test_sieves(self):
+        r = run([("cell", "scale(sieve([3, 0], [4, 1]), root: C3) | note(seq(beat, 0, 1, 2, 3, 4, 5, 6, 7, -1), step: 1)")], Context(length=9))
+        self.assertEqual([e.pitch for e in r.events], [48, 49, 51, 53, 54, 57, 60, 61, 45])          # repeats at the octave
+        r = run([("cell", "scale(sieve(5, [7, 2]), root: C2) | note(seq(beat, 0, 1, 2, 10, 11, 12, -1), step: 1)")], Context(length=7))
+        self.assertEqual([e.pitch for e in r.events], [36, 38, 41, 66, 71, 73, 31])                  # repeats every 35 semitones
+        r = run([("cell", "scale([0, 3, 7, 10], period: 14, root: C3) | note(seq(beat, 0, 3, 4, 8), step: 1)")], Context(length=4))
+        self.assertEqual([e.pitch for e in r.events], [48, 58, 62, 76])
+        r = run([("cell", "scale(sieve([3, 0], [4, 1]), root: C3) | chord(0, step: 4)")], Context(length=4))
+        self.assertEqual([e.pitch for e in r.events], [48, 51, 54])
+        r = run([("cell", "scale(sieve(1), root: 60) | note(7, step: 4)")], Context(length=4))     # every semitone
+        self.assertEqual([e.pitch for e in r.events], [67])
+        for code, words in (("scale(sieve([13, 0], [11, 0]))", "repeats every 143"), ("scale(sieve([3, 0, 1]))", "[every, from]"),
+                            ("scale(sieve(0))", "from 1 to 48"), ("scale(\\minor, period: 14)", "written as a list"),
+                            ("scale([0, 2], period: 200)", "1 to 96")):
+            r = run([("cell", code + " | note(0)")], Context(length=4))
+            self.assertIn(words, str(r.error), code)
+
+
+class CloudsExample(unittest.TestCase):
+    def test_it_plays_in_its_key_and_thickens(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "clouds.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Mist", "Mist", "Storm", "Storm", "Mist"])
+        rain, counts = p.tracks[1], []
+        for q in score.parts:
+            for t in p.tracks:
+                r = score.result(t, q.section, q)
+                self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
+                self.assertTrue(all(e.pitch is None or e.pitch % 12 in (2, 5, 7, 9, 0) for e in r.events), t.name)   # D F G A C
+            counts.append(len(score.result(rain, q.section, q).events))
+        self.assertTrue(counts[0] < counts[1] and counts[2] < counts[3] and counts[4] < counts[1], counts)
+
+
 if __name__ == "__main__":
     unittest.main()

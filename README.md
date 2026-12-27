@@ -209,6 +209,46 @@ Three more ways to use chance:
 - **Phrases by chance:** `tune.keep(50)` leaves each note in half the time, `tune.shuffle()` deals the same pitches over the same rhythm, and `tune.wander(2)` moves each pitch up to two steps either way (`tune.wander(2, 25)` moves a quarter of them). They draw again each time they are used.
 - **`take(visit)`** gives a section different draws each time the form plays it; without it every visit draws the same. `take(3)` is simply another take. Put it in a track's code or the setup, like `pace`: as a cell on a loop it would start the same take again every lap.
 
+### Chance with a shape
+
+After Xenakis: say how the numbers are spread, how many notes there are and where they tend to lie, and let chance write the notes.
+
+| | |
+|---|---|
+| `gauss(4, 2)` | Mostly near 4: two draws in three fall within 2 of it. |
+| `cauchy(4, 1)` | Very close to 4 most of the time, with now and then a long leap. |
+| `linear(0, 8)` | From 0 to 8, most often near 0 and ever more rarely towards 8. |
+| `uniform(0, 8)` | Anywhere from 0 to 8, equally. |
+| `expo(1/2)` | A waiting time: usually shorter than half a beat, sometimes much longer. |
+| `poisson(3)` | A count of things that happen 3 times on average: a whole number. |
+| `round(x)`, `round(x, 1/4)` | The nearest whole number, or the nearest multiple of a grain. |
+
+These give decimals, and a scale step is a whole number, so round them: `note(round(gauss(4, 2)))`. For time, keep to a grid and above zero: `step: max(1/4, round(expo(1/2), 1/4))`.
+
+**Clouds.** `cloud( )` fills a stretch of time with notes at a density rather than one by one:
+
+```text
+cloud(density: 6, around: 4, spread: 3)
+cloud(density: [0, 12], around: [0, 9], spread: [0, 3], beats: 8, grain: 1/4, low: 0, high: 14)
+```
+
+- `density:` is notes a beat on average, from 0 to 64. They arrive at random, as rain does.
+- `around:` and `spread:` say where the pitches lie, in steps of the scale, so a cloud stays in the key. With no `around:` it centres on the lattice's pitch for the place it stands, or on 0.
+- Any of the three can be two numbers, `[at the start, at the end]`: the cloud thickens, climbs or widens across its length.
+- `beats:` is how long it lasts: one bar unless told.
+- `grain: 1/4` moves every note back onto a grid. Without it the notes fall freely in time.
+- `low:` and `high:` are walls: a pitch beyond one is thrown back inside.
+- `shape:` is `\gauss` (the default), `\uniform` or `\cauchy`.
+- `hold:` and any control of the instrument work as on a note: `cloud(density: 8, amp: 0.05, hold: 1/8)`.
+
+The form can pass a density to a section, so one cell is thin in the verse and thick in the chorus: `Verse(mass: 2) | Chorus(mass: 9)` with `cloud(density: mass)` in the cell.
+
+**Walks between walls.** `walk(min: 0, max: 7)` moves one step up or down each time it is read and turns back at either end. `walk(min: 0, max: 14, spread: 2, start: 7)` draws each move from a bell curve instead: mostly short moves, sometimes none, sometimes a leap, as a particle drifts. Each `walk` in the code keeps its own place.
+
+**Sieves.** `sieve( )` builds a scale from classes `[every, from]`: `scale(sieve([3, 0], [4, 1]), root: C3)` is every third semitone from C together with every fourth from C sharp. The scale repeats where the classes line up again, which need not be an octave: `sieve(5, [7, 2])` repeats every 35 semitones, so each register has different notes. A list can be given its own repeat too: `scale([0, 3, 7, 10], period: 14)`. These are for unfamiliar scales; for music in a key, use the named ones.
+
+`examples/clouds.tesserae` uses these in a key: a rain of notes whose density the form sets for each playing, a melody that is a walk with a drawn rhythm, and a hat whose strokes are counted by `poisson`.
+
 Chance repeats exactly, and each cell keeps its own draws when tracks or sections are added or moved. Change the project's seed for another take. The glyphs also work inside `{ }`, as in `if(n == 8, { @ })`.
 
 ## The form
