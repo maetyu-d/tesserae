@@ -135,6 +135,9 @@ two playheads layer their sections · <code>@</code> ends the song.</p>
 <p><code>play(from(\\bass).transpose(12))</code> what the bass plays in this section · <code>play(last.rotate(1))</code> what this cell played the time before</p>
 <p>In a track's code, <code>voice(\\high, lift: 7)</code> plays the whole track again with those values.
 In the form, <code>count(\\hat)</code> is how many notes it played in the section just played.</p>
+<p><code>note(0, chance: 50)</code> sounds half the time · <code>tune.keep(50)</code> <code>tune.shuffle()</code>
+<code>tune.wander(2)</code> change a phrase by chance · <code>take(visit)</code> in a track's code draws afresh
+each time the form plays the section.</p>
 <h4>SPACE</h4>
 <p><code>pace(1/4)</code> travel takes time: every cell a playhead enters lasts a quarter-beat, so an empty cell
 or <code>.</code> is a rest and the shape of the path is the rhythm. Cells that play or rest keep their own length;

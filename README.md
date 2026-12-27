@@ -197,6 +197,12 @@ From HELIX come the glyphs `/` and `\` (mirrors), `#` (skip a cell), `?` (random
 
 Numbers to use: `t` (quarter-beats), `beat`, `bar`, `n` (notes this playhead has played), `x`, `y`, `sectionLength`, `sectionProgress`, `beatsPerBar`, `section`, `track`, `tempo`, and `flowStep`, `flowProgress` inside a flow. All count from the start of the section. Whole-number ratios stay exact.
 
+Three more ways to use chance:
+
+- **`note(0, chance: 50)`** sounds half the time; its time passes either way. It works on `emit`, `chord` and `play` too, and with `hits:` each hit is drawn on its own.
+- **Phrases by chance:** `tune.keep(50)` leaves each note in half the time, `tune.shuffle()` deals the same pitches over the same rhythm, and `tune.wander(2)` moves each pitch up to two steps either way (`tune.wander(2, 25)` moves a quarter of them). They draw again each time they are used.
+- **`take(visit)`** gives a section different draws each time the form plays it; without it every visit draws the same. `take(3)` is simply another take. Put it in a track's code or the setup, like `pace`: as a cell on a loop it would start the same take again every lap.
+
 Chance repeats exactly, and each cell keeps its own draws when tracks or sections are added or moved. Change the project's seed for another take. The glyphs also work inside `{ }`, as in `if(n == 8, { @ })`.
 
 ## The form

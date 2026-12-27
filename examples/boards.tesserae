@@ -36,7 +36,7 @@
       "id": 7,
       "name": "hat",
       "instrument": "hihat1",
-      "code": "set(amp: 0.08)\npace(1/4)\n",
+      "code": "set(amp: 0.08)\npace(1/4)\ntake(visit)         // chance starts afresh each time the form plays the section: another walk\n",
       "gain": 0.5,
       "mute": false,
       "solo": false

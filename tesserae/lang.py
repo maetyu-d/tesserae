@@ -694,9 +694,9 @@ class Head:
 
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
-                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet"}
+                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take"}
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
@@ -1307,8 +1307,8 @@ class Machine:
                 "" if fixed else "; numbers count steps of the scale, so for piano-key numbers write scale(\\midi) first"))
         return int(pitch) if pitch == int(pitch) else pitch
 
-    def sound(self, h, onset, degree, step, hold, hits, controls, semitones=0):
-        """Strokes of one note or chord, evenly dividing its step."""
+    def sound(self, h, onset, degree, step, hold, hits, controls, semitones=0, odds=None):
+        """Strokes of one note or chord, evenly dividing its step. With odds, each stroke sounds that often in a hundred."""
         if h.muted:
             return
         end = self.length if h.deadline is None else min(self.length, h.deadline)
@@ -1321,6 +1321,8 @@ class Machine:
             at = onset + k * stroke if k else onset
             if not earlier(at, end):
                 break
+            if odds is not None and not h.rng.random() * 100 < odds:
+                continue
             values = {c: float(v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
             for p in pitches:
                 if len(self.out.events) >= MAX_EVENTS:
@@ -1337,14 +1339,15 @@ class Machine:
 
     def strike(self, h, degree, got, extra, advance=True):
         step, hold, hits = self.timing(h, got)
-        self.sound(h, h.time, degree, step, hold, hits, self.check_controls(extra))
+        odds = number(got["chance"], "chance") if "chance" in got else None
+        self.sound(h, h.time, degree, step, hold, hits, self.check_controls(extra), odds=odds)
         if not h.muted:
             h.notes += 1
         if advance:
             yield from self.pass_time(h, step)
 
     def do_note(self, h, env, args, named, advance=True):
-        got, extra = self.take(h, env, args, named, ["degree", "step", "hold", "hits"])
+        got, extra = self.take(h, env, args[:4], named, ["degree", "step", "hold", "hits", "chance"])
         if len(args) > 1:
             raise Problem("a note takes one pitch; put a chord in [ ] and name the rest, as in step: 1/2")
         degree = got.get("degree")
@@ -1356,7 +1359,7 @@ class Machine:
         yield from self.do_note(h, env, args, named, advance=False)
 
     def do_chord(self, h, env, args, named):
-        got, extra = self.take(h, env, args, named, ["degree", "voices", "inversion", "step", "hold", "hits"], 1)
+        got, extra = self.take(h, env, args, named, ["degree", "voices", "inversion", "step", "hold", "hits", "chance"], 1)
         if h.scale[0] == CHROMATIC:
             raise Problem("chord stacks steps of a scale; with \\midi or \\chromatic write the notes, as in note([60, 64, 67])")
         root, voices = whole(got["degree"], "chord"), whole(got.get("voices", 3), "voices")
@@ -1595,6 +1598,15 @@ class Machine:
             q = self.quoted(node, h, env)
             yield from self.perform(q.instruction, h, q.env)
 
+    def do_take(self, h, env, args, named):
+        """Another take: from here this playhead's chance starts afresh, one way for each number.
+        take(visit) gives a section different draws each time the form plays it."""
+        got = self.only(h, env, args, named, ["number"], 1)
+        if not self.elsewhere():
+            h.rng = random.Random(f"{self.seed}/{h.id}/take {shown(number(got['number'], 'take'))}")
+        return
+        yield
+
     def do_whenMet(self, h, env, args, named):
         """From here on, the playhead does this first on any cell where it finds company; with nothing, it stops."""
         self.exactly(args, named, 0, 1, "whenMet({ instruction }), or whenMet( ) to turn it off")
@@ -1676,8 +1688,8 @@ class Machine:
 
     # -- phrases ----------------------------------------------------------------------
     def do_play(self, h, env, args, named):
-        got, extra = self.take(h, env, args, named, ["phrase", "beats"], 1)
-        phrase = got["phrase"]
+        got, extra = self.take(h, env, args, named, ["phrase", "beats", "chance"], 1)
+        phrase, odds = got["phrase"], number(got["chance"], "chance") if "chance" in got else None
         if not isinstance(phrase, Phrase):
             raise Problem(f"play needs a phrase, not {describe(phrase)}")
         self.check_controls(extra)
@@ -1690,7 +1702,7 @@ class Machine:
                 if start + note["beat"] < limit:
                     self.sound(h, h.time + start + note["beat"], note["degree"], note["step"],
                                note["hold"] if note["hold"] is not None else h.hold, note["hits"],
-                               {**self.check_controls(note["controls"]), **extra}, note["semitones"])
+                               {**self.check_controls(note["controls"]), **extra}, note["semitones"], odds)
             start += phrase.length
             self.spend()
         if not h.muted:
@@ -1798,8 +1810,25 @@ class Machine:
             by = Fraction(number(args[0], "rotate")).limit_denominator(1920)
             for n in notes:
                 n["beat"] = (n["beat"] + by) % phrase.length
+        elif name == "keep" and len(args) == 1:
+            odds = number(args[0], "keep")              # each note stays this often in a hundred
+            notes = [n for n in notes if h.rng.random() * 100 < odds]
+        elif name == "shuffle" and not args:
+            pitches = [(n["degree"], n["semitones"]) for n in notes]    # the same rhythm, its pitches dealt out afresh
+            h.rng.shuffle(pitches)
+            for n, (degree, semitones) in zip(notes, pitches):
+                n["degree"], n["semitones"] = degree, semitones
+        elif name == "wander" and 1 <= len(args) <= 2:
+            reach = whole(args[0], "wander")
+            odds = number(args[1], "wander") if len(args) == 2 else 100
+            if not 0 <= reach <= 127:
+                raise Problem("wander goes from 0 to 127 steps")
+            for n in notes:                             # each pitch may move up to that many steps either way
+                if h.rng.random() * 100 < odds:
+                    n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
-            raise Problem("a phrase has transpose(12), mirror(), rotate(1), with([beat, pitch]) and without(beat)")
+            raise Problem("a phrase has transpose(12), mirror(), rotate(1), with([beat, pitch]), without(beat), "
+                          "and by chance keep(50), shuffle() and wander(2)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
 
@@ -2084,7 +2113,7 @@ def shown(v):
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"))
 
 
 def split_rule(prog, label):

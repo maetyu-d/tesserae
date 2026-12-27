@@ -348,6 +348,67 @@ class Meetings(Heard):
         self.assertEqual([(e.beat, e.pitch) for e in looking.events], [(e.beat, e.pitch) for e in plain.events])
 
 
+class Chance(Heard):
+    """A fresh take each visit, notes that sound only sometimes, and phrases changed by chance."""
+    TUNE = "\ndef tune = steps([60, 62, 64, 65, 67, 69, 71, 72], step: 1/4)"
+
+    def pitches(self, code, **kw):
+        r = go(code, **kw)
+        self.assertIsNone(r.error, str(r.error))
+        return [e.pitch for e in r.events]
+
+    def test_a_take_is_another_run_of_the_same_chance(self):
+        cell = "note(60 + rand(12), step: 1)"
+        plain = self.pitches(cell)
+        self.assertEqual(self.pitches(cell, visit=1), plain)                 # by default every visit draws the same
+        takes = [self.pitches(cell, track="take(visit)", visit=v) for v in range(4)]
+        self.assertEqual(len({tuple(x) for x in takes}), 4)                  # with take(visit) each differs
+        self.assertEqual(self.pitches(cell, track="take(visit)", visit=2), takes[2])    # and each repeats exactly
+        self.assertEqual(self.pitches(cell, track="take(3)"), self.pitches(cell, track="take(3)", visit=5))
+
+    def test_take_belongs_to_the_playhead_and_wants_a_number(self):
+        self.assertEqual(len(set(self.pitches("take(1) | note(60 + rand(12), step: 1)"))), 1)     # taken again every lap
+        self.fails("take() | note(1)", "needs a value")
+        self.fails("take(\\a) | note(1)", "take needs a number")
+        self.fails("take = 3 | note(take)", "take")
+
+    def test_a_note_can_sound_only_sometimes(self):
+        self.hear("note(60, step: 1, chance: 0) | note(61, step: 1, chance: 100)", "61@1 61@3")
+        some = self.pitches("note(60, step: 1/4, chance: 50)", length=64)
+        self.assertTrue(90 < len(some) < 166, len(some))                     # about half of 256
+        r = go("note(60, step: 1/4, chance: 50)", length=4)
+        self.assertEqual([t[0] for t in r.trace], [i / 4 for i in range(16)])      # time passes either way
+
+    def test_chance_is_drawn_for_each_hit_and_for_a_whole_chord(self):
+        hits = self.pitches("note(60, step: 16, hits: 64, chance: 50)", length=16)
+        self.assertTrue(16 < len(hits) < 48, len(hits))
+        chords = self.pitches("chord(0, step: 1, chance: 50)", header="scale(\\major, root: C4)", length=32)
+        self.assertEqual(len(chords) % 3, 0)
+        self.assertTrue(0 < len(chords) < 96)
+        self.fails("note(60, chance: \\often)", "chance needs a number")
+
+    def test_keep_thins_a_phrase(self):
+        self.assertEqual(self.pitches("play(tune.keep(100))" + self.TUNE, length=2), [60, 62, 64, 65, 67, 69, 71, 72])
+        self.assertEqual(self.pitches("play(tune.keep(0))" + self.TUNE, length=2), [])
+        kept = self.pitches("play(tune.keep(50))" + self.TUNE, length=64)
+        self.assertTrue(90 < len(kept) < 166, len(kept))
+        self.assertTrue(40 < len(self.pitches("play(tune, chance: 50)" + self.TUNE, length=32)) < 90)
+
+    def test_shuffle_deals_the_pitches_over_the_same_rhythm(self):
+        r = go("play(tune.shuffle())" + self.TUNE, length=2)
+        self.assertEqual(sorted(e.pitch for e in r.events), [60, 62, 64, 65, 67, 69, 71, 72])
+        self.assertNotEqual([e.pitch for e in r.events], [60, 62, 64, 65, 67, 69, 71, 72])
+        self.assertEqual([e.beat for e in r.events], [i / 4 for i in range(8)])
+
+    def test_wander_moves_pitches_a_little(self):
+        moved = self.pitches("play(tune.wander(2))" + self.TUNE, length=2)
+        self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(moved, [60, 62, 64, 65, 67, 69, 71, 72])))
+        self.assertNotEqual(moved, [60, 62, 64, 65, 67, 69, 71, 72])
+        self.assertEqual(self.pitches("play(tune.wander(12, 0))" + self.TUNE, length=2), [60, 62, 64, 65, 67, 69, 71, 72])
+        self.fails("play(tune.wander(200))" + self.TUNE, "0 to 127")
+        self.fails("play(tune.jumble())" + self.TUNE, "keep(50), shuffle() and wander(2)")
+
+
 class AcrossTracks(unittest.TestCase):
     """A playhead on another track's board meets the playheads that live there."""
     def song(self, cells, codes=None, first=None):
@@ -434,6 +495,14 @@ class InTheSong(unittest.TestCase):
             self.assertIsNone(res.error, str(res.error))
             self.assertEqual((len(res.meetings), len(res.events)), (meetings, notes))
             self.assertTrue(all(m[2] in ("bells", "bass", "kick", "hat") for m in res.meetings))
+
+    def test_the_hat_walks_a_different_way_each_time_round(self):
+        hat = self.p.tracks[3]
+        first, second, third, fourth = ([(e.beat, e.pitch) for e in self.score.result(hat, q.section, q).events] for q in self.score.parts)
+        self.assertNotEqual(first, third)               # Drift, the first time and the second
+        self.assertTrue(first and third)
+        again = Score(Project.load(EXAMPLE), instruments.scan())
+        self.assertEqual([(e.beat, e.pitch) for e in again.result(again.project.tracks[3], again.parts[2].section, again.parts[2]).events], third)
 
     def test_when_met_in_the_setup_does_not_reach_the_form(self):
         self.p.setup += "\nwhenMet({ stop() })\n"
