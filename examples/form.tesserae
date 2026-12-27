@@ -18,7 +18,7 @@
       "id": 5,
       "name": "bass",
       "instrument": "fmBass",
-      "code": "set(amp: 0.25)\n",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nset(amp: 0.25, modRatio: 2, modIndex: 90)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false

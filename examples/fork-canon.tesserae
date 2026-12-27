@@ -3,6 +3,7 @@
   "beats_per_bar": 4,
   "seed": 1,
   "setup": "scale(\\minor, root: A3)\ndef tune = steps([0, 2, 4, 7, 6, 4, 2, 1], step: 1/2)\n",
+  "form": "",
   "tracks": [
     {
       "id": 1,
@@ -17,7 +18,7 @@
       "id": 2,
       "name": "square",
       "instrument": "fmBass",
-      "code": "",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nset(modRatio: 2, modIndex: 90)\n",
       "gain": 0.6,
       "mute": false,
       "solo": false

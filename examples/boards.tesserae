@@ -18,7 +18,7 @@
       "id": 5,
       "name": "bass",
       "instrument": "fmBass",
-      "code": "scale([0, 3, 5, 7, 10], root: D2)\nset(amp: 0.25)\npace(1/2)\nlattice(2, 3)\n",
+      "code": "scale([0, 3, 5, 7, 10], root: D2)\n// modRatio: 2 keeps the FM in tune with the note\nset(amp: 0.25, modRatio: 2, modIndex: 90)\npace(1/2)\nlattice(2, 3)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false

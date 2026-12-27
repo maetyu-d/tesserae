@@ -3,6 +3,7 @@
   "beats_per_bar": 4,
   "seed": 1,
   "setup": "// Shared by every cell. Numbers are steps of D minor.\nscale(\\minor, root: D3)\ndef root = seq(bar, 0, 5, 3, 4)\ndef third = root + 2\ndef fifth = root + 4\n",
+  "form": "",
   "tracks": [
     {
       "id": 4,
@@ -17,7 +18,7 @@
       "id": 5,
       "name": "bass",
       "instrument": "fmBass",
-      "code": "set(amp: 0.25)\n",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nset(amp: 0.25, modRatio: 2, modIndex: 90)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
