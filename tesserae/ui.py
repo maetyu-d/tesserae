@@ -152,7 +152,9 @@ the playhead walks that track's cells and plays them in its own sound, keeping i
 <p><code>meet({ note(tone + 7) })</code> plays only when another playhead is on the same cell at that moment;
 <code>met</code> is how many are. <code>whenMet({ turn(\\back) })</code>, in a track's code or a cell, is done first on every cell
 where there is company from then on. A playhead on another track's board meets the playheads that live there.</p>
-<p>View &gt; Arrangement Cells Show &gt; Board and Notes draws each cell's grid, with its playheads moving.</p>
+<p>View &gt; Arrangement Cells Show &gt; Board and Notes draws each cell's grid, with its playheads moving.
+There, click a tile to put the cursor on it, double-click it (or press F2) to type, Tab to go on to the next,
+and drag a tile to another to change their places. Drag the small mark where a playhead sets out to move its start.</p>
 <p>Grid &gt; Bake writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
 <p><code>tempo(90)</code> · <code>tempo(140, beats: 16)</code> glides there. In the form or a section's code it is
@@ -475,6 +477,33 @@ class Entry(QLineEdit):
     def focusOutEvent(self, e):
         super().focusOutEvent(e)
         self.cells.finish(True)
+
+
+class TileEntry(QLineEdit):
+    """The box typed into over a tile of a board in the arrangement."""
+
+    def __init__(self, grid):
+        super().__init__(grid)
+        self.grid = grid
+        self.setAccessibleName("This cell's code")
+        self.hide()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.grid.finish_tile(False)
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.grid.finish_tile(True)
+        elif e.key() in (Qt.Key_Tab, Qt.Key_Backtab):
+            self.grid.finish_tile(True, -1 if e.key() == Qt.Key_Backtab else 1)
+        else:
+            super().keyPressEvent(e)
+
+    def focusNextPrevChild(self, _):
+        return False            # Tab is ours
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self.grid.finish_tile(True)
 
 
 class CellGrid(QWidget):
@@ -854,6 +883,12 @@ class Grid(QWidget):
         self.visitors = {}       # per part: the tracks whose playheads cross to other boards; cleared likewise
         self.folded = set()      # ids of tracks whose voices are drawn in the track's own cells, not on rows
         self.tall = None         # the height last laid out, to notice voices coming and going
+        # Board view: where each drawn board's tiles are, {(track id, section id): (x, y, tile width, tile height,
+        # columns, rows, whether it is the track's rule, the playhead starts)}, for editing them in place.
+        self.boards = {}
+        self.tile_drag = None    # (track, section, column, row, whether a playhead's start, where to) while dragging
+        self.tile_edit = None    # (track id, section id, column, row) while typing into a tile
+        self.entry = TileEntry(self)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.handles = Handles(self)
@@ -1057,6 +1092,7 @@ class Grid(QWidget):
         p.fillRect(self.rect(), QColor(BG))
         p.scale(Z, Z)
         proj, sel = self.project, self.main.selection
+        self.boards = {}
         spans = self.section_spans()
         small, tiny, bold = QFont(self.font()), mono(10), QFont(self.font())
         small.setPointSize(11)
@@ -1121,8 +1157,13 @@ class Grid(QWidget):
                     tag = ("↳ rule" if r.width() >= 170 else "↳") if res.rule else ""
                     keep = QFontMetricsF(small).horizontalAdvance(tag) + 10 if tag else 0     # room for the tag beside the board
                     met = set()
+                    mine = sel == ("cell", track.id, s.id) and not res.rule
+                    drag = self.tile_drag
                     band = self.draw_board(p, r, grid, starts, colour, self.lit_cells(track, s, now, met), audible, res.rule,
-                                           keep, self.shared_tiles(s, w - 2), met)
+                                           keep, self.shared_tiles(s, w - 2), met,
+                                           self.main.cells.cur if mine else None,
+                                           drag[5] if drag and drag[5] and (drag[0], drag[1]) == (track, s) else None)
+                    self.boards[(track.id, s.id)] = (*self.board_at, res.rule, starts)
                     if tag:                 # nothing written here: it is the track's rule, tagged and a little fainter
                         p.setFont(small)
                         p.setPen(QColor(DIM))
@@ -1467,7 +1508,7 @@ class Grid(QWidget):
         # tiles as wide as their longest text when there is room, so a board stays a compact map of its cell
         return max(4.0, min(max(30.0, longest + 16), (r.width() - 2 * pad - keep) / max(len(row) for row in rows)))
 
-    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0, tw=None, met=()):
+    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0, tw=None, met=(), cur=None, drop=None):
         """A cell's grid of operations, small, at the top of its box. Returns the band left under it for the notes."""
         columns, pad = max(len(row) for row in rows), 5
         room = r.height() - pad - 30                    # the notes keep a band of their own
@@ -1476,6 +1517,7 @@ class Grid(QWidget):
         fm = QFontMetricsF(p.font())
         tw = min(tw or 1e9, self.tile_width(r, rows, th, keep, pad))
         words = tw >= 26 and th >= 12
+        self.board_at = (r.x() + pad, r.y() + pad, tw, th, columns, len(rows))
         dim = 1.0 if audible else 0.5
         marked = {(x, y) for x, y, _ in starts} if tw >= 9 and th >= 9 else set()
         for y, row in enumerate(rows):
@@ -1526,8 +1568,104 @@ class Grid(QWidget):
                 p.setBrush(QColor(TRACK_COLOURS[i % len(TRACK_COLOURS)]).lighter(120))
                 at = QPointF(r.x() + pad + x * tw + 4.5, r.y() + pad + y * th + (th - 1.5) / 2)
                 p.drawPolygon(CellGrid.triangle(at, lang.heading(d), 3.0))
+        for where, pen in ((cur, QPen(QColor(ACCENT), 1.6)), (drop, QPen(QColor(255, 255, 255), 1.6, Qt.DashLine))):
+            if where and where[0] < columns and where[1] < len(rows):       # the tile the cursor is on; where a drag would land
+                p.setBrush(Qt.NoBrush)
+                p.setPen(pen)
+                p.drawRoundedRect(QRectF(r.x() + pad + where[0] * tw, r.y() + pad + where[1] * th, tw - 1.5, th - 1.5), 2.5, 2.5)
         top = r.y() + pad + len(rows) * th + 2
         return QRectF(r.x(), top, r.width(), max(0.0, r.bottom() - top))
+
+    # -- editing a board where it is drawn ---------------------------------------------
+    def tile_at(self, pos):
+        """The tile of a drawn board under a point: (track, section, column, row, on a playhead's start mark), or None."""
+        kind, track, section, _ = self.locate(pos)
+        at = self.boards.get((track.id, section.id)) if kind == "cell" else None
+        if not at:
+            return None
+        x0, y0, tw, th, columns, rows, ruled, starts = at
+        x, y = pos.x() / Z - x0, pos.y() / Z - y0
+        if not (0 <= x < columns * tw and 0 <= y < rows * th):
+            return None
+        cx, cy = int(x // tw), int(y // th)
+        return track, section, cx, cy, any((a, b) == (cx, cy) for a, b, _ in starts) and x - cx * tw < 10
+
+    def tile_rect(self, track, section, x, y):
+        x0, y0, tw, th, *_ = self.boards[(track.id, section.id)]
+        return QRectF(x0 + x * tw, y0 + y * th, tw - 1.5, th - 1.5)
+
+    def ruled(self, track, section):
+        at = self.boards.get((track.id, section.id))
+        return bool(at and at[6])
+
+    def pick_tile(self, track, section, x, y):
+        """Select a board's cell and put the cursor on one of its tiles. False where the board is the track's rule."""
+        m = self.main
+        m.select(("cell", track.id, section.id))
+        if self.ruled(track, section):
+            m.statusBar().showMessage(f"This is {track.name}'s rule, shown where the cell is empty: edit it in the track's code, "
+                                      "or type in the cell to give it a board of its own", 6000)
+            return False
+        m.cells.cur = (x, y)
+        m.cells.update()
+        m.cells.sync_access()
+        self.update()
+        return True
+
+    def begin_tile(self, track, section, x, y):
+        if not self.pick_tile(track, section, x, y) or (track.id, section.id) not in self.boards:
+            return
+        r = self.tile_rect(track, section, x, y)
+        self.tile_edit = (track.id, section.id, x, y)
+        e = self.entry
+        e.setText(self.main.cells.text(x, y))
+        e.setFont(mono(11 * Z))
+        e.setStyleSheet(f"QLineEdit {{ background:{BG}; color:{TEXT}; border:1px solid {ACCENT}; padding:0 3px }}")
+        width, height = int(max(r.width(), 230) * Z), int(max(r.height(), 22) * Z)
+        left = min(int(r.x() * Z), max(0, self.width() - width - 4))
+        e.setGeometry(left, int(r.center().y() * Z - height / 2), width, height)
+        e.show()
+        e.raise_()
+        e.setFocus()
+        e.selectAll()
+
+    def finish_tile(self, keep, step=0):
+        if not self.tile_edit:
+            return
+        (tid, sid, x, y), self.tile_edit = self.tile_edit, None
+        m, text, typing = self.main, self.entry.text(), self.entry.hasFocus()
+        self.entry.hide()
+        if typing:
+            self.setFocus()
+        if keep and m.selection == ("cell", tid, sid):
+            m.cells.put(x, y, text)
+        track, section = m.sel_track(), m.sel_section()
+        if step and track and section and m.selection == ("cell", tid, sid):
+            self.repaint()          # the board may have grown or shrunk: lay it out before finding the next tile
+            at = self.boards.get((tid, sid))
+            if at and not at[6] and 0 <= x + step < at[4]:
+                self.begin_tile(track, section, x + step, y)
+        self.update()
+
+    def drop_tile(self, track, section, x, y, head, to):
+        """Finish a drag inside one board: a cell's code changes places with another's, or a playhead's start moves."""
+        m, cells = self.main, self.main.cells
+        if not self.pick_tile(track, section, *to):
+            return
+        if head:
+            moved = next((h for h in cells.heads if h[:2] == (x, y)), None)
+            if moved:
+                cells.write(cells.rows, [h for h in cells.heads if h[:2] not in ((x, y), to)] + [(to[0], to[1], moved[2])])
+                m.announce(f"The playhead now starts on column {to[0]}, row {to[1]}")
+        else:
+            rows = [list(r) for r in cells.rows]
+            for cx, cy in ((x, y), to):
+                while len(rows) <= cy:
+                    rows.append([])
+                rows[cy] += [""] * (cx + 1 - len(rows[cy]))
+            rows[y][x], rows[to[1]][to[0]] = rows[to[1]][to[0]], rows[y][x]
+            cells.write(rows)
+            m.announce(f"Moved to column {to[0]}, row {to[1]}")
 
     @staticmethod
     def draw_roll(p, r, events, length, colour):
@@ -1578,6 +1716,9 @@ class Grid(QWidget):
             self.scroll.ensureVisible(at.x(), at.y(), int((HEADER_W + 60) * Z), int((HEADER_H + ROW_H) * Z))
         elif k in (Qt.Key_Return, Qt.Key_Enter):
             m.editor.setFocus()
+        elif k == Qt.Key_F2 and m.selection[0] == "cell" and (m.selection[1], m.selection[2]) in self.boards:
+            w, h = m.cells.size             # type into the tile the cursor is on, in the board itself
+            self.begin_tile(m.sel_track(), m.sel_section(), min(m.cells.cur[0], max(w - 1, 0)), min(m.cells.cur[1], max(h - 1, 0)))
         elif k == Qt.Key_Space:
             m.toggle_play()
         elif k == Qt.Key_M:
@@ -1602,6 +1743,15 @@ class Grid(QWidget):
 
     # -- mouse -----------------------------------------------------------------
     def mouseMoveEvent(self, e):
+        if self.tile_drag:
+            track, section, x, y, head, _ = self.tile_drag
+            hit = self.tile_at(e.position())
+            to = hit[2:4] if hit and hit[:2] == (track, section) and hit[2:4] != (x, y) else None
+            if to != self.tile_drag[5]:
+                self.tile_drag = (track, section, x, y, head, to)
+                self.setCursor(Qt.ClosedHandCursor)
+                self.update()
+            return
         if self.drag:
             section, x0, bars0 = self.drag
             bars = max(1, int(round(bars0 + (e.position().x() - x0) / (self.ppb * Z))))
@@ -1610,10 +1760,18 @@ class Grid(QWidget):
                 self.main.changed(structure=True)
             return
         kind = self.locate(e.position())[0]
-        self.setCursor(Qt.SizeHorCursor if kind == "edge" else Qt.ArrowCursor)
+        hit = self.tile_at(e.position()) if kind == "cell" and self.boards else None
+        self.setCursor(Qt.SizeHorCursor if kind == "edge" else
+                       Qt.OpenHandCursor if hit and hit[4] and not self.ruled(hit[0], hit[1]) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
         self.drag = None
+        if self.tile_drag:
+            (track, section, x, y, head, to), self.tile_drag = self.tile_drag, None
+            self.setCursor(Qt.ArrowCursor)
+            if to:
+                self.drop_tile(track, section, x, y, head, to)
+            self.update()
 
     def mousePressEvent(self, e):
         kind, track, section, extra = self.locate(e.position())
@@ -1640,9 +1798,17 @@ class Grid(QWidget):
         elif kind == "section":
             m.select(("section", section.id))
         elif kind == "cell":
-            m.select(("cell", track.id, section.id))
+            hit = self.tile_at(e.position())
+            if hit and self.pick_tile(*hit[:4]):         # a tile of its board: the cursor goes there, and a drag may begin
+                self.tile_drag = (*hit, None)
+            elif not hit:
+                m.select(("cell", track.id, section.id))
 
     def mouseDoubleClickEvent(self, e):
+        hit = self.tile_at(e.position())
+        if hit:
+            self.tile_drag = None
+            return self.begin_tile(*hit[:4])
         kind, track, section, _ = self.locate(e.position())
         if kind == "track":
             self.main.rename(track, "Track name")

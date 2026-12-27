@@ -13,8 +13,10 @@ from tesserae.lang import Context, run  # noqa: E402
 from tesserae.model import Project  # noqa: E402
 from tesserae.score import Score  # noqa: E402
 try:
-    from PySide6.QtCore import QEvent
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
+    from tesserae import ui
     from tesserae.ui import Main
     QT = True
 except ImportError:
@@ -647,6 +649,90 @@ class Window(unittest.TestCase):
         self.assertFalse(self.w.cells.grab().isNull())
         self.w.select(("cell", self.p.tracks[0].id, self.p.sections[0].id))
         self.assertEqual(self.w.cells.tints, {})
+
+    def at(self, track, section, x, y, across=0.6):
+        r = self.w.grid.tile_rect(track, section, x, y)
+        return (QPointF(r.x() + r.width() * across, r.center().y()) * ui.Z).toPoint()
+
+    def boards(self):
+        self.w.set_cell_text("board")
+        self.w.split.setSizes([700, 150])
+        QTest.qWait(30)
+        self.w.grid.repaint()
+        return self.w.grid, self.p.tracks[0], self.p.sections[0]
+
+    def test_a_click_on_a_tile_puts_the_cursor_there(self):
+        g, bells, drift = self.boards()
+        self.assertGreaterEqual(len(g.boards), 8)           # every board in view
+        QTest.mouseClick(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 2, 1))
+        self.assertEqual((self.w.selection, self.w.cells.cur), (("cell", bells.id, drift.id), (2, 1)))
+        hat = self.p.tracks[3]
+        QTest.mouseClick(g, Qt.LeftButton, Qt.NoModifier, self.at(hat, drift, 3, 3))
+        self.assertEqual((self.w.selection[1], self.w.cells.cur), (hat.id, (3, 3)))
+        self.assertFalse(g.grab().isNull())
+        self.w.set_cell_text("over")                    # with no boards drawn, a click only selects the cell
+        g.repaint()
+        self.assertEqual(g.boards, {})
+        self.assertIsNone(g.tile_at(QPointF(300, 150)))
+
+    def test_typing_into_a_tile(self):
+        g, bells, drift = self.boards()
+        before = self.p.cell(bells, drift)
+        QTest.mouseDClick(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 1, 0))
+        self.assertEqual((g.tile_edit[2:], g.entry.text(), g.entry.isVisible()), ((1, 0), "", True))
+        g.entry.setText("note(7)")
+        QTest.keyClick(g.entry, Qt.Key_Tab)             # kept, and on to the next tile
+        self.assertEqual((self.w.cells.rows[0][1], g.tile_edit[2:], g.entry.text()), ("note(7)", (2, 0), "note()"))
+        g.entry.setText("nonsense(")
+        QTest.keyClick(g.entry, Qt.Key_Escape)          # left as it was
+        self.assertEqual((g.tile_edit, g.entry.isVisible(), self.w.cells.rows[0][2]), (None, False, "note()"))
+        self.assertIsNone(self.w.score.result(bells, drift).error)
+        self.w.undo()
+        self.assertEqual(self.p.cell(bells, drift), before)
+        self.w.select(("cell", bells.id, drift.id))
+        self.w.cells.cur = (2, 1)
+        QTest.keyClick(g, Qt.Key_F2)                    # from the keyboard
+        self.assertEqual(g.tile_edit[2:], (2, 1))
+        g.entry.setText("note(3)")
+        QTest.keyClick(g.entry, Qt.Key_Return)
+        self.assertEqual((self.w.cells.rows[1][2], g.tile_edit), ("note(3)", None))
+
+    def test_dragging_a_tile_and_a_playheads_start(self):
+        g, bells, drift = self.boards()
+        before, notes = self.p.cell(bells, drift), [(e.beat, e.pitch) for e in self.w.score.result(bells, drift).events]
+        QTest.mousePress(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 0, 0))
+        QTest.mouseMove(g, self.at(bells, drift, 3, 3))
+        self.assertEqual(g.tile_drag[5], (3, 3))
+        self.assertFalse(g.grab().isNull())             # the landing place is outlined
+        QTest.mouseRelease(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 3, 3))
+        self.assertEqual((self.w.cells.rows[0][0], self.w.cells.rows[3][3], self.w.cells.heads), ("", "note()", [(0, 0, ">v")]))
+        self.assertNotEqual([(e.beat, e.pitch) for e in self.w.score.result(bells, drift).events], notes)
+        QTest.mousePress(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 0, 0, 0.05))     # on the start mark
+        QTest.mouseMove(g, self.at(bells, drift, 2, 2))
+        QTest.mouseRelease(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 2, 2))
+        self.assertEqual(self.w.cells.heads, [(2, 2, ">v")])
+        self.assertIsNone(self.w.score.result(bells, drift).error)
+        QTest.mousePress(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 1, 1))           # a press and release in place
+        QTest.mouseRelease(g, Qt.LeftButton, Qt.NoModifier, self.at(bells, drift, 1, 1))
+        self.assertEqual(self.w.cells.heads, [(2, 2, ">v")])
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual(self.p.cell(bells, drift), before)
+
+    def test_a_rule_shown_in_an_empty_cell_is_not_edited_in_place(self):
+        g, bells, drift = self.boards()
+        kick = self.p.tracks[2]
+        self.p.set_cell(kick, drift, "")
+        kick.code += "note() | . | .\n"
+        self.w.refresh()
+        g.repaint()
+        QTest.mouseDClick(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 1, 0))
+        self.assertEqual((g.tile_edit, self.p.cell(kick, drift)), (None, ""))
+        self.assertIn("kick's rule", self.w.statusBar().currentMessage())
+        QTest.mousePress(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 0, 0))
+        QTest.mouseMove(g, self.at(kick, drift, 2, 0))
+        QTest.mouseRelease(g, Qt.LeftButton, Qt.NoModifier, self.at(kick, drift, 2, 0))
+        self.assertEqual((self.p.cell(kick, drift), self.w.selection), ("", ("cell", kick.id, drift.id)))
 
     def test_meetings_are_counted_and_ringed(self):
         self.w.set_cell_text("board")
