@@ -123,7 +123,7 @@ Two limits. This version of the toolkit cannot present a true table, so a screen
 | `fill: note(9)`, `flow(fill, 4)`, `jump(fill)`, `stop()` | Name a place, visit it for four beats, go there, end. |
 | `cell(1, 0).set(\degree, t % 8)`, `.replace({ … })`, `.transpose(12)`, `.get(\degree)` | Rewrite the grid as it runs. `here.offset(1, 0)` and place names work too. Each pass of a section starts from the written grid. |
 | `k = 3` | Sets a name for this playhead. |
-| `def tune = steps([0, _, 4], step: 1/2)`, `play(tune)` | A phrase, with `.transpose`, `.mirror()`, `.with([beat, pitch])` and `.without(beat)`. `phrase([0, 0], [3/2, 4], beats: 4)` places notes by beat. |
+| `def tune = steps([0, _, 4], step: 1/2)`, `play(tune)` | A phrase, with `.transpose`, `.mirror()`, `.rotate(beats)`, `.with([beat, pitch])` and `.without(beat)`. `phrase([0, 0], [3/2, 4], beats: 4)` places notes by beat. |
 | `def root = seq(bar, 0, 5, 3)` | An expression worked out at each use. |
 | `def ping(k) { note(k, step: 1) }` | Your own instruction. Each value is worked out once when it is used, so `ping(rand(8))` draws one number. |
 | `head 0 1` | On its own line: a playhead at column 0, row 1. Add `<`, `^` or `v` for a direction. The first `head` line replaces the default playhead. |
@@ -150,11 +150,29 @@ Intro | again: Verse | Verse(bars: 2, only: [\kick, \hat]) | Verse(transpose: 5)
 | `Verse(bars: 2)` | Play it for two bars. Its cells run for that length, so a shorter visit is its opening and a longer one carries on. |
 | `Verse(only: [\kick, \hat])`, `Verse(mute: \arp)` | Choose which tracks sound, by name. |
 | `Verse(transpose: 5)` | Move its pitched notes by that many semitones. |
+| `Verse(energy: 0.8, key: F3)` | Pass values to this playing of the section, under any names you like. See below. |
 | `@` | Stop this playhead. The song ends when every playhead has stopped. A form that never stops is played for 256 bars. |
 | `fork(\down)`, `head 0 1` | More than one playhead: their sections sound together. |
 | `n` | How many sections this playhead has played, for `if` and `branch`; `chance(50)` and `choose` work too and repeat with the project's chance seed. |
 
 In a cell, `visit` is how many times the form has played that section before, so a cell can change each time round: `note(seq(visit, 0, 3, 5))`.
+
+### Passing values to a section
+
+Any other name in the brackets is a value handed to that playing of the section. Every cell it plays, and the shared code before them, can read it by name, so one section can be played many ways:
+
+```text
+Loop(energy: 0.1) | Loop(energy: 0.7) | Loop(energy: 1, lift: 2) | @
+```
+
+```text
+if(chance(energy * 100), { note(root + lift) }, { rest(1/4) })
+```
+
+- A value can be a number, a note name such as `F3`, a `\name`, or a list of those. It can be worked out in the form: `Loop(energy: n / 4)`.
+- Give each name a starting value with `energy = 0.5` in setup, a section's code or a track's code. A passed value takes that line's place, so code after it sees the passed value (`key = C4` then `scale(\major, root: key)`). Without a starting value, a playing that is not passed the name is a mistake in the cells that read it.
+- The arrangement draws each section as its first playing; the strip writes the values on each block.
+- A name that already means something (`beat`, `visit`, a note name, a def, a section) cannot be passed.
 
 The strip above the arrangement shows the song played out, in real time: each section in its own colour (the same as the square by its name), layered sections on separate rows, and slower passages wider. Underneath runs the tempo, with its value wherever it settles, and the song's length at the right. Clicking a block selects that section. The playhead jumps between section columns as the form moves, and the form's own grid lights up while it is selected. **Loop section** loops the selected section's first playing.
 
@@ -189,11 +207,96 @@ gain(-18) | gain(0, beats: 12)
 
 ### Not carried over
 
-boustro's control ramps on a single control and modulation, effects, sampling, capture, playheads listening to each other, shared harmony, Roman-numeral chords and voice leading, and changing instrument with `use`; HELIX's stack, colours, stacked-fifths pitch, and forking walkers.
+boustro's control ramps on a single control and modulation, effects, sampling, capture, shared harmony, Roman-numeral chords and voice leading, and changing instrument with `use`; HELIX's stack, colours, stacked-fifths pitch, and forking walkers.
+
+### Track rules
+
+A track's code can end in a **rule**: an ordinary grid of notes, turns and playheads. Every cell left empty on that track plays it, in every section, for that section's length.
+
+```text
+set(step: 1/4, amp: 0.1)                  // prepares, for every cell on the track
+> | note(root)     | note(root + 2) | v   // the rule starts at the first line that plays or steers
+^ | note(root + 7) | note(root + 4) | <
+```
+
+- A cell with anything written in it replaces the rule there; it still gets what the lines above the rule prepared. A comment alone is enough, and leaves the cell silent.
+- The rule reads `visit`, `bar`, the section's code and any values the form passed, so one rule can behave differently in each section and each playing.
+- Empty cells that play the rule are drawn fainter and marked `↳ rule`. A mistake in a rule is the track's: its header is outlined in red.
+- With rules and passed values together, a piece can be a handful of track rules and a form, with cells written only for the exceptions: see `examples/rules.tesserae`.
+
+### Reading other cells
+
+A cell or a rule can use what has already been worked out elsewhere, as a phrase.
+
+| | |
+|---|---|
+| `from(\bass)` | What the track called bass plays in this section, this time round. |
+| `last` | What this cell played the time before the form came here. Empty the first time, so start it off with `visit`. |
+
+```text
+play(from(\bass).transpose(12))                                    // double the bass an octave up
+play(from(\kick).transpose(7))                                    // the kick's rhythm, as a line
+def seed = steps([0, 2, 4, 7], step: 1/2)
+if(visit == 0, { play(seed) }, { play(last.rotate(1/2).transpose(2)) })   // each time round grows from the last
+```
+
+- The phrase is as long as the cell it came from and holds its notes at the pitches they sounded, so `.transpose`, `.mirror()`, `.rotate` and `play(..., beats: 2)` all work on it. A sound without pitch (a kick) reads as the root of the scale, which makes its rhythm usable as a line.
+- Only the notes cross over: their beats, lengths and pitches. The other instrument's controls stay behind.
+- A track that is muted, or left out by the form's `only:`, can still be read. That makes a silent guide track possible.
+- Nothing is listened to while playing. The whole song is worked out first, so this is repeatable and renders the same as it plays.
+- Two tracks that read each other in the same section are a mistake in both (`arp and bass read each other, so neither can go first`); to feed back, read `last`. A cell that reads a broken cell uses that cell's last working version if there is one.
+- A cell made from others shows `⇠ bass` or `⇠ last` in its corner. Editing the cell it reads changes it straight away.
+- When a section is looped on its own or drawn in the arrangement, it is its first playing, so `last` is empty there.
+
+### Voices
+
+A line in a track's code can play the whole track again, with other values:
+
+```text
+lift = 0
+soft = 1
+voice(\high, lift: 4, soft: 0.5)
+voice(\low, lift: -7)
+set(amp: 0.1 * soft)
+note(root + lift, step: 1/2)
+```
+
+- A voice is the same code, cells and sound as its track, with those values passed in just as the form passes them. Where both pass the same name, the voice's value wins, and it can build on the form's: `voice(\high, lift: lift + 2)`. The values take hold from the `voice` line on, so put it above the lines that use them. Chance falls the same way in a voice as in its track, so the voices stay together unless a value sets them apart.
+- Voices sound on their track's channel, so its level, mute, solo and fades cover them. Their notes are drawn in the track's cells, and the track's header lists them after the instrument.
+- A voice has a name of its own: `from(\high)` reads it, and the form's `only: \high` and `mute: \high` pick it out. Naming the track in `only:` or `mute:` covers its voices too.
+- `voice` belongs in a track's code, above any rule. A track can have eight.
+
+### The form reads what was played
+
+In the form, `count(\hat)` is how many notes the hat played in the section this playhead has just played, and `count()` is how many notes sounded in it altogether. Before anything has played, both are 0.
+
+```text
+e = 0.1 | more: Loop(energy: e) | e = e + 0.2 | if(count(\hat) < 45, { jump(more) }) | Break | @
+```
+
+Here the loop is played with more and more energy until the hat is busy enough, however many times that takes. Change the hat's rule and the form changes length.
+
+- In a cell or a rule, `count(\hat)` is how many notes the hat plays in this section: `if(count(\kick) == 0, { ... })`.
+- The count is of the notes as written, before the track's mute and solo buttons.
+
+### Bake
+
+Generated music is a dead end the moment you want to change one bar by hand. Bake writes it out as plain code.
+
+| | |
+|---|---|
+| Grid > Bake the Cell (Ctrl+B) | The selected cell becomes the notes it plays, as one `play(phrase( ... ))` with each note's beat, pitch and settings. Works on any cell: one that plays its track's rule, one that reads other cells, or one whose chance you want to keep as it fell. Also in a cell's right-click menu. |
+| Grid > Bake the Track's Generated Cells (Ctrl+Shift+B) | Every cell on the selected track that plays the rule or reads other cells. Cells written by hand are left alone. |
+| Grid > Bake the Form (Ctrl+Alt+B) | The form becomes the sections it played, in a row, with the values each was passed: loops, chance and `count` are played out. |
+
+- Baking is checked: the plain version has to play exactly what was playing, or nothing is changed and the status bar says why. One undo brings the code back.
+- A cell is baked as the section's first playing, which is what the arrangement draws. If it played differently on later visits or with other passed values, it no longer does.
+- A baked cell no longer follows the cells it read or the rule it played. Its track's voices still play it, with these same notes.
+- Not baked: fades that start part-way through a cell (those at its start are kept), pitches between semitones, and a form where sections sound together.
 
 ### Shared code
 
-The top-left corner, each section header and each track header hold code too. It runs before every cell it covers, in that order: setup, section, track. It can hold `def` lines, `scale`, `set`, `gain`, `tempo` and `name = value`, and nothing that plays or steers. A `def` in a cell replaces a shared one with the same name. A `set` in setup or section code skips any control the track's sound lacks, so one line can cover many instruments; in track code that is an error.
+The top-left corner, each section header and each track header hold code too. It runs before every cell it covers, in that order: setup, section, track. It can hold `def` lines, `scale`, `set`, `gain`, `tempo`, `name = value` and, in a track, `voice`, and nothing that plays or steers, except that a track's code can end in a rule (above). A `def` in a cell replaces a shared one with the same name. A `set` in setup or section code skips any control the track's sound lacks, so one line can cover many instruments; in track code that is an error.
 
 ## Instruments
 

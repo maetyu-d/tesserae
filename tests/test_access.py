@@ -569,6 +569,60 @@ class Explorable(unittest.TestCase):
             gc.collect()
             w.deleteLater()
 
+    def test_rules_and_passed_values_are_said(self):
+        w = Main(str(Path(EXAMPLE).parent / "rules.tesserae"), sound=False)
+        try:
+            w.resize(1280, 800)
+            w.show()
+            w.set_access("reader", True)
+            self.app.processEvents()
+            names = [n[2] for n in tree(w.grid)]
+            self.assertIn("Selected. arp, Loop: 54 notes, from the track's rule, and 54 from its voice high", names)
+            self.assertIn("kick, Break: 0 notes", names)
+            self.assertIn("echo, Loop: 54 notes, from the track's rule, reading arp", names)
+            w.select(("cell", w.project.tracks[4].id, w.project.sections[1].id))
+            self.assertEqual(w.count.text(), "22 notes, reading hat")
+            w.select(("cell", w.project.tracks[0].id, w.project.sections[0].id))                       # written by hand, so not the rule
+            self.assertTrue(tree(w.ribbon)[1][2].startswith("Part 1 of 7: Loop energy: 0.1, from bar 1"))
+            self.assertEqual(w.count.text(), "54 notes, from arp's rule + 54 from high")
+            self.assertIn("rule plays here", w.editor.placeholderText())
+            w.grid.grab()                                                       # and the ghosted cells draw
+            # Bake: the cell becomes plain code, in one step that undo takes back
+            arp, loop = w.project.tracks[0], w.project.sections[0]
+            steps = len(w.undo_stack)
+            w.bake("cell")
+            self.assertTrue(w.project.cell(arp, loop).startswith("// baked from the track's rule"))
+            self.assertIn("play(phrase(", w.editor.toPlainText())
+            self.assertIn("Baked arp, Loop: 54 notes", w.said)
+            self.assertEqual(len(w.undo_stack), steps + 1)
+            w.undo()
+            self.assertEqual(w.project.cell(arp, loop), "")
+            w.select(("setup",))
+            w.bake("cell")
+            self.assertEqual(w.said, "Select a cell to bake.")
+            w.select(("cell", arp.id, loop.id))
+            w.project.set_cell(arp, loop, "note(")
+            steps = len(w.undo_stack)
+            w.bake("cell")
+            self.assertTrue(w.said.startswith("Not baked: this cell has a mistake"))
+            self.assertEqual(len(w.undo_stack), steps)                          # a refusal leaves no undo step
+            w.project.set_cell(arp, loop, "")
+            w.bake("track")
+            self.assertIn("Baked 2 cells on arp", w.said)
+            w.bake("form")
+            self.assertIn("Baked the form: 7 parts", w.said)
+            self.assertEqual(len(w.ribbon.access_items()), 8)                   # the Form button and seven parts
+            w.undo()
+            w.undo()
+            self.assertEqual(w.project.cell(arp, loop), "")
+        finally:
+            w.tick.stop()
+            w.watch.stop()
+            w.saved = w.project.to_json()
+            w.close()
+            gc.collect()
+            w.deleteLater()
+
     def test_handles_draw_nothing_and_let_the_mouse_through(self):
         w, p = self.w, self.w.project
         shown = w.grid.grab().toImage()

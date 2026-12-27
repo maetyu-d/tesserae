@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, instruments, lang
+from . import audio, bake, instruments, lang
 from .model import Project
 from .score import FORM_BARS, Score
 
@@ -115,7 +115,7 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <code>.transpose(12)</code> · <code>here.offset(1, 0)</code></p>
 <h4>DEFINITIONS (a line each)</h4>
 <p><code>def tune = steps([0, _, 4], step: 1/2)</code> then <code>play(tune)</code>, <code>play(tune.transpose(12))</code>,
-<code>.mirror()</code> <code>.with([1, 7])</code> <code>.without(0)</code></p>
+<code>.mirror()</code> <code>.rotate(1)</code> <code>.with([1, 7])</code> <code>.without(0)</code></p>
 <p><code>def root = seq(bar, 0, 5, 3)</code> worked out afresh at each use</p>
 <p><code>def ping(k) { note(k, step: 1) }</code> your own instruction</p>
 <h4>NUMBERS</h4>
@@ -130,6 +130,10 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <p><code>Verse(bars: 2, only: [\\kick, \\hat], mute: \\arp, transpose: 5)</code> · <code>n</code> sections played so far ·
 two playheads layer their sections · <code>@</code> ends the song.</p>
 <p>In a cell, <code>visit</code> counts the times the form has played that section before.</p>
+<p><code>play(from(\\bass).transpose(12))</code> what the bass plays in this section · <code>play(last.rotate(1))</code> what this cell played the time before</p>
+<p>In a track's code, <code>voice(\\high, lift: 7)</code> plays the whole track again with those values.
+In the form, <code>count(\\hat)</code> is how many notes it played in the section just played.</p>
+<p>Grid &gt; Bake writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
 <p><code>tempo(90)</code> · <code>tempo(140, beats: 16)</code> glides there. In the form or a section's code it is
 the song's tempo, and stays until the next change.</p>
@@ -153,8 +157,8 @@ def mono(size=12):
 
 def syntax_rules():
     """(pattern, colour, italic), later ones winning: shared by the editor and the arrangement's cells."""
-    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk"}))
-    given = "|".join(sorted(lang.VALUES - {"here", "world"}))
+    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "from", "count"}))
+    given = "|".join(sorted((lang.VALUES | {"last"}) - {"here", "world"}))
     c = SYNTAX
     return ((r"\b(\d+(\.\d+)?|[A-G][sb]?\d)\b", c["number"], False), (rf"\b({names})\b(?=[(.])", c["call"], False),
             (rf"\b({given})\b", c["given"], False), (r"\b(def|head)\b", c["keyword"], False),
@@ -867,13 +871,22 @@ class Grid(QWidget):
                     item(("solo", t.id), "tick", f"Solo {t.name}", QRectF(ox + 40, y + ROW_H - 28, 24, 20), on=t.solo,
                          press=lambda t=t: m.toggle_flag("solo", t))]
             for s, x, w in spans:
-                code = proj.cell(t, s)
+                code, res = proj.cell(t, s), None
                 if not code.strip():
                     gives = "empty"
                 else:
                     res = m.score.result(t, s)
                     gives = (f"mistake. {res.error}" if res.error
                              else f"{len(res.events)} note{'s' if len(res.events) != 1 else ''}")
+                if not code.strip() and lang.has_rule(t.code):
+                    res = m.score.result(t, s)
+                    gives = (f"mistake. {res.error}" if res.error
+                             else f"{len(res.events)} note{'s' if len(res.events) != 1 else ''}, from the track's rule")
+                voices = m.score.voiced(t, s)
+                if voices[2] and not (res is not None and res.error):
+                    gives += f", and {len(voices[0])} from its voice{'s' if len(voices[2]) != 1 else ''} {' and '.join(voices[2])}"
+                if res is not None and res.reads and not res.error:
+                    gives += ", reading " + " and ".join("itself last time" if x == "last" else x for x in res.reads)
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
             rows.append(item(("row", t.id), "group", f"Track {t.name}", QRectF(0, y, width, ROW_H), kids=kids))
@@ -958,10 +971,11 @@ class Grid(QWidget):
                     continue
                 r = QRectF(sx + 1, y + 1, w - 2, ROW_H - 2)
                 res = self.main.score.result(track, s)
+                more = self.main.score.voiced(track, s)[0]          # its voices' notes share the cell
                 code = proj.cell(track, s)
                 chosen = sel == ("cell", track.id, s.id)
                 fill = QColor(colour)
-                fill.setAlpha(82 if code.strip() else 16)
+                fill.setAlpha(82 if code.strip() else 46 if res.rule else 16)
                 if not audible:
                     fill.setAlpha(fill.alpha() // 2)
                 p.setPen(Qt.NoPen)
@@ -971,7 +985,7 @@ class Grid(QWidget):
                 p.setClipRect(r)
                 if code.strip():
                     show = self.main.cell_text
-                    events, beats = res.events, proj.section_beats(s)
+                    events, beats = res.events + more, proj.section_beats(s)
                     band = r                # where the notes and the level line are drawn
                     if show in ("over", "code"):       # code on a dark panel at the top, notes in their own band below
                         rows = [ln for ln in code.strip("\n").split("\n")][:3]
@@ -1003,8 +1017,26 @@ class Grid(QWidget):
                     if events:
                         band = QRectF(r.x(), r.y() + top, r.width(), r.height() - top - 2)
                         self.draw_roll(p, band.adjusted(4, 0, -4, -4), events, beats, colour.lighter(120) if audible else QColor(DIM))
+                elif res.rule:              # nothing written here: the track's rule plays, drawn fainter and tagged
+                    p.setFont(small)
+                    p.setPen(QColor(DIM))
+                    p.drawText(QPointF(r.x() + 8, r.y() + 16), "↳ rule")
+                    band = QRectF(r.x(), r.y() + 24, r.width(), r.height() - 26)
+                    p.setOpacity(0.75 if audible else 0.4)
+                    self.draw_roll(p, band.adjusted(4, 0, -4, -4), res.events + more, proj.section_beats(s),
+                                   colour.lighter(120) if audible else QColor(DIM))
+                    p.setOpacity(1.0)
                 else:
                     band = r
+                if res.reads and not res.error:         # this cell is made from others
+                    p.setFont(small)
+                    words = "⇠ " + ", ".join(res.reads)
+                    wide = p.fontMetrics().horizontalAdvance(words)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(0, 0, 0, 120))
+                    p.drawRoundedRect(QRectF(r.right() - wide - 14, r.bottom() - 19, wide + 10, 16), 4, 4)
+                    p.setPen(QColor(TEXT))
+                    p.drawText(QPointF(r.right() - wide - 9, r.bottom() - 7), words)
                 if trims.get(track.id) and s.id in firsts:
                     self.draw_trim(p, band, trims[track.id], float(firsts[s.id].start), proj.section_beats(s))
                 p.restore()
@@ -1137,7 +1169,9 @@ class Grid(QWidget):
             known = track.instrument in self.main.library
             p.setPen(QColor(DIM if known else BAD))
             p.drawText(QRectF(ox + 13, y + 28, HEADER_W - 22, 16), Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(track.instrument, Qt.ElideRight, HEADER_W - 24))
+                       p.fontMetrics().elidedText(
+                           track.instrument + "".join(" + " + v.name for v in self.main.score.voices(track)),
+                           Qt.ElideRight, HEADER_W - 24))
             p.save()
             p.setClipRect(r.adjusted(0, 0, -4, 0))
             self.draw_code(p, ox + 13, y + 60, track.code, code_font, char_w)
@@ -1340,6 +1374,7 @@ class Grid(QWidget):
             a.setEnabled(m.clipboard is not None)
             a.triggered.connect(lambda: m.paste_cell(track, section))
             menu.addAction("Clear cell").triggered.connect(lambda: m.set_cell_code(track, section, ""))
+            menu.addAction("Bake cell").triggered.connect(lambda: m.bake("cell", track, section))
             menu.addSeparator()
         if kind in ("track", "mute", "solo", "cell"):
             sub = menu.addMenu("Instrument")
@@ -1429,6 +1464,8 @@ class Ribbon(QWidget):
             text += " [" + " ".join(part.only) + "]"
         if part.mute:
             text += " −" + " −".join(part.mute)
+        for name, value in part.given:
+            text += f" {name}: {lang.shown(value)}"
         return text
 
     def colour(self, section):
@@ -1941,6 +1978,10 @@ class Main(QMainWindow):
         act(m, "Mute or Unmute the Track", lambda: self.toggle_flag("mute"), "Ctrl+Alt+M")
         act(m, "Solo or Unsolo the Track", lambda: self.toggle_flag("solo"), "Ctrl+Alt+S")
         m.addSeparator()
+        act(m, "Bake the Cell", lambda: self.bake("cell"), "Ctrl+B")
+        act(m, "Bake the Track's Generated Cells", lambda: self.bake("track"), "Ctrl+Shift+B")
+        act(m, "Bake the Form", lambda: self.bake("form"), "Ctrl+Alt+B")
+        m.addSeparator()
         act(m, "Zoom In", lambda: self.zoom(1.25), "Ctrl+=")
         act(m, "Zoom Out", lambda: self.zoom(0.8), "Ctrl+-")
         m = mb.addMenu("Transport")
@@ -2239,7 +2280,9 @@ class Main(QMainWindow):
             self.cells.load(code)
             QTimer.singleShot(0, self, self.fit_code)
         self.editor.setPlaceholderText(
-            "note(0, step: 1) | note(4, step: 1) | rest(2)" if k == "cell" else
+            ("// empty: this track's rule plays here. Anything written replaces it; a comment keeps it silent"
+             if k == "cell" and t and lang.has_rule(t.code) else "note(0, step: 1) | note(4, step: 1) | rest(2)") if k == "cell" else
+            "set(step: 1/4)\n> | note(0) | note(4) | <      // a rule: every empty cell on this track plays it" if k == "track" else
             "Intro | Verse | Verse(transpose: 5) | Out | @" if k == "form" else "def tune = steps([0, _, 4], step: 1/2)\nscale(\\minor, root: D3)")
         self.track_box.setVisible(t is not None)
         self.section_box.setVisible(s is not None)
@@ -2313,8 +2356,18 @@ class Main(QMainWindow):
                 text, colour = str(r.error) + ("\nStill playing the last version that worked." if r.stale else ""), BAD
             elif self.project.cell(t, s).strip():
                 text = f"{len(r.events)} note{'s' if len(r.events) != 1 else ''}"
+            elif r.rule:
+                text = f"{len(r.events)} note{'s' if len(r.events) != 1 else ''}, from {t.name}'s rule"
             else:
                 text = "Empty cell: silent."
+            extra, wrong, names = self.score.voiced(t, s)
+            if names and not r.error:
+                if wrong:
+                    text, colour = f"In the voice {names[0] if len(names) == 1 else 's'}: {wrong}".replace("voice s:", "voices:"), BAD
+                else:
+                    text += f" + {len(extra)} from {' and '.join(names)}"
+            if r.reads and not r.error:
+                text += ", reading " + " and ".join("itself last time" if x == "last" else x for x in r.reads)
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
             bars = self.score.length / self.project.beats_per_bar
@@ -2414,7 +2467,7 @@ class Main(QMainWindow):
             part = next((part for part in self.score.parts_at(beat) if part.section is s), None)
             local = float(beat - part.start) if part else -1
             r = self.score.result(t, s, part) if part else None
-            if r and not r.error and self.project.cell(t, s) == self.editor.toPlainText():
+            if r and not r.error and not r.rule and self.project.cell(t, s) == self.editor.toPlainText():
                 marks = [(a, b, h, x, y) for at, until, h, a, b, x, y in r.trace if at <= local < until and b > a]
         if marks == self.marks:
             return
@@ -2564,6 +2617,25 @@ class Main(QMainWindow):
     def paste_cell(self, track, section):
         if self.clipboard is not None:
             self.set_cell_code(track, section, self.clipboard)
+
+    def bake(self, what, track=None, section=None):
+        """Write what code generates here back out as plain code. One undo step; nothing changes if it cannot be exact."""
+        given = track is not None and section is not None       # from a cell's own menu
+        track, section = track or self.sel_track(), section or self.sel_section()
+        if what == "cell" and not (given or self.selection[0] == "cell" and track and section):
+            return self.announce("Select a cell to bake.", force=True)
+        if what == "track" and not track:
+            return self.announce("Select a track, or one of its cells, to bake.", force=True)
+        steps = len(self.undo_stack)
+        self.checkpoint()
+        try:
+            said = (bake.cell(self.score, track, section) if what == "cell" else
+                    bake.track(self.score, track) if what == "track" else bake.form(self.score))
+        except bake.Refused as e:
+            del self.undo_stack[steps:]
+            return self.announce(f"Not baked: {e}.", force=True)
+        self.changed(structure=True)
+        self.announce(said + ". Undo brings the code back.", force=True)
 
     def set_cell_code(self, track, section, code):
         self.checkpoint()

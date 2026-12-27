@@ -1,0 +1,91 @@
+{
+ "tempo": 112,
+ "beats_per_bar": 4,
+ "seed": 1,
+ "setup": "// Shared by every cell. Numbers are steps of D minor.\nscale(\\minor, root: D3)\n// What a playing of a section gets when the form passes it nothing.\nenergy = 0.5\nlift = 0\ndef root = seq(bar, 0, 5, 3, 4) + lift\n",
+ "form": "// One section, played many ways. Each playing is passed its own values, and the tracks' rules read them.\n// The echo track is made from the arp, whatever the arp plays.\n// The loop is played with more and more energy until the hat is busy enough, however long that takes.\ne = 0.1 | more: Loop(energy: e) | e = e + 0.3 | if(count(\\hat) < 45, { jump(more) }) | Break | Loop(energy: 1, lift: 2) | Loop(energy: 0.3, bars: 2) | @\n",
+ "tracks": [
+  {
+   "id": 4,
+   "name": "arp",
+   "instrument": "boustroTone",
+   "code": "soft = 1\n// The whole track again, a third up and quieter, once the form asks for enough.\nvoice(\\high, lift: lift + 2, soft: 0.5 * (energy > 0.5))\nset(step: 1/4, hold: 1/8, amp: (0.04 + 0.06 * energy) * soft)\n// A rule: every empty cell on this track plays it. The busier the form asks, the more of the lower row sounds.\n> | note(root)     | note(root + 2) | note(root + 4) | v\n^ | note(root + 7) | note(root + 4) | if(chance(energy * 100), { note(root + 9) }, { rest(1/4) }) | <\n",
+   "gain": 0.7,
+   "mute": false,
+   "solo": false
+  },
+  {
+   "id": 5,
+   "name": "bass",
+   "instrument": "fmBass",
+   "code": "set(amp: 0.25, step: 1/2)\ntranspose(-12, { note(root) }) | if(energy > 0.4, { transpose(-12, { note(root + 7) }) }, { rest(1/2) }) | rest(1/2)\n",
+   "gain": 0.8,
+   "mute": false,
+   "solo": false
+  },
+  {
+   "id": 6,
+   "name": "kick",
+   "instrument": "kick808",
+   "code": "// silent when the form asks for very little; a double stroke at the end of the bar when it asks for a lot\nif(energy < 0.3, { rest(1) }, { note(step: 1, hits: 1 + (energy > 0.8) * (beat % 4 == 3)) })\n",
+   "gain": 0.5,
+   "mute": false,
+   "solo": false
+  },
+  {
+   "id": 7,
+   "name": "hat",
+   "instrument": "hihat1",
+   "code": "if(chance(20 + 70 * energy), { note(step: 1/4, amp: 0.1) }, { rest(1/4) })\n",
+   "gain": 0.5,
+   "mute": false,
+   "solo": false
+  },
+  {
+   "id": 8,
+   "name": "snare",
+   "instrument": "snareOto309",
+   "code": "rest(1) | if(energy > 0.4, { note(step: 1) }, { rest(1) })\n",
+   "gain": 0.5,
+   "mute": false,
+   "solo": false
+  },
+  {
+   "id": 9,
+   "name": "echo",
+   "instrument": "boustroTone",
+   "code": "set(amp: 0.03)\n// A rule made from another track: the arp, an octave up and a beat and a half late.\nplay(from(\\arp).rotate(3/2).transpose(12))\n",
+   "gain": 0.6,
+   "mute": false,
+   "solo": false
+  }
+ ],
+ "sections": [
+  {
+   "id": 1,
+   "name": "Loop",
+   "bars": 4,
+   "code": ""
+  },
+  {
+   "id": 3,
+   "name": "Break",
+   "bars": 2,
+   "code": ""
+  }
+ ],
+ "cells": [
+  {
+   "track": 6,
+   "section": 3,
+   "code": "// written here, so the rule does not play: a comment alone keeps the cell silent\n"
+  },
+  {
+   "track": 8,
+   "section": 3,
+   "code": "// an exception to the rule: the hat's rhythm, on the snare\nplay(from(\\hat))\n"
+  }
+ ],
+ "next_id": 10,
+ "version": 2
+}

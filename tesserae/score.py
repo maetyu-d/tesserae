@@ -1,6 +1,7 @@
 """Turn the project into timed notes: the form says which sections play when, the cells say what."""
 
 import bisect
+import contextlib
 import dataclasses
 import math
 from dataclasses import dataclass
@@ -21,13 +22,31 @@ class Part:
     only: tuple = None         # track names, or None for all
     mute: tuple = None
     transpose: int = 0
+    given: tuple = ()          # (name, value) pairs the form passed, for the section's cells to read
+
+    @property
+    def key(self):
+        return tuple((name, lang.frozen(v)) for name, v in self.given)
 
     @property
     def end(self):
         return self.start + self.beats
 
     def plays(self, track):
-        return (self.only is None or track.name in self.only) and not (self.mute and track.name in self.mute)
+        """Whether a track, or a voice of one, sounds. A voice goes by its own name or its track's."""
+        names = {track.name} | ({track.parent.name} if isinstance(track, Voice) else set())
+        return (self.only is None or bool(names & set(self.only))) and not (self.mute and names & set(self.mute))
+
+
+@dataclass(frozen=True, eq=False)
+class Voice:
+    """A track played again with other values: the same code, cells, sound and channel."""
+    id: str
+    name: str
+    parent: object
+
+    instrument = property(lambda self: self.parent.instrument)
+    code = property(lambda self: self.parent.code)
 
 
 class TempoMap:
@@ -93,9 +112,12 @@ class Score:
     def __init__(self, project, library):
         self.project, self.library = project, library
         self.cache = {}
+        self.held = None           # the stamp, while one piece of work is under way
+        self.reading = []        # the cells being worked out now, outermost first
         self.form = None           # (key, parts, result)
         self.tempo = None          # (key, TempoMap)
         self.asked = {}            # section id -> (key, the tempo its code asks for)
+        self.made = {}             # track id -> (key, its voices)
 
     # -- the form ------------------------------------------------------------------
     def section_names(self):
@@ -109,28 +131,87 @@ class Score:
     def run_form(self):
         p = self.project
         key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars) for s in p.sections))
-        if self.form and self.form[0] == key:
+        if self.form and self.form[0] == key and (self.form[3] is None or self.form[3] == self.stamp()):
             return self.form
         parts, res, beat = [], lang.Result(), Fraction(0)
         if p.form.strip():
             names = self.section_names()
+
+            def played(plays, want=None):
+                """The plays as parts, in order of time; with `want`, also the part made from that one."""
+                found, seen, wanted = [], {}, None
+                for i, (start, name, length, only, mute, semitones, passed) in sorted(enumerate(plays), key=lambda x: x[1][0]):
+                    if length > 0:
+                        found.append(Part(start, length, names[name], seen.get(name, 0), only, mute, semitones,
+                                          tuple(sorted(passed.items()))))
+                        seen[name] = seen.get(name, 0) + 1
+                        if i == want:
+                            wanted = found[-1]
+                return found if want is None else (found, wanted)
+
+            def read(kind, name, extra):
+                """count( ) in the form: the notes in the section a playhead has just played."""
+                index, out = extra
+                # The song as far as the form has got stands in for the whole, so cells can be worked out.
+                so_far, part = played(out.plays, index)
+                self.form, self.tempo = (key, so_far, out, None), None
+                if part is None:
+                    return 0
+                who = [t for t in self.players() if (part.plays(t) if name is None else t.name == name)]
+                if name is not None and not who:
+                    raise lang.Problem(f"there is no track called {name}")
+                return sum(len(self.result(t, part.section, part).events) for t in who)
+
             ctx = lang.Context(length=FORM_BARS * p.beats_per_bar, beats_per_bar=p.beats_per_bar, tempo=p.tempo,
-                               seed=p.seed, key="form", sections={n: p.section_beats(s) for n, s in names.items()})
-            res = lang.run([("setup", p.setup), ("form", p.form)], ctx)
-            if res.error and res.error.source != "form":
-                res = lang.run([("setup", ""), ("form", p.form)], ctx)      # setup's mistakes are shown on the cells
-            seen = {}
-            for start, name, length, only, mute, semitones in sorted(res.plays, key=lambda x: x[0]):
-                if length > 0:
-                    parts.append(Part(start, length, names[name], seen.get(name, 0), only, mute, semitones))
-                    seen[name] = seen.get(name, 0) + 1
+                               seed=p.seed, key="form", sections={n: p.section_beats(s) for n, s in names.items()}, read=read)
+            before = self.form
+            try:
+                res = lang.run([("setup", p.setup), ("form", p.form)], ctx)
+                if res.error and res.error.source != "form":
+                    res = lang.run([("setup", ""), ("form", p.form)], ctx)      # setup's mistakes are shown on the cells
+            finally:
+                self.form, self.tempo = before, None
+            parts = played(res.plays)
         if not parts or res.error:      # no form, or a broken one: left to right
             parts = []
             for s in p.sections:
                 parts.append(Part(beat, Fraction(p.section_beats(s)), s))
                 beat += p.section_beats(s)
-        self.form = (key, parts, res)
+        # A form that counts notes depends on every cell, not only on its own code.
+        self.form = (key, parts, res, None)
+        if res.reads:
+            self.form = (key, parts, res, self.stamp())
         return self.form
+
+    # -- voices --------------------------------------------------------------------
+    def voices(self, track):
+        """The voices a track's voice( ) lines make, in order."""
+        p = self.project
+        if "voice" not in track.code:
+            return []
+        taken = frozenset(t.name for t in p.tracks if t is not track)
+        key = (p.setup, track.code, track.name, taken, p.seed, p.beats_per_bar, p.tempo)
+        hit = self.made.get(track.id)
+        if not hit or hit[0] != key:
+            ctx = lang.Context(length=1, beats_per_bar=p.beats_per_bar, tempo=p.tempo, seed=p.seed, track_name=track.name, taken=taken)
+            res = lang.run([("setup", p.setup), ("track " + track.name, track.code), ("cell", "")], ctx, header_only=True)
+            found = [] if res.error else [Voice(f"{track.id}:{name}", name, track) for name, _ in res.voices]
+            hit = self.made[track.id] = (key, found)
+        return hit[1]
+
+    def voiced(self, track, section, part=None):
+        """What a track's voices add to a cell: (their notes, the first mistake among them, their names)."""
+        events, error, names = [], None, []
+        for v in self.voices(track):
+            r = self.result(v, section, part)
+            events += r.events
+            error = error or r.error
+            names.append(v.name)
+        return events, error, names
+
+    def players(self):
+        """Every track, each followed by its voices."""
+        return [who for t in self.project.tracks for who in (t, *self.voices(t))]
 
     @property
     def parts(self):
@@ -170,7 +251,7 @@ class Score:
         p = self.project
         key = (self.run_form()[0], tuple(s.code for s in p.sections))
         if not self.tempo or self.tempo[0] != key:
-            _, parts, res = self.run_form()
+            _, parts, res, _ = self.run_form()
             changes = [] if res.error else [(float(at), bpm, float(glide)) for at, bpm, glide in res.tempos]
             for part in parts:
                 asked = self.section_tempo(part.section)
@@ -187,36 +268,114 @@ class Score:
 
     def result(self, track, section, part=None):
         """The evaluated cell: notes, or the error that stopped it. A part gives its own length and visit."""
+        with self.steady():
+            return self.work_out(track, section, part)
+
+    def work_out(self, voice, section, part):
         p = self.project
+        track = voice.parent if isinstance(voice, Voice) else voice     # a voice is its track with other values
         code = p.cell(track, section)
-        if not code.strip():
+        if not code.strip() and not lang.has_rule(track.code):
             return lang.Result()
         inst = self.library.get(track.instrument)
         length = part.beats if part else p.section_beats(section)
         visit = part.visit if part else 0
         first = part or self.first(section)
+        given = first.given if first else ()        # with no part named, the section's first playing
         tempo = self.tempo_map.bpm(first.start) if first else p.tempo      # the song's tempo as the cell starts
         ti, si = p.tracks.index(track), p.sections.index(section)
         key = (p.setup, section.code, track.code, code, p.beats_per_bar,
                tempo, p.seed, ti, si, track.name, section.name, track.instrument)
-        slot = (track.id, section.id, length, visit, tempo)
+        slot = self.slot(voice, section, part)
         hit = self.cache.get(slot)
-        if hit and hit[0] == key:
+        if hit and hit[0] == key and (hit[2] is None or hit[2] == self.stamp()):
             return hit[1]
         if len(self.cache) > 6000:
             self.cache.clear()
+        me = (voice.id, section.id, visit)
+        others = frozenset(t.name for t in p.tracks if t is not track)
         if inst is None:
             res = lang.Result(error=lang.CellError(f"instrument '{track.instrument}' is not in the library", "track " + track.name))
         else:
             ctx = lang.Context(length=length, beats_per_bar=p.beats_per_bar, tempo=tempo,
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
-                               seed=p.seed, key=f"{track.id}/{section.id}", pitched=inst.pitched, gated=inst.gated, params=inst.params)
-            res = lang.run(self.sources(track, section), ctx)
+                               seed=p.seed, key=f"{track.id}/{section.id}", pitched=inst.pitched, gated=inst.gated, params=inst.params,
+                               given=dict(given), read=self.reader(voice, section, part), taken=others,
+                               voice=voice.name if voice is not track else None)
+            self.reading.append(me)
+            try:
+                res = lang.run(self.sources(track, section), ctx)
+            finally:
+                self.reading.pop()
         if res.error and hit and (hit[1].events or hit[1].gains):
             # Keep playing the last version that worked while this one is being fixed.
             res.events, res.gains, res.stale = hit[1].events, hit[1].gains, True
-        self.cache[slot] = (key, res)
+        # A cell that reads others depends on the whole project, not only on its own code.
+        self.cache[slot] = (key, res, self.stamp() if res.reads else None)
         return res
+
+    def known(self, track, section, part):
+        hit = self.cache.get(self.slot(track, section, part))
+        return bool(hit) and (hit[2] is None or hit[2] == self.stamp())
+
+    def slot(self, track, section, part):
+        first = part or self.first(section)
+        tempo = self.tempo_map.bpm(first.start) if first else self.project.tempo
+        return (track.id, section.id, part.beats if part else self.project.section_beats(section),
+                part.visit if part else 0, tempo, first.key if first else ())
+
+    def stamp(self):
+        """A number that changes whenever anything a cell could read does."""
+        if self.held is None:
+            return self.fresh_stamp()
+        if self.held[0] is None:
+            self.held[0] = self.fresh_stamp()
+        return self.held[0]
+
+    @contextlib.contextmanager
+    def steady(self):
+        """Work the stamp out once for everything done inside: nothing is edited meanwhile."""
+        if self.held is not None:
+            yield
+            return
+        self.held = [None]
+        try:
+            yield
+        finally:
+            self.held = None
+
+    def fresh_stamp(self):
+        p = self.project
+        return hash((p.form, p.setup, p.tempo, p.seed, p.beats_per_bar, tuple(sorted(p.cells.items())),
+                     tuple((t.id, t.name, t.code, t.instrument) for t in p.tracks),
+                     tuple((s.id, s.name, s.code, s.bars) for s in p.sections)))
+
+    def reader(self, track, section, part):
+        """What a cell uses to read other cells: the same section played by another track, or itself the time before."""
+        def read(kind, name, extra=None):
+            if kind == "last":
+                if part is None or part.visit == 0:
+                    return None
+                # Back to the nearest one already worked out, then forward, so no chain gets deep.
+                earlier = sorted((q for q in self.parts if q.section is section and q.visit < part.visit), key=lambda q: -q.visit)
+                todo = []
+                for q in earlier:
+                    todo.append(q)
+                    if self.known(track, section, q):
+                        break
+                found = None
+                for q in reversed(todo):
+                    found = self.result(track, section, q)
+                return found
+            other = next((t for t in self.players() if t.name == name), None)
+            if other is None:
+                raise lang.Problem(f"there is no track called {name}")
+            if other is track:
+                raise lang.Problem(f"{name} reads itself; last is what it played the time before")
+            if (other.id, section.id, part.visit if part else 0) in self.reading:
+                raise lang.Problem(f"{track.name} and {name} read each other, so neither can go first")
+            return self.result(other, section, part)
+        return read
 
     def header_error(self, label):
         """The first error that comes from setup, a section's or a track's code."""
@@ -279,16 +438,21 @@ class Score:
     def between(self, start, end):
         """Notes starting in [start, end) beats: (beat, track, event), in order."""
         found = []
+        with self.steady():
+            self.gather(found, start, end)
+        found.sort(key=lambda x: x[0])
+        return found
+
+    def gather(self, found, start, end):
         for part in self.parts:
             if part.start < end and part.end > start:
                 at = float(part.start)
-                for track in self.project.tracks:
-                    if not part.plays(track):
+                for who in self.players():
+                    if not part.plays(who):
                         continue
-                    for e in self.result(track, part.section, part).events:
+                    track = getattr(who, "parent", who)        # a voice sounds on its track's channel
+                    for e in self.result(who, part.section, part).events:
                         if start <= at + e.beat < end:
                             if part.transpose and e.pitch is not None:
                                 e = dataclasses.replace(e, pitch=max(0, min(127, e.pitch + part.transpose)))
                             found.append((at + e.beat, track, e))
-        found.sort(key=lambda x: x[0])
-        return found

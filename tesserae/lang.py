@@ -6,6 +6,8 @@ the beginning of its section and circulate until the section ends.
 """
 
 import difflib
+import dataclasses
+import functools
 import heapq
 import math
 import random
@@ -19,6 +21,7 @@ MAX_IDLE = 4096          # instructions in a row that take no time
 MAX_DEPTH = 80
 MAX_FLOWS = 32
 MAX_HEADS = 32
+MAX_VOICES = 8
 MAX_PLAYS = 512          # sections one form may play
 
 SCALES = {
@@ -69,7 +72,12 @@ class Result:
     error: object = None   # CellError
     stale: bool = False    # events are from the last version that worked
     gains: list = field(default_factory=list)   # (beat, target dB, beats to get there)
-    plays: list = field(default_factory=list)   # a form's sections: (beat, name, beats, only, mute, semitones)
+    # A form's sections: (beat, name, beats, only, mute, semitones, {name: value passed to its cells}).
+    plays: list = field(default_factory=list)
+    rule: bool = False                          # the cell was empty, and its track's rule played
+    reads: list = field(default_factory=list)   # what it read: track names, and "last"
+    beats: object = 0                           # how long the cell ran for, in the song's beats
+    voices: list = field(default_factory=list)  # a track's voice( ) lines: (name, {name: value})
     tempos: list = field(default_factory=list)  # a form's tempo changes: (beat, bpm, beats to get there)
     section_tempo: tuple = None                 # (bpm, beats to get there) asked for by a section's code
     rate: object = 1                            # this cell's own tempo, as a multiple of the song's
@@ -93,6 +101,12 @@ class Context:
     params: dict = None        # the instrument's controls, or None to accept any
     visit: int = 0             # how many times the form has played this section before
     sections: dict = None      # for the form: the sections it can play, name -> beats
+    given: dict = None         # values the form passed to this playing of the section
+    # read("from", track name) or read("last", None) gives that cell's Result, or None.
+    # In the form, read("count", track name or None, (which play, the result so far)) gives a number.
+    read: object = None
+    taken: frozenset = None    # names a voice cannot take: the other tracks'
+    voice: str = None          # when this is a voice of the track: its name
 
 
 # -- values ---------------------------------------------------------------------
@@ -598,14 +612,15 @@ class Head:
         self.deadline, self.flows = None, []
         self.rng = random.Random(f"{seed}/{ident}")
         self.slot = EMPTY
+        self.played = None      # in the form: which of the plays this playhead made last
 
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
-                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo"}
+                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice"}
 VALUES = {"visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
-RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk"}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "from", "last", "count"}
 
 
 def function(name, low, high=None):
@@ -797,6 +812,7 @@ class Machine:
         self.seed = f"{ctx.seed}/{ctx.key or (ctx.track, ctx.section)}"
         self.length = Fraction(ctx.length)
         self.tempo_now = ctx.tempo
+        self.fixed = set()
         self.heads = []
         for i, (x, y, d, line) in enumerate(program.heads or [(0, 0, RIGHT, None)]):
             if self.grid and not (x < self.width and y < self.height):
@@ -806,8 +822,13 @@ class Machine:
     # -- the run ------------------------------------------------------------------
     def run(self):
         queue = self.queue
+        given = self.ctx.given or {}
         for h in list(self.heads):
+            h.vars.update(given)
+            self.fixed = set(given)         # names whose starting values have been replaced
             for slot in self.header:
+                if slot.instruction[0] == "assign" and slot.instruction[1] in self.fixed:
+                    continue                # the form's value stands in for this default
                 self.enter(h, slot)
                 for _ in self.perform(slot.instruction, h, {}):
                     pass
@@ -818,6 +839,7 @@ class Machine:
             if next(journey, None) is not None and h.time < self.length:
                 heapq.heappush(queue, (h.time, ident, h, journey))
         rate = self.out.rate
+        self.out.beats = Fraction(self.ctx.length)
         if rate != 1:       # the cell ran at its own tempo: put its times back on the song's beats
             for e in self.out.events:
                 e.beat, e.hold = e.beat / rate, e.hold / rate
@@ -1075,7 +1097,11 @@ class Machine:
 
     def do_section(self, h, env, name, args, named):
         """In the form: play a section from here, for its length or for `bars`."""
-        got = self.only(h, env, args, named, ["bars", "only", "mute", "transpose"])
+        got, passed = self.take(h, env, args, named, ["bars", "only", "mute", "transpose"])
+        for key, v in passed.items():       # anything else is a value for the section's cells to read
+            if key in RESERVED or key in FUNCTIONS or key in self.defs or key in self.ctx.sections or note_name(key):
+                raise Problem(f"'{key}' already means something; pass the value under another name")
+            frozen(v, key)
         length = Fraction(self.ctx.sections[name])
         if "bars" in got:
             length = beats(got["bars"], "a section") * self.ctx.beats_per_bar
@@ -1090,7 +1116,8 @@ class Machine:
         if len(self.out.plays) >= MAX_PLAYS:
             raise Problem(f"the form plays more than {MAX_PLAYS} sections")
         length = min(length, self.length - h.time)
-        self.out.plays.append((h.time, name, length, tracks("only"), tracks("mute"), semitones))
+        self.out.plays.append((h.time, name, length, tracks("only"), tracks("mute"), semitones, passed))
+        h.played = len(self.out.plays) - 1
         h.notes += 1
         yield from self.pass_time(h, length)
 
@@ -1132,6 +1159,32 @@ class Machine:
         return
         yield
 
+    def do_voice(self, h, env, args, named):
+        """In a track's code: play the whole track again as another voice, with these values passed to it."""
+        got, passed = self.take(h, env, args, named, ["name"], 1)
+        name = got["name"]
+        if not self.where[0].startswith("track "):
+            raise Problem("voice( ) belongs in a track's code: it plays the whole track again with other values")
+        if not isinstance(name, Symbol):
+            raise Problem("voice needs a name for the voice, as in voice(\\high, lift: 7)")
+        for key, v in passed.items():
+            if key in RESERVED or key in FUNCTIONS or key in self.defs or note_name(key):
+                raise Problem(f"'{key}' already means something; pass the value under another name")
+            frozen(v, key)
+        if h.id == 0:           # every playhead runs the track's code; the voices are listed once
+            if name in (self.ctx.taken or ()) or self.where[0] == "track " + name:
+                raise Problem(f"there is already a track called {name}")
+            if any(name == n for n, _ in self.out.voices):
+                raise Problem(f"there are two voices called {name}")
+            if len(self.out.voices) >= MAX_VOICES:
+                raise Problem(f"a track can have {MAX_VOICES} voices")
+            self.out.voices.append((str(name), passed))
+        if name == self.ctx.voice:      # this is that voice: its values take over from here on
+            h.vars.update(passed)
+            self.fixed |= set(passed)
+        return
+        yield
+
     def do_turn(self, h, env, args, named):
         h.d = direction(self.only(h, env, args, named, ["direction"], 1)["direction"], h.d)
         return
@@ -1148,6 +1201,7 @@ class Machine:
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
+        child.played = h.played
         self.heads.append(child)
         heapq.heappush(self.queue, (child.time, child.id, child, self.travel(child)))
         return
@@ -1263,6 +1317,29 @@ class Machine:
             h.notes += 1
         yield from self.pass_time(h, total)
 
+    def heard(self, kind, name):
+        """What another track plays in this section, or what this cell played the time before, as a phrase."""
+        if self.ctx.sections is not None:
+            raise Problem("the form plays sections; from( ) and last read notes, so they belong in cells and rules")
+        label = name or "last"
+        if label not in self.out.reads:
+            self.out.reads.append(label)
+        res = self.ctx.read(kind, name) if self.ctx.read else None
+        rate = self.out.rate                # this cell's own beats for each of the song's
+        notes = []
+        if res is not None:
+            if res.error and not res.events:
+                again = "read each other" in res.error.message or "reads itself" in res.error.message
+                raise Problem(res.error.message if again else
+                              f"{name or 'the time before'} has a mistake, so there is nothing to read")
+            for e in res.events:
+                beat = Fraction(e.beat).limit_denominator(1920) * rate
+                hold = max(Fraction(e.hold).limit_denominator(1920) * rate, Fraction(1, 64))
+                degree = Pitch(e.pitch) if e.pitch is not None else 0       # a sound without pitch reads as the root
+                notes.append({"beat": beat, "degree": degree, "step": hold, "hold": hold, "hits": 1, "semitones": 0, "controls": {}})
+        length = Fraction(res.beats) * rate if res is not None and res.beats else self.length
+        return Phrase([n for n in notes if n["beat"] < length], length, Fraction(1, 4))
+
     def make_note(self, h, beat, degree, step, named):
         named = {k: v for k, v in named.items() if not isinstance(v, Blank)}
         _, hold, hits = self.timing(h, {**named, "step": step})
@@ -1335,8 +1412,12 @@ class Machine:
                     new["hits"] = old["hits"] if "hits" not in own else new["hits"]
                     notes.remove(old)
                 notes.append(new)
+        elif name == "rotate" and len(args) == 1:
+            by = Fraction(number(args[0], "rotate")).limit_denominator(1920)
+            for n in notes:
+                n["beat"] = (n["beat"] + by) % phrase.length
         else:
-            raise Problem("a phrase has transpose(12), mirror(), with([beat, pitch]) and without(beat)")
+            raise Problem("a phrase has transpose(12), mirror(), rotate(1), with([beat, pitch]) and without(beat)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
 
@@ -1444,6 +1525,8 @@ class Machine:
         name = node[1]
         if name in env:
             return env[name]
+        if name == "last":
+            return self.heard("last", None)
         if name in VALUES:
             return self.given(name, h)
         if name in h.vars:
@@ -1483,6 +1566,25 @@ class Machine:
         if name == "cell":
             got = self.only(h, env, args, named, ["x", "y"], 2)
             return self.inside(whole(got["x"], "cell"), whole(got["y"], "cell"))
+        if name == "from":
+            got = self.only(h, env, args, named, ["track"], 1)
+            if not isinstance(got["track"], Symbol):
+                raise Problem("from needs a track's name, as in from(\\bass)")
+            return self.heard("from", str(got["track"]))
+        if name == "count":
+            got = self.only(h, env, args, named, ["track"])
+            who = got.get("track")
+            if who is not None and not isinstance(who, Symbol):
+                raise Problem("count takes a track's name, as in count(\\arp)")
+            if self.ctx.sections is None:       # in a cell: how many notes that track plays here
+                if who is None:
+                    raise Problem("in a cell, count needs a track's name, as in count(\\arp)")
+                return len(self.heard("from", str(who)).notes)
+            if "count" not in self.out.reads:
+                self.out.reads.append("count")
+            if h.played is None or not self.ctx.read:
+                return 0                        # nothing played yet
+            return self.ctx.read("count", None if who is None else str(who), (h.played, self.out))
         if name == "steps":
             return self.make_steps(h, env, args, named)
         if name == "phrase":
@@ -1532,7 +1634,7 @@ class Machine:
 
     def unknown(self, name, h):
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
-            | {"cell", "steps", "phrase", "walk"}
+            | {"cell", "steps", "phrase", "walk", "from", "last", "count"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
         return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
 
@@ -1563,39 +1665,114 @@ class Machine:
         raise Problem(f"{describe(v)} has no {name}( ) to use here")
 
 
-def run(sources, ctx):
-    """Evaluate [(label, code), ...]; the last one is the cell. Returns a Result."""
+def frozen(v, name="a value"):
+    """A passed value as something that can be compared: numbers, note names, \\names and lists of them."""
+    if isinstance(v, bool) or isinstance(v, (int, float, Fraction)):
+        return v
+    if isinstance(v, Pitch):
+        return ("pitch", v.value)
+    if isinstance(v, Symbol):
+        return ("name", str(v))
+    if isinstance(v, list):
+        return tuple(frozen(i, name) for i in v)
+    raise Problem(f"{name}: a section can be passed numbers, note names, \\names and lists of them")
+
+
+def shown(v):
+    """A passed value in a few characters, for labels."""
+    if isinstance(v, Pitch):
+        return ["C", "Cs", "D", "Ds", "E", "F", "Fs", "G", "Gs", "A", "As", "B"][int(v.value) % 12] + str(int(v.value) // 12 - 1)
+    if isinstance(v, Symbol):
+        return "\\" + str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(shown(i) for i in v) + "]"
+    if isinstance(v, Fraction) and Fraction(f"{float(v):g}") != v:
+        return f"{v.numerator}/{v.denominator}"         # a third stays a third
+    return f"{float(v):g}"
+
+
+def prepares(slot):
+    ins = slot.instruction
+    return (not ins or ins[0] == "assign"
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice"))
+
+
+def split_rule(prog, label):
+    """A track's code as (the slots that prepare, its rule or None). The rule is the grid that starts
+    at the first line that plays or steers; a cell left empty on that track plays it."""
+    start = next((y for y, row in enumerate(prog.rows) if not all(prepares(s) for s in row)), None)
+    header = [s for row in prog.rows[:start] for s in row if s.instruction]
+    if start is None:
+        if prog.heads or prog.places:
+            raise CellError("playheads and place names belong with notes: in a cell, or in a track's rule", label)
+        return header, None
+    places = {}
+    for name, (x, y) in prog.places.items():
+        if y < start:
+            raise CellError(f"'{name}:' names a place, so it belongs on the rule's rows, below the lines that prepare", label)
+        places[name] = (x, y - start)
+    rows = [[dataclasses.replace(s, y=s.y - start) if s.y is not None else s for s in row] for row in prog.rows[start:]]
+    return header, Program(rows=rows, heads=prog.heads, places=places)
+
+
+@functools.lru_cache(maxsize=512)
+def has_rule(code):
+    """Whether a track's code holds a rule. Code that cannot be read counts, so its mistake is shown."""
+    if not code.strip():
+        return False
+    try:
+        return split_rule(read(code, "track"), "track")[1] is not None
+    except (CellError, Problem):
+        return True
+
+
+def run(sources, ctx, header_only=False):
+    """Evaluate [(label, code), ...]; the last one is the cell. Returns a Result.
+    header_only runs just the code before the cell, for what it sets up.
+    A source labelled "track ..." may end in a rule, which plays when the cell is empty."""
     machine = None
 
     def where():
         spot = machine.spot if machine else None
         cell = (spot.x, spot.y) if spot and spot.source == sources[-1][0] and spot.x is not None else None
         return (*(machine.where if machine else ("cell", None)), cell)
+
+    def failed(error):          # what it read still matters: mending that cell may mend this one
+        return Result(error=error, reads=list(machine.out.reads) if machine else [])
     try:
-        defs, header = {}, []
+        defs, header, rule = {}, [], None
         for label, code in sources[:-1]:
             prog = read(code, label)
+            defs.update(prog.defs)
+            if label.startswith("track "):
+                slots, rule = split_rule(prog, label)
+                header += slots
+                continue
             if prog.heads or prog.places:
                 raise CellError("playheads and place names belong in cells", label)
-            defs.update(prog.defs)
             for slot in (s for row in prog.rows for s in row if s.instruction):
-                ins = slot.instruction
-                if not (ins[0] == "assign" or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo")):
-                    raise CellError("shared code can only prepare: def lines, set( ), scale( ), gain( ), tempo( ) and name = value. "
-                                    "Put notes and turns in cells", label, slot.line)
+                if not prepares(slot):
+                    raise CellError("this code can only prepare: def lines, set( ), scale( ), gain( ), tempo( ) and name = value. "
+                                    "Put notes and turns in cells, or in a track's code as its rule", label, slot.line)
                 header.append(slot)
         cell = read(sources[-1][1], sources[-1][0])
+        ruled = rule is not None and not sources[-1][1].strip() and not header_only
+        if header_only:
+            cell = Program()
+        if ruled:
+            cell = rule
         defs.update(cell.defs)
         for name in cell.places:
             if name in defs:
                 raise CellError(f"'{name}' names both a place and a def", "cell")
         machine = Machine(ctx, header, cell, defs)
+        machine.out.rule = ruled
         return machine.run()
     except CellError as e:
-        return Result(error=e)
+        return failed(e)
     except Problem as e:
-        return Result(error=CellError(str(e), *where()))
+        return failed(CellError(str(e), *where()))
     except RecursionError:
-        return Result(error=CellError("this is nested too deeply; a def that uses itself, or flows inside flows?", *where()))
+        return failed(CellError("this is nested too deeply; a def that uses itself, or flows inside flows?", *where()))
     except Exception as e:      # a fault in tesserae itself should not take the window down
-        return Result(error=CellError(f"this cannot be worked out ({type(e).__name__}: {e})", *where()))
+        return failed(CellError(f"this cannot be worked out ({type(e).__name__}: {e})", *where()))
