@@ -114,6 +114,7 @@ class Score:
         self.cache = {}
         self.held = None           # the stamp, while one piece of work is under way
         self.reading = []        # the cells being worked out now, outermost first
+        self.log = None          # the cache slots filled while one track asks where another's playheads are
         self.form = None           # (key, parts, result)
         self.tempo = None          # (key, TempoMap)
         self.asked = {}            # section id -> (key, the tempo its code asks for)
@@ -314,7 +315,9 @@ class Score:
             # Keep playing the last version that worked while this one is being fixed.
             res.events, res.gains, res.stale = hit[1].events, hit[1].gains, True
         # A cell that reads others depends on the whole project, not only on its own code.
-        self.cache[slot] = (key, res, self.stamp() if res.reads else None)
+        self.cache[slot] = (key, res, self.stamp() if res.reads or res.hosts else None)
+        if self.log is not None:
+            self.log.append(slot)
         return res
 
     def known(self, track, section, part):
@@ -356,6 +359,25 @@ class Score:
     def reader(self, track, section, part):
         """What a cell uses to read other cells: the same section played by another track, or itself the time before."""
         def read(kind, name, extra=None):
+            if kind == "meet":          # where another track's own playheads stand, for one crossing its board
+                host = next((t for t in self.project.tracks if t.name == name), None)
+                tracks, me = self.project.tracks, track.parent if isinstance(track, Voice) else track
+                if host is None or (host.id, section.id, part.visit if part else 0) in self.reading:
+                    return None         # that track is waiting on this one, so it cannot be asked
+                if tracks.index(host) < tracks.index(me) and any("\\cross" in text for _, text in self.sources(host, section)):
+                    return None         # two tracks that both cross: the upper goes first, so the lower cannot ask it
+                outer, self.log = self.log, []
+                try:
+                    res = self.result(host, section, part)
+                finally:
+                    made, self.log = self.log, outer
+                if res.error and "read each other" in res.error.message:
+                    for slot in made:   # worked out too early, while this one was unfinished: forget it
+                        self.cache.pop(slot, None)
+                    return None
+                if outer is not None:
+                    outer.extend(made)
+                return res
             if kind == "last":
                 if part is None or part.visit == 0:
                     return None
@@ -376,7 +398,8 @@ class Score:
             if other is track:
                 raise lang.Problem(f"{name} reads itself; last is what it played the time before")
             if (other.id, section.id, part.visit if part else 0) in self.reading:
-                raise lang.Problem(f"{track.name} and {name} read each other, so neither can go first")
+                first, second = sorted((track.name, name))      # the same words whichever was worked out first
+                raise lang.Problem(f"{first} and {second} read each other, so neither can go first")
             return self.result(other, section, part)
         return read
 

@@ -270,6 +270,144 @@ class Crossing(unittest.TestCase):
         self.assertIn("without playing or resting", str(among(["edges(\\cross) | turn(\\down)", ""]).error))
 
 
+class Meetings(Heard):
+    """Two playheads on one cell at one moment."""
+    P = "pace(1)"
+
+    def test_two_that_land_together_both_find_each_other(self):
+        r = self.hear("head 0 0 >\nhead 4 0 <\n. | . | meet({ note(60) }, { note(50) }) | . | .", "60@2 60@2", length=3, track=self.P)
+        self.assertEqual(r.meetings, [(2.0, 0, None, 2, 0), (2.0, 1, None, 2, 0)])
+
+    def test_met_counts_the_others(self):
+        self.hear("head 0 0 >\nhead 2 0 <\nhead 1 1 ^\n. | note(60 + met) | .\n. | . | .", "62@1 62@1 62@1", length=2, track=self.P)
+        self.hear("head 0 0\nhead 0 0\nnote(60 + met)", "61@0 61@0", length=1, track=self.P)        # setting out from one cell
+
+    def test_alone_is_the_otherwise(self):
+        r = self.hear(". | meet({ note(60) }) | meet({ note(60) }, { note(40) })", "40@2", length=3, track=self.P)
+        self.assertEqual(r.meetings, [])
+
+    def test_two_that_swap_places_pass_without_meeting(self):
+        self.hear("head 0 0 >\nhead 3 0 <\nnote(60 + met) | note(60 + met) | note(60 + met) | note(60 + met)",
+                  "60@0 60@0 60@1 60@1 60@2 60@2 60@3 60@3", track=self.P)
+
+    def test_one_still_sounding_is_found_by_a_later_arrival(self):
+        r = self.hear("head 0 0 >\nhead 1 0 <\nnote(60 + met, step: 3) | rest(1)", "60@0 61@1", length=3)
+        self.assertEqual(r.meetings, [(1.0, 1, None, 0, 0)])        # the first was alone when it looked
+
+    def test_a_stopped_playhead_is_gone(self):
+        self.hear("head 1 0 >\nhead 0 0 >\n. | if(beat == 0, { stop() }, { note(60 + met) })", "60@1", length=2, track=self.P)
+
+    def test_a_fork_does_not_meet_its_parent(self):
+        self.hear("fork(\\down) | note(60 + met, step: 1)\nnote(70 + met, step: 1) | .", "60@0 70@0", length=1)
+
+    def test_inside_a_flow(self):
+        self.hear("head 0 0 >\nhead 0 1 >\nflow(cell(1, 1), beats: 2) | .\nrest(1) | note(60 + met, step: 2)", "60@0 61@1 61@2", length=3)
+
+    def test_meet_wants_instructions_in_braces(self):
+        self.fails("meet({ note(1) }, { note(2) }, { note(3) })", "write meet({ instruction }, { otherwise })")
+        self.fails("head 0 0\nhead 0 0\nmeet(note(60))", "put it in { }")
+        self.fails("met = 3 | note(met)", "met")                # the name is taken
+
+    def test_when_met_is_done_first_on_every_cell_with_company(self):
+        r = self.hear("head 0 0 >\nhead 4 0 <\nnote(60) | . | note(62) | . | .", "60@0 80@2 62@2 80@2 62@2",
+                      track=self.P + "\nwhenMet({ emit(80) })")
+        self.assertEqual(len(r.meetings), 2)
+        self.hear("head 0 0 >\nhead 4 0 <\nnote(60) | . | note(62) | . | .", "60@0 62@2 62@2",
+                  track=self.P + "\nwhenMet({ emit(80) })\nwhenMet()")                  # with nothing, turned off
+
+    def test_playheads_can_bounce_off_each_other(self):
+        self.hear("head 0 0 >\nhead 4 0 <\nnote(60) | . | . | . | note(64)", "60@0 64@0 60@4 64@4 64@5 60@5",
+                  track=self.P + "\nwhenMet({ turn(\\back) })", length=6)
+
+    def test_a_reaction_that_moves_both_is_done_once(self):
+        r = self.hear("head 0 0 >\nhead 2 0 <\n. | note(62) | . | a: note(90)", "90@1 90@1", length=2,
+                      track=self.P + "\nwhenMet({ jump(a) })")
+        self.assertEqual([m[1] for m in r.meetings], [0, 1])        # the second still found the first, though it had gone
+
+    def test_when_met_belongs_to_the_playhead_that_passes_it(self):
+        self.hear("head 0 0 >\nhead 0 1 >\nwhenMet({ emit(80) }) | . | turn(\\down)\n. | . | note(62)", "62@1 80@2 62@2 62@2",
+                  length=3, track=self.P)
+        self.hear("head 0 0 >\nhead 2 0 <\n. | . | .", "77@1 77@1", header=MIDI + "\npace(1)\nwhenMet({ note(77) })", length=2)
+
+    def test_when_met_takes_one_instruction(self):
+        self.fails("note(60)", "whenMet({ instruction })", track="whenMet({ emit(80) }, { emit(70) })")
+        self.fails("note(60)", "put it in { }", track="whenMet(note(61))")
+
+    def test_a_row_of_meets_in_a_tracks_code_is_its_rule(self):
+        self.hear("", "50@0", track="pace(1)\nmeet({ note(61) }, { note(50) }) | .", length=2)
+
+    def test_no_note_lands_on_the_end_after_a_second_playhead_changes_the_tempo(self):
+        r = go("head 0 0\nhead 0 1\nplay(steps([0, 2, 4, 5], step: 1/4), beats: 3)\ntempo(90) | note(1, step: 1)", header="", length=1)
+        self.assertIsNone(r.error, str(r.error))
+        self.assertTrue(r.events and all(e.beat < 1 for e in r.events), [e.beat for e in r.events])
+
+    def test_code_without_meetings_runs_as_before(self):
+        cell = "head 0 0 >\nhead 0 1 <\nnote(60) | note(62, step: 1/2) | .\nnote(70) | ? | rest(1/4)"
+        plain, looking = go(cell, length=8), go(cell + "\n// met", length=8)        # the word alone switches the two-step arrival on
+        self.assertIsNone(plain.error, str(plain.error))
+        self.assertEqual([(e.beat, e.pitch) for e in looking.events], [(e.beat, e.pitch) for e in plain.events])
+
+
+class AcrossTracks(unittest.TestCase):
+    """A playhead on another track's board meets the playheads that live there."""
+    def song(self, cells, codes=None, first=None):
+        p = Project.load(EXAMPLE)
+        p.setup = MIDI
+        for t in p.tracks[len(cells):]:
+            p.remove_track(t)
+        for i, t in enumerate(p.tracks):
+            t.name, t.code = f"t{i}", (codes or {}).get(i, "")
+            for s in p.sections:
+                p.set_cell(t, s, cells[i] if s is p.sections[0] else "")
+        score = Score(p, instruments.scan())
+        for i in first or ():
+            score.result(p.tracks[i], p.sections[0])
+        return p, score
+
+    def heard(self, score, p, i):
+        r = score.result(p.tracks[i], p.sections[0])
+        self.assertIsNone(r.error, str(r.error))
+        return " ".join(f"{e.pitch}@{e.beat:g}" for e in r.events if e.beat < 4)
+
+    ROVER = {1: "pace(1)\nedges(\\cross)"}
+
+    def test_a_visitor_meets_the_one_that_lives_there(self):
+        p, score = self.song(["note(60 + met, step: 2) | .", "turn(\\up) | ."], self.ROVER)
+        self.assertEqual(self.heard(score, p, 0), "60@0 60@2")              # at home it never notices the visitor
+        self.assertEqual(self.heard(score, p, 1), "61@0 61@2")              # on t0's board, on the cell where t0 is sounding
+        r = score.result(p.tracks[1], p.sections[0])
+        self.assertEqual((r.meetings[0], r.hosts), ((0.0, 0, "t0", 0, 0), ["t0"]))
+
+    def test_when_met_follows_the_visitor_onto_other_boards(self):
+        p, score = self.song(["note(60, step: 2) | .", "turn(\\up) | ."], {1: self.ROVER[1] + "\nwhenMet({ emit(90) })"})
+        self.assertEqual(self.heard(score, p, 1), "90@0 60@0 90@2 60@2")
+
+    def test_a_change_on_the_other_board_is_followed(self):
+        p, score = self.song(["note(60 + met, step: 2) | .", "turn(\\up) | ."], {0: "pace(2)", **self.ROVER})
+        self.assertEqual(self.heard(score, p, 1), "61@0 60@2")              # t0's playhead has moved on by beat 2
+        p.set_cell(p.tracks[0], p.sections[0], "head 1 0\nnote(60 + met, step: 2) | .")
+        self.assertEqual(self.heard(score, p, 1), "60@0 61@2")              # now it sets out from the other cell
+
+    def test_the_order_of_working_out_does_not_matter(self):
+        # t2 reads the rover, and the rover crosses t2's board and looks for its playheads
+        cells = ["note(60 + met, step: 2) | .", "turn(\\up) | .", "play(from(\\t1))"]
+        seen = set()
+        for first in ([0, 1, 2], [1, 2, 0], [2, 1, 0], [2, 0, 1]):
+            p, score = self.song(cells, {1: self.ROVER[1] + "\nwhenMet({ emit(90) })"}, first)
+            seen.add(tuple(self.heard(score, p, i) for i in range(3)))
+        self.assertEqual(len(seen), 1, seen)
+        self.assertEqual(next(iter(seen))[1], "90@0 61@0 90@3 61@3")       # it met t0's playhead, and passed t2's cell by
+        self.assertEqual(next(iter(seen))[2].count("@"), 4)                 # and t2 hears all of that
+
+    def test_of_two_that_cross_the_upper_goes_first(self):
+        cells = ["note(60 + met, step: 4) | .", "turn(\\up) | ."]
+        seen = set()
+        for first in ([0, 1], [1, 0]):
+            p, score = self.song(cells, {0: "edges(\\cross)", **self.ROVER}, first)
+            seen.add((self.heard(score, p, 0), self.heard(score, p, 1)))
+        self.assertEqual(seen, {("60@0", "60@0")})          # t0 crosses too and comes first, so t1 does not ask after it
+
+
 class InTheSong(unittest.TestCase):
     def setUp(self):
         self.p = Project.load(EXAMPLE)
@@ -290,6 +428,19 @@ class InTheSong(unittest.TestCase):
         self.p.set_cell(self.p.tracks[1], self.drift, "note( | ")
         self.assertIn("cannot cross bass's board", str(self.score.result(self.rover, self.drift).error))
 
+    def test_the_rover_meets_the_playheads_it_lands_on(self):
+        for section, meetings, notes in ((self.drift, 9, 38), (self.p.sections[1], 7, 36)):
+            res = self.score.result(self.rover, section)
+            self.assertIsNone(res.error, str(res.error))
+            self.assertEqual((len(res.meetings), len(res.events)), (meetings, notes))
+            self.assertTrue(all(m[2] in ("bells", "bass", "kick", "hat") for m in res.meetings))
+
+    def test_when_met_in_the_setup_does_not_reach_the_form(self):
+        self.p.setup += "\nwhenMet({ stop() })\n"
+        self.p.form = "head 0 0\nhead 0 0\nDrift | @"           # two of the form's playheads set out together
+        self.assertIsNone(self.score.form_result.error)
+        self.assertEqual([q.section.name for q in self.score.parts], ["Drift", "Drift"])
+
     def test_shared_space_settings_do_not_reach_the_form(self):
         before = [(q.section.name, q.start) for q in self.score.parts]
         self.p.setup += "\npace(1/4)\nedges(\\bounce)\nlattice(1, 2)\n"
@@ -308,11 +459,11 @@ class InTheSong(unittest.TestCase):
 
     def test_baking_a_track_counts_its_crossing_cells(self):
         from tesserae import bake
-        before = [(e.beat, e.pitch) for e in self.score.result(self.rover, self.drift).events]
+        before = sorted((e.beat, e.pitch) for e in self.score.result(self.rover, self.drift).events)
         bake.track(self.score, self.rover)
         self.assertNotIn("head", self.p.cell(self.rover, self.drift))
         res = self.score.result(self.rover, self.drift)
-        self.assertEqual(([(e.beat, e.pitch) for e in res.events], res.visits), (before, []))
+        self.assertEqual((sorted((e.beat, e.pitch) for e in res.events), res.visits), (before, []))
 
     def test_a_track_that_does_not_cross_ignores_its_neighbours(self):
         kick = self.p.tracks[2]
@@ -427,6 +578,28 @@ class Window(unittest.TestCase):
         self.assertFalse(self.w.cells.grab().isNull())
         self.w.select(("cell", self.p.tracks[0].id, self.p.sections[0].id))
         self.assertEqual(self.w.cells.tints, {})
+
+    def test_meetings_are_counted_and_ringed(self):
+        self.w.set_cell_text("board")
+        rover, kick, drift = self.p.tracks[4], self.p.tracks[2], self.p.sections[0]
+        self.w.select(("cell", rover.id, drift.id))
+        self.assertIn(", 9 meetings", self.w.count.text())
+        ringed = set()
+        lit = self.w.grid.lit_cells(kick, drift, 1.8, ringed)              # the rover lands on the kick's playhead at 1.75
+        self.assertEqual(ringed, {(3, 0)})
+        self.assertIn((3, 0), lit)
+        ringed = set()
+        self.w.grid.lit_cells(kick, drift, 1.3, ringed)
+        self.assertEqual(ringed, set())
+        self.w.player = types.SimpleNamespace(position=1.8, playing=True)
+        self.assertFalse(self.w.grid.grab().isNull())
+        cell = "head 0 0 >\nhead 2 0 <\npace(1) | note() | pace(1)"
+        self.p.set_cell(kick, drift, cell)
+        self.w.select(("cell", kick.id, drift.id))
+        self.w.refresh()
+        self.w.show_playheads(1.5)
+        self.assertEqual((self.w.cells.met, set(self.w.cells.lit)), ({(1, 0)}, {(1, 0)}))
+        self.assertFalse(self.w.cells.grab().isNull())
 
     def test_a_visitor_follows_edits_to_the_board_it_crosses(self):
         self.w.set_cell_text("board")

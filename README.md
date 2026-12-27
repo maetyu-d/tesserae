@@ -90,6 +90,35 @@ note() | .      | .      | .      | note() | .
 
 Moving a `note()` to another cell changes both when it sounds and what it plays, and a second `head` line sends another playhead over the same board. `examples/boards.tesserae` is built this way.
 
+**Meetings.** Two playheads on the same cell at the same moment have met, and code can act on it:
+
+- **`meet({ note(tone + 7) })`** does its instruction only when another playhead is on this cell now. A second one is the otherwise: `meet({ note(72) }, { rest() })`.
+- **`met`** is how many others are here, for sums and questions: `note(60 + met)`, `if(met > 1, { stop() })`.
+- **`whenMet({ turn(\back) })`** is a standing answer. From then on the playhead does it first on every cell where it finds company, then does what the cell says. Like `pace` it belongs to the playhead and can go in a track's code or the setup; `whenMet()` turns it off. With `turn(\back)` playheads bounce off each other, and with `emit( )` a meeting adds a note without taking time.
+
+What counts as a meeting:
+
+- Two that land on a cell together both find each other. One that arrives while another is still sounding there finds it; the one already there looked when it arrived, and was alone.
+- Two that swap places pass without meeting, so on a row with an even number of cells two playheads walking towards each other never meet.
+- A playhead on another track's board (`edges(\cross)`) also meets the playheads that live there. They do not notice the visitor: each track is worked out on its own, and the visitor is the one that looks.
+- Two limits keep that from going round in circles. A track that reads the visitor (`from(\rover)`) is not asked where its playheads are, so the visitor meets nobody on its board. Of two tracks that both cross, the upper is worked out first, and the lower does not meet its playheads.
+- The setup's `whenMet` covers the tracks' cells but not the form.
+
+```text
+// in the track's code
+pace(1/4)
+whenMet({ turn(\back) })
+```
+
+```text
+// in a cell: two playheads walk towards each other, sound together in the middle and turn back
+head 0 0 >
+head 4 0 <
+note(0) | . | meet({ note(4) }) | . | note(2)
+```
+
+The status line counts a cell's meetings, and the board view and the cell grid ring a cell while two playheads are on it.
+
 ### The View menu
 
 - **Arrangement Cells Show** chooses what each cell of the arrangement shows: its board with its notes underneath, its code on a dark panel with its notes underneath (the default), its notes with a caption (the cell's first line, if it is a `//` comment), or its notes alone. The choice is remembered.

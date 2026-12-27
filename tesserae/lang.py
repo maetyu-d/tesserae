@@ -86,6 +86,9 @@ class Result:
     trace: list = field(default_factory=list)
     # Time spent on other tracks' boards: (beat, until, head, that track's name, column, row).
     visits: list = field(default_factory=list)
+    # Times a playhead found company on its cell: (beat, head, the board's track or None at home, column, row).
+    meetings: list = field(default_factory=list)
+    hosts: list = field(default_factory=list)   # tracks whose own playheads it looked for while on their boards
 
 
 @dataclass
@@ -648,14 +651,19 @@ class Head:
         self.lattice = None     # (steps a column, steps a row up): a bare note( ) plays the pitch of its place
         self.edges = "wrap"     # or "bounce", or "cross": over the top and bottom lie the neighbouring tracks' boards
         self.board = None       # which track's board it stands on; None is its own
-        self.met = set()        # boards whose track's starting values it has picked up
+        self.known = set()      # boards whose track's starting values it has picked up
+        self.reaction = None    # what it does first on any cell where it finds company: whenMet({ })
+        self.reacted = None     # the moment it last did, so that one moment brings one reaction
+        self.landed = (x, y, None, 0)   # the cell and moment it last stepped onto, even if it has since been moved on
+        self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
-                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges"}
+                "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet"}
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges"}
-VALUES = {"tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet"}
+MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
+VALUES = {"met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
 RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "from", "last", "count"}
@@ -852,6 +860,9 @@ class Machine:
         self.work = self.depth = 0
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
         self.paced = 0          # silent steps taken under a pace
+        self.meets = False      # whether the code looks for meetings (set by run)
+        self.residents = {}     # per board crossed: {(column, row): [(from, until, playhead)]} of the track that lives there
+        self.noted = set()
         self.where, self.spot = ("cell", None), None
         self.queue = []
         self.seed = f"{ctx.seed}/{ctx.key or (ctx.track, ctx.section)}"
@@ -878,24 +889,28 @@ class Machine:
                 for _ in self.perform(slot.instruction, h, {}):
                     pass
             if self.grid:
-                heapq.heappush(queue, (h.time, h.id, h, self.travel(h)))
+                heapq.heappush(queue, (h.time, 0, h.id, h, self.travel(h)))
         while queue:
-            _, ident, h, journey = heapq.heappop(queue)
+            _, _, ident, h, journey = heapq.heappop(queue)
             self.stand(h)
             if next(journey, None) is not None and h.time < self.length:
-                heapq.heappush(queue, (h.time, ident, h, journey))
+                heapq.heappush(queue, (h.time, h.phase, ident, h, journey))
         rate = self.out.rate
         self.out.beats = Fraction(self.ctx.length)
         if rate != 1:       # the cell ran at its own tempo: put its times back on the song's beats
             for e in self.out.events:
                 e.beat, e.hold = e.beat / rate, e.hold / rate
+            # A phrase another playhead had already begun may run past an end that the new tempo brought nearer.
+            self.out.events = [e for e in self.out.events if e.beat < self.out.beats]
             self.out.gains = [(at / float(rate), to, length / float(rate)) for at, to, length in self.out.gains]
             self.out.trace = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.trace]
             self.out.visits = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.visits]
+            self.out.meetings = [(a / float(rate), *rest) for a, *rest in self.out.meetings]
         self.out.events.sort(key=lambda e: e.beat)
         self.out.gains.sort(key=lambda g: g[0])
         self.out.trace.sort(key=lambda t: t[0])       # in order of time, so the moment's playheads can be found quickly
         self.out.visits.sort(key=lambda t: t[0])
+        self.out.meetings.sort(key=lambda t: t[0])
         return self.out
 
     def enter(self, h, slot):
@@ -903,7 +918,49 @@ class Machine:
 
     def travel(self, h):
         while not h.stopped:
+            before = h.time
             yield from self.visit(h)
+            if self.meets and h.time != before and not h.stopped:
+                yield from self.arrive(h)
+
+    def arrive(self, h):
+        """Where meetings matter, a playhead that has just stepped onto a cell waits for the others due at the
+        same moment to step onto theirs, so two that land together both find each other."""
+        h.phase, h.landed = 1, (h.x, h.y, h.board, h.time)
+        yield True
+        h.phase = 0
+
+    def company(self, h):
+        """How many other playheads are on this one's cell now: this cell's own, wherever they are, and on
+        another track's board the playheads that live there."""
+        x, y, board = h.x, h.y, h.board
+        here, n = (x, y, board, h.time), 0      # one that landed here this moment counts, though it may have gone on
+        for g in self.heads:                    # the place is compared before the moment: whole numbers are quick
+            if g is not h and (g.x == x and g.y == y and g.board == board and not g.stopped or g.landed == here):
+                n += 1
+        if h.board is not None:
+            at = float(h.time / self.out.rate)
+            n += len({who for start, until, who in self.living(h.board).get((h.x, h.y), ())
+                      if start - 1e-9 <= at < until - 1e-9})
+        if n and (h.id, h.time, h.board, h.x, h.y) not in self.noted:
+            self.noted.add((h.id, h.time, h.board, h.x, h.y))
+            self.out.meetings.append((float(h.time), h.id, self.ctx.boards[h.board][0] if h.board is not None else None, h.x, h.y))
+        return n
+
+    def living(self, index):
+        """Where the playheads of the track that owns a board stand through the section, by cell."""
+        if index not in self.residents:
+            name = self.ctx.boards[index][0]
+            # None when that track is itself waiting on this one (it reads it): then nobody is met there.
+            res = self.ctx.read("meet", name) if self.ctx.read else None
+            if name not in self.out.hosts:
+                self.out.hosts.append(name)
+            cells = {}
+            for start, until, who, _, _, x, y in (res.trace if res is not None else ()):
+                if x is not None:
+                    cells.setdefault((x, y), []).append((start, until, who))
+            self.residents[index] = cells
+        return self.residents[index]
 
     def visit(self, h):
         slot = self.grid[h.y][h.x]
@@ -919,12 +976,15 @@ class Machine:
                           + (", or turn it towards one" if where else ""))
         h.moved = False
         before, x, y = h.time, h.x, h.y
-        if slot.instruction is not None:
+        if h.reaction is not None and h.reacted != h.time and self.company(h):
+            h.reacted = h.time          # whenMet: done first wherever there is company, once a moment
+            yield from self.perform(h.reaction.instruction, h, h.reaction.env)
+        if slot.instruction is not None and not h.moved and not h.stopped:
             try:
                 yield from self.perform(slot.instruction, h, {})
             except PassBy:
                 pass
-        if h.pace and h.time == before and not h.stopped and not self.free(slot.instruction):
+        if h.pace and h.time == before and not h.stopped and not h.moved and not self.free(slot.instruction):
             # Travel takes time: a cell that played nothing is a rest of one step.
             self.paced += 1
             if self.paced > MAX_EVENTS:
@@ -990,9 +1050,9 @@ class Machine:
         h.board = None if to == self.ctx.at else to
         self.stand(h)
         h.x, h.y = (h.x + dx) % self.width, 0 if dy > 0 else self.height - 1
-        if h.board is not None and to not in h.met:
+        if h.board is not None and to not in h.known:
             # It keeps its own settings; a value the other track's code starts with fills in only where it has none.
-            h.met.add(to)
+            h.known.add(to)
             for slot in self.away[to][5]:
                 if slot.instruction[0] == "assign" and slot.instruction[1] not in h.vars:
                     try:
@@ -1385,16 +1445,17 @@ class Machine:
                           "so guard it, as in if(beat == 0, { fork(\\down) })")
         child = Head(len(self.heads), h.x, h.y, d, f"{self.seed}/fork{h.rng.random()}")
         child.pace, child.lattice, child.edges = h.pace, h.lattice, h.edges
-        child.board, child.met = h.board, set(h.met)
+        child.board, child.known, child.reaction = h.board, set(h.known), h.reaction
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
         self.move(child)        # one cell on, which may be over an edge
+        child.landed = (child.x, child.y, child.board, child.time)
         child.d = d if child.edges != "bounce" else child.d
         self.stand(h)
         self.heads.append(child)
-        heapq.heappush(self.queue, (child.time, child.id, child, self.travel(child)))
+        heapq.heappush(self.queue, (child.time, 1 if self.meets else 0, child.id, child, self.travel(child)))
         return
         yield
 
@@ -1422,6 +1483,21 @@ class Machine:
         if not isinstance(v, Quote):
             raise Problem(f"put the instruction in {{ }}, not {describe(v)}")
         return v
+
+    def do_meet(self, h, env, args, named):
+        """Do the first instruction when another playhead is on this cell now, and the second, if there is one, when alone."""
+        self.exactly(args, named, 1, 2, "meet({ instruction }, { otherwise })")
+        for node in (args[0:1] if self.company(h) else args[1:2]):
+            q = self.quoted(node, h, env)
+            yield from self.perform(q.instruction, h, q.env)
+
+    def do_whenMet(self, h, env, args, named):
+        """From here on, the playhead does this first on any cell where it finds company; with nothing, it stops."""
+        self.exactly(args, named, 0, 1, "whenMet({ instruction }), or whenMet( ) to turn it off")
+        if not self.elsewhere():
+            h.reaction = self.quoted(args[0], h, env) if args else None
+        return
+        yield
 
     def do_if(self, h, env, args, named):
         self.exactly(args, named, 2, 3, "if(question, { instruction }, { other })")
@@ -1482,7 +1558,10 @@ class Machine:
         h.x, h.y, h.deadline, h.steps = to.x, to.y, end, 0
         h.d = direction(got["direction"], h.d) if "direction" in got else h.d
         while h.time < end:
+            before = h.time
             yield from self.visit(h)
+            if self.meets and before != h.time < end:
+                yield from self.arrive(h)
         h.flows.pop()
         h.x, h.y, h.d, h.deadline, h.steps, h.slot = saved
         h.board = board
@@ -1753,7 +1832,7 @@ class Machine:
         if name in ("here", "world"):
             raise Problem(f"write {name}.{'offset(1, 0)' if name == 'here' else 'cell(0, 0)'}")
         return {"t": lambda: math.floor(h.time * 4), "beat": lambda: h.time, "sectionBeat": lambda: h.time,
-                "n": lambda: h.notes, "x": lambda: h.x, "y": lambda: h.y, "tone": lambda: self.tone(h),
+                "n": lambda: h.notes, "x": lambda: h.x, "y": lambda: h.y, "tone": lambda: self.tone(h), "met": lambda: self.company(h),
                 "bar": lambda: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda: c.beats_per_bar,
                 "section": lambda: c.section, "track": lambda: c.track, "tempo": lambda: self.tempo_now, "visit": lambda: c.visit,
                 "sectionLength": lambda: self.length, "sectionProgress": lambda: h.time / self.length,
@@ -1895,7 +1974,7 @@ def shown(v):
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet"))
 
 
 def split_rule(prog, label):
@@ -1970,11 +2049,14 @@ def run(sources, ctx, header_only=False):
         return (*(machine.where if machine else ("cell", None)), cell)
 
     def failed(error):          # what it read still matters: mending that cell may mend this one
-        return Result(error=error, reads=list(machine.out.reads) if machine else [])
+        return Result(error=error, reads=list(machine.out.reads) if machine else [],
+                      hosts=list(machine.out.hosts) if machine else [])
     try:
         header, defs, cell, ruled = assemble(sources, header_only)
         machine = Machine(ctx, header, cell, defs)
         machine.out.rule = ruled
+        machine.meets = any(MEETS.search(text) for _, text in sources) or any(
+            MEETS.search(text) for _, board in ctx.boards or () for _, text in board)
         return machine.run()
     except CellError as e:
         return failed(e)

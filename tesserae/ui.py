@@ -146,6 +146,9 @@ as in <code>note(tone + 7)</code>.</p>
 <code>turn(\\downRight)</code>, <code>head 0 0 &gt;v</code>.</p>
 <p><code>edges(\\cross)</code> the top and bottom edges lead onto the next track's board in the same section:
 the playhead walks that track's cells and plays them in its own sound, keeping its own settings.</p>
+<p><code>meet({ note(tone + 7) })</code> plays only when another playhead is on the same cell at that moment;
+<code>met</code> is how many are. <code>whenMet({ turn(\\back) })</code>, in a track's code or a cell, is done first on every cell
+where there is company from then on. A playhead on another track's board meets the playheads that live there.</p>
 <p>View &gt; Arrangement Cells Show &gt; Board and Notes draws each cell's grid, with its playheads moving.</p>
 <p>Grid &gt; Bake writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
@@ -338,6 +341,12 @@ class Handles:
         return self.made.get(key)
 
 
+def meetings_text(res):
+    """", 3 meetings" when a cell's playheads found company, else nothing."""
+    n = len(res.meetings)
+    return f", {n} meeting{'s' if n != 1 else ''}" if n else ""
+
+
 def crossed_names(res, project):
     """The tracks whose boards a cell's playheads walked, top to bottom, as words: "bells, bass and hat"."""
     order = [t.name for t in project.tracks]
@@ -482,6 +491,7 @@ class CellGrid(QWidget):
         self.code, self.rows, self.heads = "", [], [(0, 0, ">")]
         self.cur = (0, 0)
         self.lit = {}             # (column, row) -> playhead number, while playing
+        self.met = set()          # the cells holding more than one playhead now
         self.bad = None           # the cell an error is in
         self.words = set()        # section names, when this is the form
         self.tints = {}           # and each one's colour
@@ -658,6 +668,10 @@ class CellGrid(QWidget):
                         p.setBrush(glow)
                         p.setPen(Qt.NoPen)
                         p.drawRoundedRect(r, 4, 4)
+                        if (x, y) in self.met:          # two playheads on one cell: a meeting, ringed
+                            p.setBrush(Qt.NoBrush)
+                            p.setPen(QPen(QColor(255, 255, 255), 2))
+                            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4)
                     if text in self.ARROWS:
                         p.setBrush(QColor(ACCENT))
                         p.setPen(Qt.NoPen)
@@ -959,6 +973,8 @@ class Grid(QWidget):
                     gives += ", reading " + " and ".join("itself last time" if x == "last" else x for x in res.reads)
                 if res is not None and res.visits and not res.error:
                     gives += ", crossing " + crossed_names(res, m.project)
+                if res is not None and not res.error:
+                    gives += meetings_text(res)
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
             names = [v.name for v in m.score.voices(t)]
@@ -1101,8 +1117,9 @@ class Grid(QWidget):
                 if grid:                    # the cell's grid of operations, playheads lit, with its notes beneath
                     tag = ("↳ rule" if r.width() >= 170 else "↳") if res.rule else ""
                     keep = QFontMetricsF(small).horizontalAdvance(tag) + 10 if tag else 0     # room for the tag beside the board
-                    band = self.draw_board(p, r, grid, starts, colour, self.lit_cells(track, s, now), audible, res.rule, keep,
-                                           self.shared_tiles(s, w - 2))
+                    met = set()
+                    band = self.draw_board(p, r, grid, starts, colour, self.lit_cells(track, s, now, met), audible, res.rule,
+                                           keep, self.shared_tiles(s, w - 2), met)
                     if tag:                 # nothing written here: it is the track's rule, tagged and a little fainter
                         p.setFont(small)
                         p.setPen(QColor(DIM))
@@ -1403,15 +1420,16 @@ class Grid(QWidget):
         self.tiles[section.id] = min(widths) if crossing and widths else None
         return self.tiles[section.id]
 
-    def lit_cells(self, track, section, beat):
+    def lit_cells(self, track, section, beat, together=None):
         """Where playheads stand on a cell's board at this beat of the song: {(column, row): its own playhead's
-        number, or the colour of the track whose playhead has crossed onto it}."""
+        number, or the colour of the track whose playhead has crossed onto it}. The cells holding more than
+        one playhead are added to together, when a set is given."""
         if beat is None:
             return {}
         part = next((q for q in self.main.score.parts_at(beat) if q.section is section), None)
         if part is None:
             return {}
-        local, lit, score = float(beat - part.start), {}, self.main.score
+        local, lit, score, on = float(beat - part.start), {}, self.main.score, {}
         if part.plays(track):
             res = score.result(track, section, part)
             if not res.error:
@@ -1419,6 +1437,7 @@ class Grid(QWidget):
                 for at, until, head, _, _, x, y in reversed(res.trace[max(0, i - 400):i]):
                     if until > local and x is not None:
                         lit.setdefault((x, y), head)
+                        on.setdefault((x, y), set()).add(head)
         key = (section.id, part.start, part.key)
         if key not in self.visitors:        # which tracks' playheads leave their own boards in this part: found once
             self.visitors[key] = [
@@ -1428,9 +1447,12 @@ class Grid(QWidget):
         for colour, other, visits in self.visitors[key]:
             if other is not track:
                 i = bisect.bisect_right(visits, (local, float("inf")))
-                for at, until, _, name, x, y in reversed(visits[max(0, i - 400):i]):
+                for at, until, head, name, x, y in reversed(visits[max(0, i - 400):i]):
                     if until > local and name == track.name:
                         lit[(x, y)] = colour
+                        on.setdefault((x, y), set()).add((other.id, head))
+        if together is not None:
+            together.update(cell for cell, who in on.items() if len(who) > 1)
         return lit
 
     PLAYS = re.compile(r"(?:[A-Za-z_]\w*\s*:\s*)?(note|emit|chord|play|flow|steps|phrase)\b")
@@ -1442,7 +1464,7 @@ class Grid(QWidget):
         # tiles as wide as their longest text when there is room, so a board stays a compact map of its cell
         return max(4.0, min(max(30.0, longest + 16), (r.width() - 2 * pad - keep) / max(len(row) for row in rows)))
 
-    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0, tw=None):
+    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0, tw=None, met=()):
         """A cell's grid of operations, small, at the top of its box. Returns the band left under it for the notes."""
         columns, pad = max(len(row) for row in rows), 5
         room = r.height() - pad - 30                    # the notes keep a band of their own
@@ -1472,6 +1494,10 @@ class Grid(QWidget):
                     p.setBrush(glow)
                     p.setPen(QPen(QColor(255, 255, 255, 230), 1.2))
                     p.drawRoundedRect(t, 2.5, 2.5)
+                    if (x, y) in met:           # two playheads on one cell: a meeting, ringed
+                        p.setBrush(Qt.NoBrush)
+                        p.setPen(QPen(QColor(255, 255, 255), 2))
+                        p.drawRoundedRect(t.adjusted(-2.5, -2.5, 2.5, 2.5), 4.5, 4.5)
                 ink = QColor("#111216") if (x, y) in lit else QColor(TEXT)
                 ink.setAlphaF((1.0 if (x, y) in lit else 0.92) * dim)
                 if text in CellGrid.ARROWS:
@@ -2736,6 +2762,8 @@ class Main(QMainWindow):
                 text += ", reading " + " and ".join("itself last time" if x == "last" else x for x in r.reads)
             if r.visits and not r.error:
                 text += ", crossing " + crossed_names(r, self.project)
+            if not r.error:
+                text += meetings_text(r)
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
             bars = self.score.length / self.project.beats_per_bar
@@ -2841,6 +2869,10 @@ class Main(QMainWindow):
             return
         self.marks = marks
         self.cells.lit = {(x, y): h for _, _, h, x, y in marks if x is not None}
+        heads = {}
+        for _, _, h, x, y in marks:
+            heads.setdefault((x, y), set()).add(h)
+        self.cells.met = {cell for cell, who in heads.items() if len(who) > 1 and cell[0] is not None}
         self.cells.update()
         found = []
         for a, b, h, _, _ in marks:

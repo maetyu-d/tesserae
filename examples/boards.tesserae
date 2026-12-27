@@ -45,7 +45,7 @@
       "id": 8,
       "name": "rover",
       "instrument": "boustroTone",
-      "code": "// A playhead with hardly a board of its own: it walks on through every other track's board\n// and plays what it finds there, in its own sound and with its own settings.\nset(amp: 0.04, hold: 1/8)\npace(1/4)\nlattice(1, 2)\nedges(\\cross)      // over the top and bottom edges lie the neighbouring tracks' boards\n",
+      "code": "// A playhead with hardly a board of its own: it walks on through every other track's board\n// and plays what it finds there, in its own sound and with its own settings. Where it meets\n// one of their playheads on the same cell, it adds a note of its own.\nset(amp: 0.04, hold: 1/8)\npace(1/4)\nlattice(1, 2)\nedges(\\cross)      // over the top and bottom edges lie the neighbouring tracks' boards\nwhenMet({ emit(tone + 4, amp: 0.07, hold: 1/2) })    // where it lands on a playhead that lives there, a longer note above\n",
       "gain": 0.4,
       "mute": false,
       "solo": false
