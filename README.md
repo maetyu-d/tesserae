@@ -171,7 +171,9 @@ Chance repeats exactly, and each cell keeps its own draws when tracks or section
 
 ## The form
 
-The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened with the `form` button at the left of the strip above the arrangement. With no form, the sections play once each, left to right.
+The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.
+
+**The map.** Beside the word `form`, the form is drawn as the board it is: one small tile for each cell, sections in their own colours with their first letters, arrows as arrows, `?` for a cell that decides, `↷` for a jump, `=` for one that sets a value. While the song plays, the tile each form playhead is on lights up, so you see the playhead travel the form, round its loops and down its branches, while the strip to the right shows the same thing played out in time. With the form selected, the cell grid below shows the same board at full size for editing, with section cells in their colours. `examples/boards.tesserae` writes its form as a ring.
 
 The form is a grid like any cell, read by the same playheads, with the same arrows, mirrors, `branch`, `if`, `jump`, `flow`, `fork`, `head` lines and place names. The difference is what takes time: a section's name plays that section, and the playhead waits there until it ends.
 

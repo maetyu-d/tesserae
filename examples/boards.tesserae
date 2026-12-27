@@ -3,7 +3,7 @@
   "beats_per_bar": 4,
   "seed": 1,
   "setup": "// Every cell here is a board: where a playhead goes decides what is heard.\n// Five notes that agree with each other, so any path is a tune.\nscale([0, 3, 5, 7, 10], root: D4)\n",
-  "form": "// Twice round each\nDrift | Circuit | Drift | Circuit | @\n",
+  "form": "// The form is a board too: a ring, walked twice. The map at the top left shows where it is.\n> | Drift | Circuit                 | v\n^ | .     | if(n >= 4, { stop() }) | <\n",
   "tracks": [
     {
       "id": 4,

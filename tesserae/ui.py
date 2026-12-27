@@ -477,6 +477,7 @@ class CellGrid(QWidget):
         self.lit = {}             # (column, row) -> playhead number, while playing
         self.bad = None           # the cell an error is in
         self.words = set()        # section names, when this is the form
+        self.tints = {}           # and each one's colour
         self.colour = QColor(TRACK_COLOURS[0])
         self.widths = [self.NARROW]
         self.entry = Entry(self)
@@ -636,8 +637,8 @@ class CellGrid(QWidget):
                     word = re.match(r"(?:[A-Za-z_]\w*\s*:\s*)?([A-Za-z_]\w*)", text)
                     plays = word and (word.group(1) in ("note", "emit", "chord", "play", "flow", "steps", "phrase")
                                       or word.group(1) in self.words)
-                    fill = QColor(self.colour)
-                    fill.setAlpha(95 if plays else 0)
+                    fill = QColor(self.tints.get(word.group(1), self.colour) if word else self.colour)
+                    fill.setAlpha((150 if word and word.group(1) in self.tints else 95) if plays else 0)
                     p.setBrush(QColor(PANEL))
                     p.setPen(QPen(QColor(LINE), 1))
                     p.drawRoundedRect(r, 4, 4)
@@ -1642,13 +1643,15 @@ class Grid(QWidget):
 class Ribbon(QWidget):
     """The form played out, in real time: each section as it comes, layered where playheads
     overlap, wider where the tempo is slower, with the tempo drawn underneath."""
-    LANE, CHIP, TEMPO = 24, 60, 28
+    LANE, CHIP, TEMPO, LABEL = 24, 60, 28, 50
+    SECTION = re.compile(r"(?:[A-Za-z_]\w*\s*:\s*)?([A-Za-z_]\w*)")
 
     def __init__(self, main):
         super().__init__()
         self.main = main
         self.lanes = []
         self.rows = 1
+        self.board, self.starts, self.tw, self.th = (), (), 24.0, 17.0
         self.handles = Handles(self)
         self.setFont(mono(11))
         self.setMouseTracking(True)
@@ -1664,6 +1667,13 @@ class Ribbon(QWidget):
             self.lanes.append((lane, part))
         self.rows = max(1, min(len(ends), 4))
         self.setFixedHeight(int((12 + self.LANE * self.rows + self.TEMPO) * Z))
+        # The form's own grid, drawn small at the left as a map: its width sets where the played-out strip starts.
+        self.board, self.starts = lang.board("", self.main.project.form)
+        columns = max((len(row) for row in self.board), default=0)
+        tall = self.LANE * self.rows + self.TEMPO - 4
+        self.th = max(5.0, min(17.0, tall / max(1, len(self.board))))
+        self.tw = max(6.0, min(24.0, 264.0 / max(1, columns)))
+        self.CHIP = self.LABEL + (columns * self.tw + 10 if columns else 0)
         self.update()
         self.sync_access()
 
@@ -1681,7 +1691,7 @@ class Ribbon(QWidget):
         items = [item(("form",), "button",
                       ("Selected. " if main.selection[0] == "form" else "") + "Form: the order the sections play in"
                       + (". It has a mistake, so the sections play in order" if broken else ""),
-                      QRectF(6, 6, self.CHIP, self.LANE * self.rows - 3),
+                      QRectF(6, 6, self.CHIP, self.LANE * self.rows + self.TEMPO - 3),
                       spoken(main.project.form, "Form code"), lambda: main.select(("form",)))]
         for i, (lane, part) in enumerate(self.lanes):
             x0, x1 = left + m.seconds(part.start) * k, left + m.seconds(part.end) * k
@@ -1735,7 +1745,7 @@ class Ribbon(QWidget):
         chosen = main.sel_section()
 
         # the chip that opens the form's code
-        chip = QRectF(6, 6, self.CHIP, self.LANE * self.rows - 3)
+        chip = QRectF(6, 6, self.CHIP, self.LANE * self.rows + self.TEMPO - 3)
         broken = score.form_result.error
         p.setPen(QPen(QColor(ACCENT), 2) if main.selection[0] == "form" else QPen(QColor(BAD), 1.5) if broken else Qt.NoPen)
         p.setBrush(QColor(RAISED))
@@ -1745,7 +1755,8 @@ class Ribbon(QWidget):
         bold.setBold(True)
         p.setFont(bold)
         p.setPen(QColor(TEXT))
-        p.drawText(chip, Qt.AlignCenter, "form")
+        p.drawText(QRectF(6, 6, self.LABEL, self.LANE * self.rows - 3), Qt.AlignCenter, "form")
+        self.draw_map(p, chip, beat, broken)
 
         p.setFont(self.font())
         for lane, part in self.lanes:
@@ -1778,7 +1789,7 @@ class Ribbon(QWidget):
         p.drawPolyline([QPointF(left + m.seconds(end * i / 160) * k, y(v)) for i, v in enumerate(values)])
         p.setFont(mono(10))
         p.setPen(QColor(TEXT))
-        p.drawText(QRectF(6, top, self.CHIP, self.TEMPO - 6), Qt.AlignCenter, "bpm")
+        p.drawText(QRectF(6, top, self.LABEL, self.TEMPO - 6), Qt.AlignCenter, "bpm")
         last = -100.0
         for b0, b1, a, c in m.segments:
             if b0 >= end:
@@ -1795,6 +1806,58 @@ class Ribbon(QWidget):
             x = left + m.seconds(beat) * k
             p.setPen(QPen(QColor("#ffffff"), 1.5))
             p.drawLine(QPointF(x, 3), QPointF(x, self.height() / Z - 3))
+
+    def lit(self, beat):
+        """Where the form's playheads stand at this beat: {(column, row): playhead number}."""
+        res = self.main.score.form_result
+        if beat is None or res.error:
+            return {}
+        return {(x, y): h for at, until, h, _, _, x, y in res.trace if at <= beat < until and x is not None}
+
+    def draw_map(self, p, chip, beat, broken):
+        """The form as the board its playheads walk: a tile for each cell, sections in their colours."""
+        if not self.board:
+            return
+        names = {s.name: s for s in self.main.project.sections}
+        lit, tw, th = self.lit(beat), self.tw, self.th
+        x0 = chip.x() + self.LABEL + 2
+        y0 = chip.y() + (chip.height() - th * len(self.board)) / 2
+        p.setFont(mono(8 if th < 14 else 9))
+        for y, row in enumerate(self.board):
+            for x, text in enumerate(row):
+                t = QRectF(x0 + x * tw, y0 + y * th, tw - 1.5, th - 1.5)
+                word = self.SECTION.match(text)
+                section = names.get(word.group(1)) if word else None
+                on = (x, y) in lit
+                fill = self.colour(section) if section else QColor(10, 11, 15, 110)
+                if broken and section:
+                    fill.setAlpha(110)
+                p.setPen(QPen(QColor("#ffffff"), 1.4) if on else Qt.NoPen)
+                p.setBrush(fill.lighter(130) if on and section else QColor(ACCENT) if on else fill)
+                p.drawRoundedRect(t, 2.5, 2.5)
+                ink = QColor("#101116") if section or on else QColor(TEXT)
+                if section:
+                    if tw >= 13 and th >= 10:
+                        p.setPen(ink)
+                        p.drawText(t, Qt.AlignCenter, section.name[:2 if tw >= 20 else 1])
+                elif text in CellGrid.ARROWS:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(ink)
+                    p.drawPolygon(CellGrid.triangle(t.center(), CellGrid.ARROWS[text], max(2.0, min(tw, th) / 3.6)))
+                elif not text:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(255, 255, 255, 70))
+                    p.drawEllipse(t.center(), 1.0, 1.0)
+                elif th >= 9 and tw >= 9:       # anything else: its glyph, or a mark for a cell that decides or sets
+                    p.setPen(ink)
+                    mark = text if text in lang.GLYPHS or text in lang.TURNS else "?" if text.startswith(("if", "branch")) \
+                        else "↷" if text.startswith("jump") else "⑂" if text.startswith("fork") else "="
+                    p.drawText(t, Qt.AlignCenter, mark)
+        for i, (x, y, d) in enumerate(self.starts):
+            if y < len(self.board) and tw >= 10 and th >= 10:
+                p.setPen(QPen(QColor("#101116"), 0.8))
+                p.setBrush(QColor(TEXT))
+                p.drawPolygon(CellGrid.triangle(QPointF(x0 + x * tw + 3.5, y0 + y * th + 3.5), lang.heading(d), 2.6))
 
     def mousePressEvent(self, e):
         left, k, m = self.span()
@@ -2552,6 +2615,8 @@ class Main(QMainWindow):
         if k == "form" or k == "cell" and t:
             self.cells.colour = QColor(TRACK_COLOURS[p.tracks.index(t) % len(TRACK_COLOURS)] if t else ACCENT)
             self.cells.words = set(self.score.section_names()) if k == "form" else set()
+            self.cells.tints = ({x.name: QColor(SECTION_COLOURS[i % len(SECTION_COLOURS)]) for i, x in enumerate(p.sections)}
+                                if k == "form" else {})
             self.cells.load(code)
             QTimer.singleShot(0, self, self.fit_code)
         self.editor.setPlaceholderText(

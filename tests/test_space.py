@@ -282,7 +282,7 @@ class Board(unittest.TestCase):
     def test_the_example_plays(self):
         score = Score(Project.load(EXAMPLE), instruments.scan())
         self.assertIsNone(score.form_result.error)
-        self.assertEqual(len(score.parts), 4)
+        self.assertEqual([q.section.name for q in score.parts], ["Drift", "Circuit", "Drift", "Circuit"])
         for part in score.parts:
             for track in score.project.tracks:
                 res = score.result(track, part.section, part)
@@ -346,6 +346,33 @@ class Window(unittest.TestCase):
         self.assertEqual(self.w.cells.lit, {(1, 1): 0})
         self.w.show_playheads(None)
         self.assertEqual(self.w.cells.lit, {})
+
+    def test_the_form_is_drawn_as_a_map_with_its_playhead(self):
+        r = self.w.ribbon
+        self.assertEqual([len(row) for row in r.board], [4, 4])             # the ring the form is written as
+        self.assertGreater(r.CHIP, r.LABEL + 4 * 6)                         # and the strip starts to its right
+        self.assertEqual(r.lit(None), {})
+        self.assertEqual(r.lit(3.0), {(1, 0): 0})                           # Drift
+        self.assertEqual(r.lit(20.0), {(2, 0): 0})                          # Circuit
+        self.assertEqual(r.lit(35.0), {(1, 0): 0})                          # round the ring, Drift again
+        self.w.player = types.SimpleNamespace(position=20.0, playing=True)
+        self.assertFalse(r.grab().isNull())
+        self.w.player = None
+        self.p.form = "Drift | nonsense("
+        self.w.refresh()
+        self.assertEqual(r.lit(3.0), {})                                    # a broken form lights nothing
+        self.assertFalse(r.grab().isNull())
+        self.p.form = ""
+        self.w.refresh()
+        self.assertEqual((r.board, r.CHIP), ((), r.LABEL))
+        self.assertFalse(r.grab().isNull())
+
+    def test_the_forms_cell_grid_tints_sections(self):
+        self.w.select(("form",))
+        self.assertEqual(set(self.w.cells.tints), {"Drift", "Circuit"})
+        self.assertFalse(self.w.cells.grab().isNull())
+        self.w.select(("cell", self.p.tracks[0].id, self.p.sections[0].id))
+        self.assertEqual(self.w.cells.tints, {})
 
     def test_a_playhead_can_be_started_on_a_diagonal(self):
         self.w.select(("cell", self.p.tracks[1].id, self.p.sections[0].id))
