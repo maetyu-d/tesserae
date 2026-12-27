@@ -232,6 +232,23 @@ class Crossing(unittest.TestCase):
         cells = ["edges(\\cross) | turn(\\down) | cell(0, 0).set(\\degree, 99) | .", "note(70, step: 1) | note(71, step: 1)"]
         self.assertEqual([e.pitch for e in among(cells, at=1).events], [70, 71, 70, 71])
 
+    def test_the_other_tracks_tempo_and_fades_are_left_alone(self):
+        r = self.hear(["edges(\\cross) | . | turn(\\down)", "note(1) | tempo(90) | gain(-20, 4)\n. | . | note(70, step: 1)"],
+                      "70@0 70@1 70@2 70@3")
+        self.assertEqual((r.gains, r.rate), ([], 1))
+
+    def test_a_place_belongs_to_its_board(self):
+        home = "p = cell(3, 1) | edges(\\cross) | turn(\\down) | .\n. | . | . | note(60)"
+        for other in (". | . | jump(p)", ". | . | p.set(\\degree, 5)", ". | . | note(p.get(\\degree))", ". | . | flow(p, 1)"):
+            self.assertIn("is outside this board (3 by 1)", str(among([home, other]).error), other)
+        # rewriting a cell there changes the visitor's copy of the board, for the visitor
+        self.hear(["edges(\\cross) | . | turn(\\down)", "note(1) | . | cell(2, 1).set(\\degree, 71)\n. | . | note(70, step: 1)"],
+                  "71@0 71@1 71@2 71@3")
+
+    def test_the_form_has_no_neighbours(self):
+        r = run([("form", "edges(\\cross) | turn(\\down) | A")], Context(length=8, sections={"A": 4}))
+        self.assertIn("the form has no neighbours", str(r.error))
+
     def test_mistakes(self):
         r = among(["edges(\\cross) | turn(\\down) | note(60)", "bad( | "])
         self.assertIn("cannot cross t1's board while it has a mistake", str(r.error))
@@ -308,6 +325,7 @@ class Window(unittest.TestCase):
     def tearDown(self):
         self.w.player = None
         self.w.tick.stop()
+        self.w.set_cell_text("over")        # the view is a saved choice: put it back for the next test
         self.w.saved = self.w.project.to_json()
         self.w.close()
         self.w.deleteLater()
@@ -373,6 +391,39 @@ class Window(unittest.TestCase):
         self.assertFalse(self.w.cells.grab().isNull())
         self.w.select(("cell", self.p.tracks[0].id, self.p.sections[0].id))
         self.assertEqual(self.w.cells.tints, {})
+
+    def test_a_visitor_follows_edits_to_the_board_it_crosses(self):
+        self.w.set_cell_text("board")
+        bass, rover, drift = self.p.tracks[1], self.p.tracks[4], self.p.sections[0]
+        visiting = lambda lit: sorted(k for k, v in lit.items() if not isinstance(v, int))
+        self.assertEqual(visiting(self.w.grid.lit_cells(bass, drift, 1.6)), [(2, 1)])
+        self.p.set_cell(rover, drift, "note()")                             # it stays at home now
+        self.w.refresh()
+        self.assertEqual(visiting(self.w.grid.lit_cells(bass, drift, 1.6)), [])
+        self.p.tracks[4].mute = True
+        self.w.refresh()
+        self.assertFalse(self.w.grid.grab().isNull())
+
+    def test_the_top_bar(self):
+        w = self.w
+        self.assertEqual(w.play_button.text(), "▶  Play")
+        self.assertEqual(w.where.text().split(), ["1", ".", "1", "104", "bpm"])     # at rest: where Play would start
+        w.select(("cell", self.p.tracks[0].id, self.p.sections[1].id))
+        self.assertEqual(w.where.text().split()[:3], ["5", ".", "1"])
+        self.assertTrue(w.loop_box.isCheckable())
+        w.loop_box.toggle()
+        self.assertTrue(w.loop_box.isChecked())
+        w.player = types.SimpleNamespace(position=18.6, playing=True, retime=lambda *_: None, stop=lambda: None)
+        w.style_transport()
+        w.show_where(18.6)
+        self.assertEqual((w.play_button.text(), w.where.text().split()[:3]), ("■  Stop", ["5", ".", "3"]))
+        w.player.playing = False
+        w.stop()
+        self.assertEqual(w.play_button.text(), "▶  Play")
+        self.assertEqual(w.play_button.height(), w.loop_box.height())
+        self.assertEqual(w.play_button.height(), w.where.height())
+        w.sound_state("No sound")
+        self.assertIn("No sound", w.sound_label.text())
 
     def test_a_playhead_can_be_started_on_a_diagonal(self):
         self.w.select(("cell", self.p.tracks[1].id, self.p.sections[0].id))

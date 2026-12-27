@@ -970,6 +970,7 @@ class Machine:
         boards = self.ctx.boards
         if not boards or len(boards) < 2:
             raise Problem("edges(\\cross) leads to the tracks above and below, and there are none here" if boards
+                          else "edges(\\cross) is for tracks: the form has no neighbours to cross to" if self.ctx.sections is not None
                           else "write edges(\\cross) out in the track's code or the cell's, so the other tracks can be found")
         dx, dy = h.d
         to = self.ctx.at if h.board is None else h.board
@@ -1038,7 +1039,9 @@ class Machine:
             self.glyph(ins[1], h)
         else:
             node = ins[1]
-            if node[0] == "call" and node[1] in INSTRUCTIONS:
+            if node[0] == "call" and node[1] in ("tempo", "gain", "voice") and h.board is not None:
+                pass                # on another track's board: its tempo, fades and voices are its own business
+            elif node[0] == "call" and node[1] in INSTRUCTIONS:
                 yield from getattr(self, "do_" + node[1])(h, env, node[2], node[3])
             elif node[0] == "method":
                 self.rewrite(node, h, env)
@@ -1429,6 +1432,9 @@ class Machine:
     def address(self, v):
         if not isinstance(v, Address):
             raise Problem(f"this needs a cell or a place name, not {describe(v)}")
+        if not (0 <= v.x < self.width and 0 <= v.y < self.height):     # worked out on another track's board
+            raise Problem(f"cell({v.x}, {v.y}) is outside this board ({self.width} by {self.height}); "
+                          "a place belongs to the board it was named on")
         return v
 
     def do_jump(self, h, env, args, named):
@@ -1622,7 +1628,8 @@ class Machine:
             new = self.changed(slot.instruction, key, ("lit", value))
         else:
             raise Problem("a cell has set(\\degree, 4), replace({ note(4) }), transpose(12) and get(\\degree)")
-        self.grid[to.y][to.x] = Slot(new, slot.line or h.slot.line, slot.start, slot.end, "cell", to.x, to.y)
+        self.grid[to.y][to.x] = Slot(new, slot.line or h.slot.line, slot.start, slot.end,
+                                     "cell" if h.board is None else h.slot.source, to.x, to.y)
 
     def changed(self, instruction, key, value):
         call = self.note_in(instruction)
@@ -1828,6 +1835,7 @@ class Machine:
             key = self.value(args[0], h, env)
             if not isinstance(key, Symbol):
                 raise Problem("name the setting, as in cell(1, 0).get(\\degree)")
+            v = self.address(v)
             call = self.note_in(self.grid[v.y][v.x].instruction)
             found = call[2][0] if key == "degree" and call[2] else call[3].get(key)
             if found is None:

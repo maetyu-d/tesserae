@@ -29,7 +29,7 @@ A new project is one track, one four-bar section and so one empty cell.
 
 Click a cell to edit its code. The cell redraws as you type and, while playing, the change is heard from the next notes on. A cell with an error gets a red outline and keeps playing its last working version.
 
-Play and stop with Cmd-Return. Play starts from the selected section; **Loop section** repeats it.
+Play and stop with Cmd-Return, or the button at the top left, which becomes Stop while the song plays. Play starts from the selected section; **Loop section** repeats it. The box between them shows the bar, the beat and the tempo there; at rest it shows where Play would start.
 
 ## Cell code
 
@@ -66,6 +66,7 @@ By default a cell is read like a line of text: only notes and rests take time, a
 - **`edges(\cross)`: the tracks are neighbours.** Left and right still wrap, but over the top and bottom edges lie the boards of the tracks above and below in the same section, so the section is one tall board. A playhead that crosses walks the other track's cells, same column, and plays what it finds there in its own sound: its own instrument, scale, pace, lattice and settings. Past the last track it comes round to the first.
   - What it finds is that track's cell, or its rule where the cell is empty; a track with nothing there is passed over. The other track's own playheads and settings are untouched, and its board is not changed by the visit.
   - Names in the other track's cells mean what they mean there: its defs and place names apply while the visitor is on that board. A value that track's code starts with (`k = 2`) is taken only if the visitor has no value of that name.
+  - The other track's `tempo( )` and `gain( )` cells are passed by: its tempo and fades are its own. A place worked out on one board (`p = cell(3, 1)`) belongs to that board, and using it on a smaller one is refused.
   - A board with a mistake cannot be crossed, and says so. Write `edges(\cross)` out in the track's code or the cell's, so tesserae knows the cell depends on its neighbours.
   - In the board view the visitor lights the other track's cells in its own track's colour, the boards of that section share one tile width so columns line up, and the cell is marked `⇅` with the tracks it reached.
 
@@ -96,7 +97,7 @@ Moving a `note()` to another cell changes both when it sounds and what it plays,
 - **Language Reference** opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
 - **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
 
-With **Loop section** ticked, everything outside the looped section is dimmed. The playhead carries a flag with its bar and beat.
+With **Loop section** on, everything outside the looped section is dimmed. The playhead carries a flag with its bar and beat.
 
 ### Accessibility
 
@@ -228,7 +229,7 @@ A mistake in the form outlines its button in red and the sections play in order 
 - The song's tempo stays until the next change, across sections, like `gain`. The Tempo box in the toolbar is where it starts.
 - A track's own tempo is read against the song's tempo as the section starts. `tempo(tempo * 3/2)` keeps a fixed ratio whatever the song is doing; `tempo(90)` is 90 whatever the song is doing. If the song glides during the section, the track glides with it.
 - A track's own tempo cannot glide or change part-way through a cell, and `tempo` cannot go in setup.
-- While playing, the toolbar shows the tempo at the playhead.
+- While playing, the box beside Play shows the tempo at the playhead.
 
 ### Track fades
 
@@ -352,3 +353,4 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
 | `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
+| `tests/test_space.py` | Pace, lattice, edges, crossing, the board view, the form map and the top bar |

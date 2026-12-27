@@ -826,6 +826,7 @@ class Grid(QWidget):
         self.ppb = 74.0          # pixels per bar
         self.drag = None         # (section, start x, start bars) while resizing
         self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
+        self.visitors = {}       # per part: the tracks whose playheads cross to other boards; cleared likewise
         self.folded = set()      # ids of tracks whose voices are drawn in the track's own cells, not on rows
         self.tall = None         # the height last laid out, to notice voices coming and going
         self.setMouseTracking(True)
@@ -884,6 +885,7 @@ class Grid(QWidget):
     def check_height(self):
         """Voices come and go as code is edited: keep the rows, and what screen readers reach, in step."""
         self.tiles_key.clear()
+        self.visitors.clear()
         if self.bottom() != self.tall:
             self.resize_to_project()
             self.main.fit()
@@ -1396,23 +1398,26 @@ class Grid(QWidget):
         part = next((q for q in self.main.score.parts_at(beat) if q.section is section), None)
         if part is None:
             return {}
-        local, lit, tracks = float(beat - part.start), {}, self.main.project.tracks
-        for ti, other in enumerate(tracks):
-            if not part.plays(other):
-                continue
-            res = self.main.score.result(other, section, part)
-            if res.error:
-                continue
-            if other is track:
+        local, lit, score = float(beat - part.start), {}, self.main.score
+        if part.plays(track):
+            res = score.result(track, section, part)
+            if not res.error:
                 i = bisect.bisect_right(res.trace, (local, float("inf")))
                 for at, until, head, _, _, x, y in reversed(res.trace[max(0, i - 400):i]):
                     if until > local and x is not None:
                         lit.setdefault((x, y), head)
-            elif res.visits:                # its playheads may be on this board now
-                i = bisect.bisect_right(res.visits, (local, float("inf")))
-                for at, until, _, name, x, y in reversed(res.visits[max(0, i - 400):i]):
+        key = (section.id, part.start, part.key)
+        if key not in self.visitors:        # which tracks' playheads leave their own boards in this part: found once
+            self.visitors[key] = [
+                (QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)]), other, res.visits)
+                for ti, other in enumerate(self.main.project.tracks) if part.plays(other)
+                for res in [score.result(other, section, part)] if res.visits and not res.error]
+        for colour, other, visits in self.visitors[key]:
+            if other is not track:
+                i = bisect.bisect_right(visits, (local, float("inf")))
+                for at, until, _, name, x, y in reversed(visits[max(0, i - 400):i]):
                     if until > local and name == track.name:
-                        lit[(x, y)] = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
+                        lit[(x, y)] = colour
         return lit
 
     PLAYS = re.compile(r"(?:[A-Za-z_]\w*\s*:\s*)?(note|emit|chord|play|flow|steps|phrase)\b")
@@ -1820,6 +1825,8 @@ class Ribbon(QWidget):
             return
         names = {s.name: s for s in self.main.project.sections}
         lit, tw, th = self.lit(beat), self.tw, self.th
+        p.save()
+        p.setClipRect(chip.adjusted(2, 2, -2, -2))
         x0 = chip.x() + self.LABEL + 2
         y0 = chip.y() + (chip.height() - th * len(self.board)) / 2
         p.setFont(mono(8 if th < 14 else 9))
@@ -1858,6 +1865,7 @@ class Ribbon(QWidget):
                 p.setPen(QPen(QColor("#101116"), 0.8))
                 p.setBrush(QColor(TEXT))
                 p.drawPolygon(CellGrid.triangle(QPointF(x0 + x * tw + 3.5, y0 + y * th + 3.5), lang.heading(d), 2.6))
+        p.restore()
 
     def mousePressEvent(self, e):
         left, k, m = self.span()
@@ -2060,6 +2068,7 @@ class Main(QMainWindow):
         self.watch.start()
         self.ready = True
         self.sync_access()
+        self.grid.setFocus()        # the keys start on the arrangement, not in the tempo field
         if sound:
             QTimer.singleShot(150, self, self.start_sound)
 
@@ -2689,6 +2698,8 @@ class Main(QMainWindow):
 
     def refresh(self):
         self.grid.check_height()
+        if not (self.player and self.player.playing):
+            self.show_where(None)           # at rest the readout says where Play would start
         k, t, s = self.selection[0], self.sel_track(), self.sel_section()
         text, colour = "", DIM
         if k == "cell" and t and s:
