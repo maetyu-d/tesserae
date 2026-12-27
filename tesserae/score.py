@@ -398,8 +398,12 @@ class Score:
             if other is track:
                 raise lang.Problem(f"{name} reads itself; last is what it played the time before")
             if (other.id, section.id, part.visit if part else 0) in self.reading:
-                first, second = sorted((track.name, name))      # the same words whichever was worked out first
-                raise lang.Problem(f"{first} and {second} read each other, so neither can go first")
+                # everyone in the circle, in the same words whichever was worked out first
+                at = self.reading.index((other.id, section.id, part.visit if part else 0))
+                names = {t.name for t in self.players() for slot in self.reading[at:] if t.id == slot[0]} | {track.name, name}
+                names = sorted(names)
+                raise lang.Problem(f"{', '.join(names[:-1])} and {names[-1]} read each other, so "
+                                   f"{'neither' if len(names) == 2 else 'none'} can go first")
             return self.result(other, section, part)
         return read
 

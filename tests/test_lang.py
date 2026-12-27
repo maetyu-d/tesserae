@@ -428,6 +428,19 @@ class Stochastic(unittest.TestCase):
                             ("note(chain([60]))", "or a tune to learn from"), ("chain = 3 | note(60)", "already means something")):
             self.fails(code, words)
 
+    def test_a_cloud_never_fails_by_chance(self):
+        for take in range(40):                          # a leap beyond the range of pitch is left out, whatever is drawn
+            r = self.run_cell(f"take({take}) | cloud(density: 8, around: 60, spread: 3, shape: \\cauchy, beats: 8)", length=8)
+            self.assertIsNone(r.error, f"take {take}: {r.error}")
+            self.assertTrue(r.events and all(0 <= e.pitch <= 127 for e in r.events))
+        top = self.run_cell("cloud(density: 8, around: 126, spread: 6, beats: 20)", length=20)
+        self.assertIsNone(top.error)
+        self.assertTrue(40 < len(top.events) < 130 and max(e.pitch for e in top.events) == 127)
+        chord = self.run_cell("cloud(density: 8, around: 126, spread: 9, from: [0, 4, 7], beats: 20)", length=20)
+        self.assertIsNone(chord.error)
+        self.assertTrue(chord.events and all(e.pitch <= 127 and e.pitch % 12 in (0, 4, 7) for e in chord.events))
+        self.fails("note(200)", "outside 0 to 127")                                         # a note you write still says so
+
     def test_a_clouds_walls_can_move(self):
         r = self.run_cell("cloud(density: 10, around: 60, spread: 30, low: [60, 48], high: [60, 72], beats: 40)", length=40)
         self.assertIsNone(r.error, str(r.error))

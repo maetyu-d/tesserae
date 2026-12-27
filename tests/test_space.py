@@ -898,6 +898,14 @@ class Window(unittest.TestCase):
         self.w.select(("track", rain.id))
         self.w.roll()
         self.assertIn("Select a cell", said[-1])
+        good = p.cell(rain, mist)
+        self.w.select(("cell", rain.id, mist.id))
+        self.w.set_cell_code(rain, mist, "cloud(density: 99)")
+        steps = len(self.w.undo_stack)
+        self.w.roll()                                                   # a cell with a mistake is mended first
+        self.assertIn("has a mistake", said[-1])
+        self.assertEqual((p.takes, len(self.w.undo_stack)), ({}, steps))
+        self.w.set_cell_code(rain, mist, good)
         self.w.select(("cell", rain.id, storm.id))                      # roll, then keep it: Bake writes the take that was chosen
         self.w.roll()
         chosen = sorted(notes(rain, storm))

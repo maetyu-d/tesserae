@@ -1595,13 +1595,16 @@ class Machine:
         size, allowed, heard, sounding = len(h.scale[0]), None, None, [None, None]
         classes = {}
 
-        def pitch_class(d):
-            """Which of the twelve notes a step of this cloud's own scale is."""
+        def key_of(d):
+            """The piano key a step of this cloud's own scale lands on."""
             if d not in classes:
                 steps, root = h.scale
                 octave, i = divmod(d, len(steps))
-                classes[d] = int(round(root + getattr(steps, "period", 12) * octave + steps[i] + h.semitones)) % 12
+                classes[d] = root + getattr(steps, "period", 12) * octave + steps[i] + h.semitones
             return classes[d]
+
+        def pitch_class(d):
+            return int(round(key_of(d))) % 12
         if isinstance(got.get("from"), Phrase):     # the notes sounding in a phrase, or on another track, at that moment
             if "weights" in got:
                 raise Problem("weights: goes with a list of steps, as in from: [0, 2, 4], weights: [3, 1, 2]")
@@ -1671,7 +1674,7 @@ class Machine:
                 reach = max(size, min(48, math.ceil({"gauss": 4, "uniform": 1, "cauchy": 30}[shape] * w)))
                 table, total = [], 0.0
                 for d in range(math.floor(c - reach), math.ceil(c + reach) + 1):
-                    if inside(d) and permit(d):
+                    if inside(d) and permit(d) and 0 <= key_of(d) <= 127:
                         far = abs(d - c)
                         near = (far <= w) if shape == "uniform" else 0.0 if not w else \
                             math.exp(-far * far / (2 * w * w)) if shape == "gauss" else 1 / (1 + (far / w) ** 2)
@@ -1715,6 +1718,8 @@ class Machine:
                 slot = bisect.bisect_right(times, when % cycle if cycle > 0 else when) - 1
                 sounding[0], sounding[1] = slot, sets[max(slot, 0)]
             degree = chosen(c, w) if allowed or heard else drawn(c, w)
+            if self.ctx.pitched and not 0 <= key_of(degree) <= 127:
+                continue                        # a leap beyond the range of pitch is not heard: chance never makes a mistake
             at = Fraction(int(t * 480), 480)        # free time, on a grid too fine to hear, so that Bake can write it down
             if grain:
                 at = (at // grain) * grain

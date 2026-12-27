@@ -289,6 +289,7 @@ class Reading(unittest.TestCase):
         self.cell(self.b, "play(from(\\a))")
         for t in (self.a, self.b, self.a):
             self.assertIn("read each other", str(self.score.result(t, self.sec).error))
+        self.assertIn("a and b read each other, so neither can go first", str(self.score.result(self.a, self.sec).error))
         self.cell(self.b, "note(0, step: 16)")                   # and mending one mends both
         self.assertEqual(self.got(self.a), [(0, 60)])
 

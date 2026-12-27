@@ -3343,6 +3343,8 @@ class Main(QMainWindow):
             r = self.score.result(track, section)
             return r.error and str(r.error), [(e.beat, e.hold, e.pitch, sorted(e.controls.items())) for e in r.events]
         before, steps = heard(), len(self.undo_stack)
+        if before[0] and step > 0:
+            return self.announce(f"{track.name}, {section.name} has a mistake; mend it before rolling again.", force=True)
         self.checkpoint()
         self.project.set_take(track, section, new)
         if heard() == before and step > 0 and not old:   # nothing here is drawn by chance: leave it as it was

@@ -223,7 +223,7 @@ After Xenakis: say how the numbers are spread, how many notes there are and wher
 | `poisson(3)` | A count of things that happen 3 times on average: a whole number. |
 | `round(x)`, `round(x, 1/4)` | The nearest whole number, or the nearest multiple of a grain. |
 
-These give decimals, and a scale step is a whole number, so round them: `note(round(gauss(4, 2)))`. For time, keep to a grid and above zero: `step: max(1/4, round(expo(1/2), 1/4))`.
+These give decimals, and a scale step is a whole number, so round them: `note(round(gauss(4, 2)))`. For time, keep to a grid and above zero: `step: max(1/4, round(expo(1/2), 1/4))`. A draw can land anywhere, and `cauchy` leaps far, so a note's pitch may need keeping in range: `note(clamp(round(cauchy(4, 1)), -7, 14))`.
 
 **Clouds.** `cloud( )` fills a stretch of time with notes at a density rather than one by one:
 
@@ -239,6 +239,7 @@ cloud(density: [0, 12], around: [0, 9], spread: [0, 3], beats: 8, grain: 1/4, lo
 - `grain: 1/4` moves every note back onto a grid. Without it the notes fall freely in time.
 - `low:` and `high:` are walls: a pitch beyond one is thrown back inside. They can be shapes too, so the walls move: `low: [7, 0], high: [7, 14]` opens from one note into two octaves.
 - `shape:` is `\gauss` (the default), `\uniform` or `\cauchy`.
+- A cloud never fails by chance: a note drawn beyond the range of pitch is left out.
 - `from: [0, 2, 4]` keeps the cloud to those steps of the scale, in any octave: a cloud of chord notes. `around:` and `spread:` still say which register, and notes nearer the centre are likelier. `weights: [3, 1, 2]` makes some of them commoner than others.
 - `from: from(\pad)` follows another track: the cloud keeps to whichever notes the pad is sounding at that moment, in any octave, and through a silence to the notes last heard. Change the pad's chords and the cloud goes with them. A phrase works the same way, as in `from: chords` with `def chords = steps([[0, 2, 4], [3, 5, 7]], step: 4)`, and is gone round again if the cloud outlasts it.
 - `hold:` and any control of the instrument are read afresh for every note, so each can be drawn: `cloud(density: 8, amp: uniform(0.02, 0.1), pan: gauss(0, 0.4), hold: max(1/8, round(expo(1/2), 1/8)))`. A list is a shape across the cloud, as it is for density: `amp: [0, 0.1]` fades it in and `amp: [0, 0.1, 0]` fades it in and out.
@@ -402,7 +403,7 @@ if(visit == 0, { play(seed) }, { play(last.rotate(1/2).transpose(2)) })   // eac
 - Only the notes cross over: their beats, lengths and pitches. The other instrument's controls stay behind.
 - A track that is muted, or left out by the form's `only:`, can still be read. That makes a silent guide track possible.
 - Nothing is listened to while playing. The whole song is worked out first, so this is repeatable and renders the same as it plays.
-- Two tracks that read each other in the same section are a mistake in both (`arp and bass read each other, so neither can go first`); to feed back, read `last`. A cell that reads a broken cell uses that cell's last working version if there is one.
+- Two tracks that read each other in the same section are a mistake in both (`arp and bass read each other, so neither can go first`; a longer circle names every track in it); to feed back, read `last`. A cell that reads a broken cell uses that cell's last working version if there is one.
 - A cell made from others shows `⇠ bass` or `⇠ last` in its corner. Editing the cell it reads changes it straight away.
 - When a section is looped on its own or drawn in the arrangement, it is its first playing, so `last` is empty there.
 
