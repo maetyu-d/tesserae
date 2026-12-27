@@ -70,6 +70,7 @@ class Event:
     hold: float            # beats the gate stays open
     pitch: object          # MIDI number, or None for the instrument's own pitch
     controls: dict = field(default_factory=dict)
+    glide: tuple = None    # (the pitch it slides from, over how many beats), or None
 
 
 @dataclass
@@ -728,7 +729,10 @@ class Head:
         self.muted = self.stopped = False
         self.deadline, self.flows = None, []
         self.sounding = None    # the time of the one note being set, inside a cloud
-        self.rng = Dice(f"{seed}/{ident}")
+        self.key = f"{seed}/{ident}"
+        self.rng = Dice(self.key)
+        self.voiced = None      # the pitches it sounded last, for the next to glide from
+        self.drifts = {}        # the points a drift has passed through, so each is drawn once
         self.drawn = set()      # the names whose values were left to chance
         self.slot = EMPTY
         self.played = None      # in the form: which of the plays this playhead made last
@@ -888,6 +892,66 @@ def _harmonics(h, partials):
     scale = Tuning(12 * math.log2(k / partials[0]) for k in partials)
     scale.period = 12 * (int(math.log2(partials[-1] / partials[0])) + 1)      # the octave above the highest of them
     return scale
+
+
+CARLOS = {"alpha": 77.965, "beta": 63.833, "gamma": 35.099}     # Wendy Carlos's scales: cents to a step, no octave
+
+
+def even(cents):
+    scale = Tuning([0.0])
+    scale.period = cents / 100
+    return scale
+
+
+@function("equal", 1)
+def _equal(h, cents):
+    """A scale of equal steps of so many cents, which need not fit the octave: equal(78) is close to Carlos's alpha."""
+    cents = float(number(cents, "equal"))
+    if not 5 <= cents <= 1200:
+        raise Problem("equal(78) takes the size of a step in cents, from 5 to 1200; a semitone is 100")
+    return even(cents)
+
+
+@function("ratios", 1)
+def _ratios(h, ratios):
+    """A scale in just intonation: ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8]) counts each step from the root.
+    It comes round at the octave above the highest, or at the last ratio itself if that is an octave of the first."""
+    example = "ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8])"
+    if not isinstance(ratios, list) or not ratios:
+        raise Problem(f"ratios needs a list of them, as in {example}")
+    found = sorted({number(r, "ratios") for r in flat(ratios)})
+    if found[0] <= 0 or len(found) > 64 or found[-1] > 128 * found[0]:
+        raise Problem(f"ratios are above zero, up to 64 of them within seven octaves, as in {example}")
+    span = math.log2(found[-1] / found[0])
+    if len(found) > 1 and abs(span - round(span)) < 1e-9:      # the last is the octave: there it comes round
+        found, octaves = found[:-1], int(round(span))
+    else:
+        octaves = int(span) + 1
+    scale = Tuning(12 * math.log2(r / found[0]) for r in found)
+    scale.period = 12 * octaves
+    return scale
+
+
+@function("drift", 1, 2)
+def _drift(h, period, which=0):
+    """A value that wanders smoothly between -1 and 1 by chance, reaching somewhere new every `period` beats,
+    as the Buchla's Source of Uncertainty does. A second number gives another drift, apart from the first."""
+    period = float(number(period, "drift"))
+    if period <= 0:
+        raise Problem("drift reaches somewhere new every so many beats, more than zero")
+    now = float(h.time if h.sounding is None else h.sounding) / period
+    i = math.floor(now)
+    def point(j):
+        spot = (h.key, which, j)
+        if spot not in h.drifts:
+            if len(h.drifts) > 4096:
+                h.drifts.clear()
+            h.drifts[spot] = random.Random(f"{h.key}/drift {shown(which)}/{j}").uniform(-1, 1)
+        return h.drifts[spot]
+    number(which, "drift")
+    a, b = point(i), point(i + 1)
+    h.rng.thrown = True
+    return a + (b - a) * (1 - math.cos(math.pi * (now - i))) / 2
 
 
 @function("sway", 1, 2)
@@ -1208,6 +1272,8 @@ class Machine:
         if rate != 1:       # the cell ran at its own tempo: put its times back on the song's beats
             for e in self.out.events:
                 e.beat, e.hold = e.beat / rate, e.hold / rate
+                if e.glide:
+                    e.glide = (e.glide[0], e.glide[1] / rate)
             # A phrase another playhead had already begun may run past an end that the new tempo brought nearer.
             self.out.events = [e for e in self.out.events if e.beat < self.out.beats]
             self.out.gains = [(at / float(rate), to, length / float(rate)) for at, to, length in self.out.gains]
@@ -1517,6 +1583,10 @@ class Machine:
 
     def check_controls(self, controls):
         for k, v in controls.items():
+            if k == "glide":            # the language's own: the pitch slides from the note before
+                for one in flat(v) if isinstance(v, list) else [v]:
+                    number(one, k)
+                continue
             if self.ctx.params is not None and k not in self.ctx.params:
                 known = ", ".join(sorted(self.ctx.params)) or "none"
                 raise Problem(f"{self.ctx.track_name or 'this instrument'} has no control '{k}' (it has: {known})")
@@ -1571,6 +1641,7 @@ class Machine:
         finally:
             h.semitones -= semitones
         merged = {**h.defaults, **controls}
+        glide = merged.pop("glide", None)
         for k in range(hits):
             at = onset + k * stroke if k else onset
             if not earlier(at, end):
@@ -1578,10 +1649,17 @@ class Machine:
             if odds is not None and not h.rng.random() * 100 < odds:
                 continue
             values = {c: float(v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
-            for p in pitches:
+            length = float(stroke if hold is None else hold)
+            over = glide[k % len(glide)] if isinstance(glide, list) and glide else glide
+            over = min(max(float(over), 0.0), length) if is_number(over) else 0.0
+            for i, p in enumerate(pitches):
                 if len(self.out.events) >= MAX_EVENTS:
                     raise Problem(f"more than {MAX_EVENTS} notes in one cell")
-                self.out.events.append(Event(float(at), float(stroke if hold is None else hold), p, values))
+                source = h.voiced[min(i, len(h.voiced) - 1)] if over and h.voiced and p is not None else None
+                bend = (source, over) if source is not None and source != p else None
+                self.out.events.append(Event(float(at), length, p, values, bend))
+            if pitches and pitches[0] is not None:
+                h.voiced = pitches
 
     def span(self, h, v, what, zero=False):
         """A length of time. One that chance draws too short takes the shortest there is, a 480th of a beat:
@@ -2074,8 +2152,10 @@ class Machine:
     def do_scale(self, h, env, args, named):
         got = self.only(h, env, args, named, ["name", "root", "period"], 1)
         name = got["name"]
+        if isinstance(name, Symbol) and name in CARLOS:
+            name = even(CARLOS[name])
         period = whole(got["period"], "period") if "period" in got else getattr(name, "period", 12)
-        if not 1 <= period <= 96:
+        if not isinstance(name, Tuning) and not 1 <= period <= 96:
             raise Problem("a scale repeats every 1 to 96 semitones")
         if period != 12 and not isinstance(name, list):
             raise Problem("period: goes with a scale written as a list, as in scale([0, 3, 7, 10], period: 14)")
@@ -2087,7 +2167,7 @@ class Machine:
             raise Problem("a scale needs at least one step, as in scale([0, 2, 7], root: C3)")
         elif isinstance(name, Tuning):
             if "period" in got:
-                raise Problem("a scale of harmonics has its own period; leave period: out")
+                raise Problem("a scale made by harmonics, ratios or equal has its own period; leave period: out")
             steps = Steps(name)
             steps.period = period
         elif isinstance(name, list):
@@ -2098,7 +2178,7 @@ class Machine:
         elif isinstance(name, Symbol) and name in SCALES:
             steps = SCALES[name]
         else:
-            raise Problem(f"no scale {describe(name)}; there is \\midi, \\" + ", \\".join(SCALES))
+            raise Problem(f"no scale {describe(name)}; there is \\midi, \\" + ", \\".join([*SCALES, *CARLOS]))
         h.scale = (steps, root)
         return
         yield
@@ -2356,7 +2436,8 @@ class Machine:
         take(visit) gives a section different draws each time the form plays it."""
         got = self.only(h, env, args, named, ["number"], 1)
         if not self.elsewhere():
-            h.rng = Dice(f"{self.seed}/{h.id}/take {shown(number(got['number'], 'take'))}")
+            h.key = f"{self.seed}/{h.id}/take {shown(number(got['number'], 'take'))}"
+            h.rng = Dice(h.key)
         return
         yield
 
@@ -2583,6 +2664,21 @@ class Machine:
                 n["beat"], n["step"] = n["beat"] * by, n["step"] * by
                 n["hold"] = None if n["hold"] is None else n["hold"] * by
             return Phrase(notes, phrase.length * by, phrase.column * by)
+        elif name == "share" and len(args) == 2:
+            among, which = whole(args[0], "share"), whole(args[1], "share")     # one line passed between several players
+            if not 1 <= among <= 64 or not 0 <= which < among:
+                raise Problem("share(3, 0) is the first of three players' part of the phrase; they count from 0")
+            order = sorted(notes, key=lambda n: n["beat"])
+            notes = [n for i, n in enumerate(order) if i % among == which]
+        elif name == "at" and len(args) == 1:
+            order = sorted(notes, key=lambda n: n["beat"])                      # any note of it, called up by number
+            if not order:
+                return BLANK
+            n = order[math.floor(number(args[0], "at")) % len(order)]
+            d, lift = n["degree"], n.get("semitones", 0)
+            if lift and not isinstance(d, list):
+                d = Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift) if is_number(d) else d
+            return d
         elif name == "expand" and len(args) == 1:
             by = number(args[0], "expand")              # every interval from the first note, so many times as wide
             first = next((n["degree"] for n in notes if isinstance(n["degree"], Pitch) or is_number(n["degree"])), None)
@@ -2614,8 +2710,8 @@ class Machine:
                 if h.rng.random() * 100 < odds:
                     n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
-            raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), with([beat, pitch]), "
-                          "without(beat), and by chance keep(50), shuffle() and wander(2)")
+            raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), share(2, 0), at(3), "
+                          "with([beat, pitch]), without(beat), and by chance keep(50), shuffle() and wander(2)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
 

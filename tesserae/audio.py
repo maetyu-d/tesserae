@@ -136,8 +136,15 @@ class Mix:
         args = []
         for k, v in event.controls.items():
             args += [k, float(v)]
+        self.bends = []         # [(beats after the start, messages)]: a glide is the note's pitch moved in small steps
         if inst.pitched and event.pitch is not None:
-            args += ["freq", 440.0 * 2 ** ((event.pitch - 69) / 12)]
+            hertz = lambda pitch: 440.0 * 2 ** ((pitch - 69) / 12)
+            if event.glide:
+                source, over = event.glide
+                steps = max(2, min(48, round(over * 32)))
+                self.bends = [(over * i / steps, [message("/n_set", node, "freq", hertz(source + (event.pitch - source) * i / steps))])
+                              for i in range(1, steps + 1)]
+            args += ["freq", hertz(event.glide[0] if event.glide else event.pitch)]
         if inst.routed:
             args += ["out", bus]
         start.append(message("/s_new", inst.name, node, 0, group, *args))
@@ -172,6 +179,7 @@ def render(project, score, library, path, rate=48000):
             continue
         start, end = mix.note(track, inst, event, strip_level(project, track), 0)
         timed.append((m.seconds(beat), start))
+        timed += [(m.seconds(beat + after), msgs) for after, msgs in mix.bends]
         if end:
             timed.append((m.seconds(beat + event.hold), end))
     timed.sort(key=lambda x: x[0])
@@ -401,6 +409,8 @@ class Player:
                 self.levels.setdefault(track.id, level)
                 when = self.t_sent + m.seconds(beat) - base
                 self.server.send(bundle(when, on))
+                for after, msgs in self.server.mix.bends:
+                    self.server.send(bundle(self.t_sent + m.seconds(beat + after) - base, msgs))
                 if off:
                     self.server.send(bundle(self.t_sent + m.seconds(beat + event.hold) - base, off))
             length = m.seconds(end) - base

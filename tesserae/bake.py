@@ -53,6 +53,8 @@ def phrase(events, beats, rate=1):
     if not events:
         return "// baked: nothing plays here\n"
     for e in events:
+        if e.glide:
+            raise Refused("a glide depends on the note before it, and cannot be written out note by note")
         if e.pitch is not None and not (e.pitch == int(e.pitch) and 12 <= e.pitch <= 127):
             raise Refused("a pitch between semitones, or below C0, cannot be written as a note name")
     shared = {}                 # settings every note has: written once

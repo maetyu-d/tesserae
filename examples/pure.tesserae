@@ -1,0 +1,122 @@
+{
+  "tempo": 84,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Pure: just intonation that follows the harmony, one tune passed between three players, and a lead that glides.\n// every step is a ratio of the root, so every chord on the root is pure\ndef just = ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8])\n// the tune: [beat, step of the scale]\ndef tune = phrase([0, 0], [1/2, 2], [1, 4], [3/2, 7], [2, 5], [5/2, 3], [3, 2], [7/2, 1], beats: 4, step: 1/2)\n// the root, unless the form names another: the whole scale is tuned again from it\nhome = C3\n",
+  "form": "// the root moves; the tuning moves with it, as Wendy Carlos retuned for every key\nRound | Round(home: F2) | Sing(home: F2) | Round(home: G2) | Sing | @\n",
+  "tracks": [
+    {
+      "id": 4,
+      "name": "pad",
+      "instrument": "apadMH",
+      "code": "scale(just, root: home)\nset(amp: 0.06)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "one",
+      "instrument": "kalimba",
+      "code": "scale(just, root: home + 12)\nset(amp: 0.09)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "two",
+      "instrument": "marimba1",
+      "code": "scale(just, root: home + 12)\nset(amp: 0.14)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "three",
+      "instrument": "FMRhodes1",
+      "code": "scale(just, root: home + 12)\nset(amp: 0.5)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(just, root: home - 12)\nset(amp: 0.17, modRatio: 2, modIndex: 90)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Round",
+      "bars": 2,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Sing",
+      "bars": 4,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 4,
+      "section": 1,
+      "code": "// a pure triad: 4 to 5 to 6\nnote([0, 2, 4], step: 8, hold: 8)\n"
+    },
+    {
+      "track": 4,
+      "section": 3,
+      "code": "// a pure triad: 4 to 5 to 6\nnote([0, 2, 4], step: 8, hold: 8)\n"
+    },
+    {
+      "track": 5,
+      "section": 1,
+      "code": "// every third note of the tune: the three play it between them\nplay(tune.share(3, 0), pan: -0.7)\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "// every third note of the tune: the three play it between them\nplay(tune.share(3, 1), pan: 0)\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "// every third note of the tune: the three play it between them\nplay(tune.share(3, 2), pan: 0.7)\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "// any note of the tune, called up by a value that drifts; the sound drifts from side to side too\nscale(just, root: home + 24) | note(tune.at(drift(4) * 4), step: 1/2, pan: drift(8, 1))\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "chord(0, step: 2, hold: 1) | chord(3, step: 2, hold: 1, inversion: 1)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "// the tune at half speed, each note sliding up or down from the one before\nplay(tune.stretch(2), beats: 8, glide: 1/3)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "note(0, step: 3, hold: 2) | note(4, step: 1, hold: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "note(0, step: 2, hold: 3/2) | note(0, step: 1, hold: 1) | note(4, step: 1, hold: 1, glide: 1/2)\n"
+    }
+  ],
+  "next_id": 9,
+  "version": 2
+}

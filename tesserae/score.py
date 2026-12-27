@@ -485,5 +485,6 @@ class Score:
                     for e in self.result(who, part.section, part).events:
                         if start <= at + e.beat < end:
                             if part.transpose and e.pitch is not None:
-                                e = dataclasses.replace(e, pitch=max(0, min(127, e.pitch + part.transpose)))
+                                e = dataclasses.replace(e, pitch=max(0, min(127, e.pitch + part.transpose)), glide=e.glide and (
+                                    max(0, min(127, e.glide[0] + part.transpose)), e.glide[1]))
                             found.append((at + e.beat, track, e))

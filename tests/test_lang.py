@@ -560,6 +560,66 @@ class Stochastic(unittest.TestCase):
                             ("formula(tune, \\A)", "belongs in the form")):
             self.fails(tune + code, words)
 
+    def test_scales_of_equal_steps_and_of_ratios(self):
+        import math
+        got = self.pitches("scale(\\alpha, root: 60) | note(seq(beat, 0, 4, 5, 9), step: 1)", length=4)
+        for n, pitch in zip((0, 4, 5, 9), got):                     # Carlos's alpha: 78 cents a step, and no octave
+            self.assertAlmostEqual(pitch, 60 + n * 0.77965, places=6)
+        self.assertAlmostEqual(got[3], 67.02, places=1)             # nine steps make a pure fifth, near enough
+        self.assertEqual(self.pitches("scale(equal(100), root: 60) | note(seq(beat, 0, 4, 7), step: 1)", length=3), [60, 64, 67])
+        just = "scale(ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8]), root: 60) | note(seq(beat, 0, 1, 2, 3, 4, 5, 6, 7), step: 1)"
+        for ratio, pitch in zip((1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8, 2), self.pitches(just, length=8)):
+            self.assertAlmostEqual(pitch, 60 + 12 * math.log2(ratio), places=6)
+        octave = self.pitches("scale(ratios([1, 5/4, 3/2, 2]), root: 60) | note(seq(beat, 0, 3), step: 1)", length=2)
+        self.assertEqual(octave, [60, 72])                          # a last ratio of 2 is where it comes round
+        for code, words in (("scale(equal(2))", "from 5 to 1200"), ("scale(ratios([]))", "a list of them"),
+                            ("scale(ratios([0, 1]))", "above zero"), ("scale(equal(78), period: 3)", "its own period")):
+            self.fails(code + " | note(0)", words)
+
+    def test_a_line_shared_and_a_note_called_up(self):
+        tune = "def tune = phrase([0, 60], [1, 62], [3/2, 67], [2, 60], [3, 64], beats: 4)\nscale(\\midi) | "
+        got = lambda code, **kw: [(e.beat, e.pitch) for e in self.run_cell(tune + code, **kw).events]
+        parts = [got(f"play(tune.share(3, {k}))") for k in range(3)]
+        self.assertEqual(parts, [[(0, 60), (2, 60)], [(1, 62), (3, 64)], [(1.5, 67)]])
+        self.assertEqual(sorted(sum(parts, [])), got("play(tune)"))            # between them, the whole tune
+        self.fails(tune + "play(tune.share(3, 3))", "they count from 0")
+        self.assertEqual([p for _, p in got("note(tune.at(beat), step: 1)", length=7)], [60, 62, 67, 60, 64, 60, 62])
+        self.assertEqual(got("note(tune.transpose(12).at(-1), step: 4)"), [(0, 76)])
+        self.assertIsNone(self.run_cell(tune + "note(tune.at(drift(2) * 5), step: 1/2)").error)
+
+    def test_a_glide_from_the_note_before(self):
+        r = self.run_cell("scale(\\midi) | set(glide: 1/2) | note(60, step: 1) | note(67, step: 1) | note([60, 64], step: 1) "
+                          "| note(64, step: 1/4, glide: 4) | stop()")
+        self.assertEqual([(e.pitch, e.glide) for e in r.events],
+                         [(60, None), (67, (60, 0.5)), (60, (67, 0.5)), (64, (67, 0.5)), (64, (60, 0.25))])    # no longer than the note
+        r = self.run_cell("def tune = phrase([0, 60], [1, 62], [2, 62], beats: 4)\nscale(\\midi) | play(tune, glide: 1/4)")
+        self.assertEqual([e.glide for e in r.events], [None, (60, 0.25), None])                               # the same pitch: nothing to slide
+        r = self.run_cell("note(0, step: 1, glide: 1) | note(0, step: 1)", pitched=False, length=2)
+        self.assertEqual([e.glide for e in r.events], [None, None])
+        self.fails("note(0, glide: \\a)", "glide needs a number")
+        r = self.run_cell("tempo(tempo * 2) | scale(\\midi) | note(60, step: 1) | note(67, step: 1, glide: 1/2) | stop()")
+        self.assertEqual([(e.beat, e.hold, e.glide) for e in r.events][1][0::2], (0.5, (60, 0.25)))    # at the track's own tempo
+        from tesserae import audio, instruments, lang
+        mix, inst = audio.Mix() if hasattr(audio, "Mix") else None, next(i for i in instruments.scan().values() if i.pitched)
+        if mix is not None:
+            from tesserae.model import Project
+            track = Project.blank().tracks[0]
+            mix.note(track, inst, lang.Event(0.0, 1.0, 72, {}, (60, 0.5)), 1.0, 0)
+            self.assertEqual(len(mix.bends), 16)
+            self.assertAlmostEqual(mix.bends[-1][0], 0.5)
+            self.assertAlmostEqual(audio.decode(mix.bends[-1][1][0])[1][-1], 440.0 * 2 ** (3 / 12), places=3)           # it arrives on the note
+
+    def test_a_value_that_drifts(self):
+        code = "scale(\\midi) | note(60, step: 1/4, amp: drift(4) / 4 + 0.5)"
+        levels = lambda c, **kw: [e.controls["amp"] for e in self.run_cell(c, length=16, params={"amp"}, **kw).events]
+        first = levels(code)
+        self.assertEqual(first, levels(code))                                   # the same every time
+        self.assertTrue(all(0.25 <= v <= 0.75 for v in first) and max(first) - min(first) > 0.1)
+        self.assertTrue(max(abs(a - b) for a, b in zip(first, first[1:])) < 0.06)   # and smooth
+        self.assertNotEqual(first, levels(code.replace("drift(4)", "drift(4, 1)")))
+        self.assertNotEqual(first, levels("take(1) | " + code))                 # another take, another wander
+        self.fails("note(drift(0))", "more than zero")
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -835,6 +895,36 @@ class OvertonesExample(unittest.TestCase):
         firsts = [score.result(voice, q.section, q).events[0].pitch for q in score.parts if q.section.name == "Still"]
         self.assertEqual([round(x, 2) for x in firsts], [57, 60.86, 62.51])        # the tune's own notes, one to a section
         self.assertTrue(len(pans) > 8 and min(pans) < -0.9 and max(pans) > 0.9)     # and the sound moves
+
+
+class PureExample(unittest.TestCase):
+    """The example in just intonation, with a shared line, a gliding lead and drift."""
+    def test_tuning_touch_and_uncertainty(self):
+        import math
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "pure.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Round", "Round", "Sing", "Round", "Sing"])
+        just = {round(12 * math.log2(r) % 12, 3) for r in (1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8)}
+        by = {t.name: t for t in p.tracks}
+        for q, root in zip(score.parts, (48, 41, 41, 43, 48)):
+            for t in p.tracks:
+                r = score.result(t, q.section, q)
+                self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
+                for e in r.events:                                  # every pitch a ratio of the root the form gave
+                    self.assertIn(round((e.pitch - root) % 12, 3), just, t.name)
+        first = score.parts[0]
+        parts = [[(e.beat, e.pitch) for e in score.result(by[n], first.section, first).events] for n in ("one", "two", "three")]
+        self.assertEqual([len(x) for x in parts], [6, 6, 4])
+        self.assertEqual(len({beat for x in parts for beat, _ in x}), 16)       # no two of them on the same note
+        sing = score.parts[2]
+        lead = score.result(by["three"], sing.section, sing).events
+        self.assertTrue(all(e.glide for e in lead[1:]) and lead[0].glide is None)
+        pans = [e.controls["pan"] for e in score.result(by["one"], sing.section, sing).events]
+        self.assertTrue(max(pans) - min(pans) > 0.3 and len(set(pans)) > 8)
 
 
 if __name__ == "__main__":

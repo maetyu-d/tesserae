@@ -348,6 +348,24 @@ note(centre, step: 1) | play(tune.stretch(1/4))
 
 `examples/overtones.tesserae` uses the first, third and fourth: every pitch is a partial of one low A, a tune of six notes sets the lengths of the sections and is heard inside them stretched, narrowed and upside down, and the voice and bells swing from side to side.
 
+### Tuning, touch and uncertainty
+
+Four things after Wendy Carlos and two after Suzanne Ciani.
+
+**Scales with no octave.** `scale(\alpha)`, `\beta` and `\gamma` are Carlos's scales from *Beauty in the Beast*: equal steps of about 78, 64 and 35 cents, chosen so that thirds and fifths come out nearly pure and the octave does not come out at all. A step is one degree, so in alpha `note(4)` is a minor third, `note(5)` a major third and `note(9)` a fifth. `scale(equal(78))` makes any such scale from the size of its step in cents.
+
+**Just intonation.** `scale(ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8]), root: C3)` tunes each step as a ratio of the root. It comes round at the octave above the highest ratio, or at the last one if that is an octave of the first. To keep every chord pure as the harmony moves, as Carlos did, let the form pass each section its root: `Verse(home: F2)` with `scale(ratios(…), root: home)` in the cells.
+
+**One line, several players.** `tune.share(3, 0)` is the first of three players' part of a phrase: every third note, at its own time. Give `share(3, 0)`, `share(3, 1)` and `share(3, 2)` to three tracks and the tune passes from instrument to instrument, as the lines of *Switched-On Bach* do.
+
+**Glide.** `note(4, glide: 1/2)` starts on the pitch of the note this playhead played before and slides to its own over half a beat, never for longer than the note lasts. `set(glide: 1/4)` makes every note glide, and `play(tune, glide: 1/4)` a whole phrase; chords slide voice by voice. It is done by moving the note's pitch in small steps, so it needs no special instrument, but a few instruments fix their pitch when a note starts and will not move. The word is the language's own: an instrument's own control called `glide` is no longer set by it. Bake leaves a cell with glides as it is.
+
+**A note called up by a value.** `tune.at(3)` is the fourth note of a phrase, counting round, as any stage of Ciani's Buchla sequencer can be called up by a voltage. Anything can do the calling: `note(tune.at(beat))`, `tune.at(walk(…))`, `tune.at(sway(8) * 4)`.
+
+**Drift.** `drift(8)` wanders smoothly between -1 and 1 by chance and reaches somewhere new every 8 beats, like the Buchla's Source of Uncertainty: `pan: drift(8)`, `amp: 0.3 + drift(4) / 10`. It is the same each time the song plays, and another take rolls it again. `drift(8, 1)` is a second drift, apart from the first.
+
+`examples/pure.tesserae` uses most of these: a just scale whose root the form moves from C to F to G, a tune that three instruments play between them, a lead that glides from note to note, and bells whose notes and place are called up by drift.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

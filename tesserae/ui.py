@@ -152,6 +152,10 @@ ends somewhere in the second, in beats from where the playhead stands; <code>ste
 <p><code>scale(harmonics(8), root: C2)</code> the notes of a harmonic series: partials 8 to 15, or a list of them ·
 <code>pan: sway(8)</code> swings between -1 and 1 every 8 beats · <code>tempo(tempoStep(7))</code> seven of twelve steps towards
 double the tempo · <code>tune.stretch(2)</code> twice as long · <code>tune.expand(2)</code> every interval twice as wide.</p>
+<p><code>scale(\\alpha)</code> <code>\\beta</code> <code>\\gamma</code> Carlos's scales of equal steps with no octave ·
+<code>scale(equal(78))</code> steps of 78 cents · <code>scale(ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8]))</code> just intonation ·
+<code>note(4, glide: 1/2)</code> slides from the note before · <code>tune.share(3, 0)</code> the first of three players' part ·
+<code>tune.at(k)</code> its k-th note · <code>drift(8)</code> wanders between -1 and 1 by chance.</p>
 <h4>THE FORM</h4>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
