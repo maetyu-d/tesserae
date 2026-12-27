@@ -716,7 +716,7 @@ MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetin
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
-RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "from", "last", "count"}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "from", "last", "count"}
 
 
 def function(name, low, high=None):
@@ -1492,48 +1492,140 @@ class Machine:
         tones = [root + 2 * i + (size if i < inversion else 0) for i in range(voices)]
         yield from self.strike(h, tones, got, extra)
 
+    CLOUD = ["density", "around", "spread", "beats", "grain", "low", "high", "shape", "from", "weights"]
+
+    def chain(self, node, h, env, args, named):
+        """A Markov chain: one of some states each time it is read, chosen by weights that depend on the state before.
+        Each chain in the code remembers where it is."""
+        got = self.only(h, env, args, named, ["states", "weights", "start"], 2)
+        states, rows = got["states"], got["weights"]
+        example = "as in chain([\\A, \\B], [[1, 3], [2, 1]]): after A, B three times in four; after B, A twice in three"
+        if not isinstance(states, list) or not 1 <= len(states) <= 64:
+            raise Problem("a chain needs a list of 1 to 64 states and a row of weights for each, " + example)
+        if not isinstance(rows, list) or len(rows) != len(states) or not all(isinstance(r, list) and len(r) == len(states) for r in rows):
+            raise Problem(f"a chain of {len(states)} states needs {len(states)} rows of {len(states)} weights, " + example)
+        now = h.walks.get(id(node))
+        if now is None or now >= len(states):       # its first reading: where it starts
+            now = 0
+            if "start" in got:
+                now = next((i for i, state in enumerate(states) if frozen_or_none(state) == frozen_or_none(got["start"])), None)
+                if now is None:
+                    raise Problem(f"a chain starts on one of its states, and {describe(got['start'])} is not one")
+        else:
+            weights = [float(number(w, "a weight")) for w in rows[now]]
+            if min(weights) < 0:
+                raise Problem("weights are zero or more")
+            if sum(weights) <= 0:
+                raise Problem(f"the chain has nowhere to go from {describe(states[now])}: its row of weights is all zero")
+            now = h.rng.choices(range(len(states)), weights)[0]
+        h.walks[id(node)] = now
+        return states[now]
+
     def do_cloud(self, h, env, args, named):
         """A mass of notes described by how many there are and where they tend to lie, not one by one."""
-        got, extra = self.take(h, env, args, named, ["density", "around", "spread", "beats", "grain", "hold", "low", "high", "shape"])
-        controls = self.check_controls(extra)
+        if len(args) > 3:
+            raise Problem("too many values; a cloud takes density, around and spread, and names the rest")
+        # hold and the instrument's controls are read afresh for every note, so each can be drawn by chance
+        each = {k: node for k, node in named.items() if k not in self.CLOUD}
+        got = self.only(h, env, args, {k: node for k, node in named.items() if k in self.CLOUD}, self.CLOUD)
+        self.check_controls({k: 0 for k in each if k != "hold"})
         length = beats(got["beats"], "a cloud") if "beats" in got else Fraction(self.ctx.beats_per_bar)
 
-        def pair(key, default, what):
-            """A setting that may glide across the cloud: one number, or [at its start, at its end]."""
-            v = got.get(key, default)
-            v = v if isinstance(v, list) else [v, v]
-            if len(v) != 2:
-                raise Problem(f"{what} is one number, or two for where it starts and ends, as in {key}: [2, 8]")
-            return float(number(v[0], what)), float(number(v[1], what))
-        thin, thick = pair("density", 4, "density")
-        centre = pair("around", self.tone(h), "around")
-        width = pair("spread", 2, "spread")
-        if not (0 <= thin <= 64 and 0 <= thick <= 64):
+        def shape_of(v, what):
+            """A setting that may change across the cloud: one number, or a list of where it stands from start to end,
+            evenly spaced: [2, 8] rises, [0, 9, 2] swells and falls."""
+            v = v if isinstance(v, list) else [v]
+            if not 1 <= len(v) <= 64:
+                raise Problem(f"{what} is one number, or up to 64 for its shape from start to end, as in {what}: [0, 9, 2]")
+            return tuple(float(number(i, what)) for i in v)
+
+        def level(points, along):
+            if len(points) == 1:
+                return points[0]
+            place = along * (len(points) - 1)
+            i = min(int(place), len(points) - 2)
+            return points[i] + (points[i + 1] - points[i]) * (place - i)
+        mass = shape_of(got.get("density", 4), "density")
+        centre = shape_of(got.get("around", self.tone(h)), "around")
+        width = shape_of(got.get("spread", 2), "spread")
+        if not (0 <= min(mass) and max(mass) <= 64):
             raise Problem("density counts notes a beat, from 0 to 64")
         if min(width) < 0:
             raise Problem("spread is zero or more")
         grain = beats(got["grain"], "grain") if "grain" in got else None
-        hold = beats(got["hold"], "hold") if "hold" in got else h.hold if h.hold is not None else grain or Fraction(1, 4)
+        steady = h.hold if h.hold is not None else grain or Fraction(1, 4)
         low = whole(got["low"], "low") if "low" in got else None
         high = whole(got["high"], "high") if "high" in got else None
         if low is not None and high is not None and high < low:
             raise Problem("a cloud's high is at or above its low")
         shape = got.get("shape", Symbol("gauss"))
-        draw = {"gauss": lambda c, w: c + h.rng.gauss(0, w) if w else c,
-                "uniform": lambda c, w: c + w * (2 * h.rng.random() - 1),
-                "cauchy": lambda c, w: c + w * max(-100.0, min(100.0, math.tan(math.pi * (h.rng.random() - 0.5))))}.get(
-                    str(shape) if isinstance(shape, Symbol) else None)
-        if draw is None:
+        shape = str(shape) if isinstance(shape, Symbol) and shape in ("gauss", "uniform", "cauchy") else None
+        if shape is None:
             raise Problem("a cloud's shape is \\gauss, \\uniform or \\cauchy")
-        span, top, t, seen, made = float(length), max(thin, thick), 0.0, set(), 0
-        while top > 0:                           # notes arrive at random at the densest rate; where it is thinner, some are dropped
-            t += h.rng.expovariate(top)
-            if t >= span:
-                break
-            along = t / span
-            if h.rng.random() * top >= thin + (thick - thin) * along:
-                continue
-            degree = int(round(draw(centre[0] + (centre[1] - centre[0]) * along, width[0] + (width[1] - width[0]) * along)))
+
+        def leap():
+            return max(-100.0, min(100.0, math.tan(math.pi * (h.rng.random() - 0.5))))
+
+        def inside(d):
+            return (low is None or d >= low) and (high is None or d <= high)
+
+        allowed = None
+        if "from" in got:               # only these steps of the scale, in any octave: a cloud that keeps to a chord
+            notes, size = got["from"], len(h.scale[0])
+            weights = got.get("weights", [1] * len(notes) if isinstance(notes, list) else None)
+            if not isinstance(notes, list) or not notes or not isinstance(weights, list) or len(weights) != len(notes):
+                raise Problem("from: lists the scale steps a cloud may play, with as many weights if any, "
+                              "as in from: [0, 2, 4], weights: [3, 1, 2]")
+            allowed = {}
+            for note, weight in zip(notes, weights):
+                weight = float(number(weight, "a weight"))
+                if weight < 0:
+                    raise Problem("weights are zero or more, and not all zero")
+                allowed[whole(note, "from") % size] = allowed.get(whole(note, "from") % size, 0.0) + weight
+            allowed = {k: v for k, v in allowed.items() if v > 0}
+            if not allowed:
+                raise Problem("weights are zero or more, and not all zero")
+            if low is not None and high is not None and not any(d % size in allowed for d in range(low, min(high, low + size) + 1)):
+                raise Problem("none of the notes in from: lies between low and high")
+        elif "weights" in got:
+            raise Problem("weights: goes with from:, as in from: [0, 2, 4], weights: [3, 1, 2]")
+
+        def nearest(c):
+            """The allowed note closest to a pitch, inside the walls."""
+            c = c if low is None else max(low, c)
+            c = int(round(c if high is None else min(high, c)))
+            for k in range(2 * size + 1):
+                for d in (c - k, c + k):
+                    if d % size in allowed and inside(d):
+                        return d
+            return c
+
+        tables = {}
+
+        def chosen(c, w):
+            """One of the allowed notes, likelier the closer it lies to the centre, as the shape has it."""
+            table = tables.get((c, w))
+            if table is None:
+                reach = max(size, min(48, math.ceil({"gauss": 4, "uniform": 1, "cauchy": 30}[shape] * w)))
+                table, total = [], 0.0
+                for d in range(math.floor(c - reach), math.ceil(c + reach) + 1):
+                    if d % size in allowed and inside(d):
+                        far = abs(d - c)
+                        near = (far <= w) if shape == "uniform" else 0.0 if not w else \
+                            math.exp(-far * far / (2 * w * w)) if shape == "gauss" else 1 / (1 + (far / w) ** 2)
+                        if near > 0:
+                            total += near * allowed[d % size]
+                            table.append((total, d))
+                if len(tables) < 4:
+                    tables[(c, w)] = table
+            if not table:
+                return nearest(c)
+            pick = h.rng.random() * table[-1][0]
+            return next((d for upto, d in table if pick < upto), table[-1][1])
+
+        def drawn(c, w):
+            degree = int(round(c + (h.rng.gauss(0, w) if w else 0) if shape == "gauss" else
+                               c + w * (2 * h.rng.random() - 1) if shape == "uniform" else c + w * leap()))
             for _ in range(64):                 # low and high throw it back, as a walk's walls do
                 if high is not None and degree > high:
                     degree = 2 * high - degree
@@ -1541,15 +1633,29 @@ class Machine:
                     degree = 2 * low - degree
                 else:
                     break
-            if low is not None and high is not None:
-                degree = max(low, min(high, degree))
+            return max(low, min(high, degree)) if low is not None and high is not None else degree
+
+        span, top, t, seen, made = float(length), max(mass), 0.0, set(), 0
+        while top > 0:                           # notes arrive at random at the densest rate; where it is thinner, some are dropped
+            t += h.rng.expovariate(top)
+            if t >= span:
+                break
+            along = t / span
+            if h.rng.random() * top >= level(mass, along):
+                continue
+            c, w = level(centre, along), level(width, along)
+            degree = chosen(c, w) if allowed else drawn(c, w)
             at = Fraction(t).limit_denominator(9600)
             if grain:
                 at = (at // grain) * grain
                 if (at, degree) in seen:
                     continue
                 seen.add((at, degree))
-            self.sound(h, h.time + at, degree, hold, hold, 1, controls)
+            mine = {}
+            for k, node in each.items():        # this note's own hold and controls
+                mine[k] = level(shape_of(self.value(node, h, env), k), along)
+            hold = beats(mine.pop("hold"), "hold") if "hold" in mine else steady
+            self.sound(h, h.time + at, degree, hold, hold, 1, mine)
             made += 1
         if made and not h.muted:
             h.notes += 1
@@ -2244,6 +2350,8 @@ class Machine:
             at = max(low, min(high, at))
             h.walks[id(node)] = at
             return at
+        if name == "chain":
+            return self.chain(node, h, env, args, named)
         if name == "choose" and named:
             got = self.only(h, env, args, named, ["items", "weights"], 1)
             items, weights = got["items"], got.get("weights")
@@ -2275,7 +2383,7 @@ class Machine:
 
     def unknown(self, name, h):
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
-            | {"cell", "steps", "phrase", "walk", "from", "last", "count"}
+            | {"cell", "steps", "phrase", "walk", "chain", "from", "last", "count"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
         return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
 
@@ -2305,6 +2413,14 @@ class Machine:
                 raise Problem(f"that cell does not set {describe(key)}")
             return self.value(found, h, env)
         raise Problem(f"{describe(v)} has no {name}( ) to use here")
+
+
+def frozen_or_none(v):
+    """A value as something that can be compared with another, whatever it is."""
+    try:
+        return frozen(v)
+    except Problem:
+        return ("other", id(v))
 
 
 def frozen(v, name="a value"):

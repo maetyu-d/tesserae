@@ -130,8 +130,11 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <p><code>gauss(4, 2)</code> mostly near 4 · <code>cauchy(4, 1)</code> near 4 with rare leaps · <code>linear(0, 8)</code> mostly near 0 ·
 <code>uniform(0, 8)</code> · <code>expo(1/2)</code> a waiting time · <code>poisson(3)</code> a count · <code>round(x, 1/4)</code></p>
 <p><code>cloud(density: 6, around: 4, spread: 3, beats: 4)</code> fills the time with notes: so many a beat, lying round a pitch.
-<code>density: [0, 12]</code> thickens across it; <code>grain: 1/4</code> keeps a grid; <code>low:</code> <code>high:</code> are walls;
-<code>shape: \\uniform</code> or <code>\\cauchy</code>.</p>
+<code>density: [0, 12, 3]</code> is its shape from start to end; <code>grain: 1/4</code> keeps a grid; <code>low:</code> <code>high:</code> are walls;
+<code>shape: \\uniform</code> or <code>\\cauchy</code>. <code>from: [0, 2, 4]</code> keeps it to those steps in any octave
+(<code>weights:</code> too). Each note reads its own settings: <code>amp: uniform(0.02, 0.1)</code>; <code>amp: [0, 0.1, 0]</code> fades in and out.</p>
+<p><code>chain([0, 2, 4], [[1, 4, 1], [3, 1, 3], [4, 1, 0]])</code> a Markov chain: one state each reading, by the row of weights
+for the state before; in the form, <code>play(chain([\\Verse, \\Chorus], [[1, 4], [4, 1]]))</code>.</p>
 <p><code>walk(min: 0, max: 14, spread: 2)</code> drifts between two walls · <code>scale(sieve([3, 0], [4, 1]))</code> every third semitone
 from 0 with every fourth from 1 · <code>scale([0, 3, 7], period: 9)</code></p>
 <h4>THE FORM</h4>
@@ -191,7 +194,7 @@ def mono(size=12):
 
 def syntax_rules():
     """(pattern, colour, italic), later ones winning: shared by the editor and the arrangement's cells."""
-    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "from", "count"}))
+    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "from", "count"}))
     given = "|".join(sorted((lang.VALUES | {"last"}) - {"here", "world"}))
     c = SYNTAX
     return ((r"\b(\d+(\.\d+)?|[A-G][sb]?\d)\b", c["number"], False), (rf"\b({names})\b(?=[(.])", c["call"], False),

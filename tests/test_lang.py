@@ -336,6 +336,98 @@ class Stochastic(unittest.TestCase):
         r = self.run_cell("cloud(density: 4, around: 60, amp: 0.3, hold: 2)")
         self.assertTrue(r.events and all(e.controls["amp"] == 0.3 and e.hold == 2 for e in r.events))
 
+    def test_each_note_of_a_cloud_has_its_own_settings(self):
+        code = "cloud(density: 8, around: 60, beats: 20, amp: uniform(0.02, 0.1), hold: max(1/8, round(expo(1/2), 1/8)))"
+        r = self.run_cell(code, length=20, params={"amp"})
+        self.assertIsNone(r.error, str(r.error))
+        amps, holds = [e.controls["amp"] for e in r.events], {e.hold for e in r.events}
+        self.assertTrue(len(set(amps)) > len(amps) / 2 and 0.02 <= min(amps) < 0.035 and 0.085 < max(amps) <= 0.1)
+        self.assertTrue(len(holds) > 4 and all(x * 8 == int(x * 8) and x > 0 for x in holds))
+        again = self.run_cell(code, length=20, params={"amp"})
+        self.assertEqual([(e.beat, e.pitch, e.hold, e.controls) for e in r.events], [(e.beat, e.pitch, e.hold, e.controls) for e in again.events])
+        r = self.run_cell("cloud(density: 8, around: 60, beats: 20, amp: [0, 1], hold: [1/4, 2])", length=20, params={"amp"})
+        for e in r.events:                              # two numbers: from the cloud's start to its end
+            self.assertAlmostEqual(e.controls["amp"], e.beat / 20, places=3)
+            self.assertAlmostEqual(e.hold, 0.25 + 1.75 * e.beat / 20, places=2)
+        plain = self.run_cell("cloud(density: 8, around: 60, beats: 20)", length=20)
+        fixed = self.run_cell("cloud(density: 8, around: 60, beats: 20, amp: 0.3)", length=20, params={"amp"})
+        self.assertEqual([(e.beat, e.pitch) for e in plain.events], [(e.beat, e.pitch) for e in fixed.events])   # a plain setting draws nothing
+        for code, words in (("cloud(amp: [])", "one number, or up to 64"), ("cloud(hold: 0)", "longer than zero"),
+                            ("cloud(amp: \\up)", "amp needs a number"), ("cloud(wobble: 1, density: 0)", "no control 'wobble'"),
+                            ("cloud(1, 2, 3, 4)", "too many values")):
+            self.fails(code, words, params={"amp"})
+
+    def test_a_cloud_keeps_to_the_notes_it_is_given(self):
+        minor = [("setup", "scale(\\minor, root: 48)"), ("track t", "")]
+        def heard(code, length=50):
+            r = run(minor + [("cell", code)], Context(length=length))
+            self.assertIsNone(r.error, str(r.error))
+            return [e.pitch for e in r.events]
+        triad = heard("cloud(density: 8, around: 7, spread: 5, from: [0, 2, 4], beats: 50)")
+        self.assertTrue(set(triad) >= {48, 51, 55, 60, 63, 67, 72} and all(p % 12 in (0, 3, 7) for p in triad))    # C minor, any octave
+        self.assertTrue(triad.count(60) > 3 * triad.count(84) and triad.count(60) > 3 * triad.count(43))            # likelier near the centre
+        self.assertTrue(350 < len(triad) < 450)                                                                     # the density is unchanged
+        weighted = heard("cloud(density: 8, around: 2, spread: 3, from: [0, 2, 4], weights: [8, 1, 1], low: 0, high: 6, beats: 50)")
+        self.assertEqual(set(weighted), {48, 51, 55})
+        self.assertTrue(weighted.count(48) > 3 * weighted.count(51) and weighted.count(48) > 3 * weighted.count(55))
+        self.assertEqual(set(heard("cloud(density: 6, around: 1, spread: 0, from: [0, 4], beats: 4)", 4)), {48})    # no spread: the nearest
+        self.assertEqual(set(heard("cloud(density: 6, around: 3, spread: 0.2, shape: \\uniform, from: [0], beats: 4)", 4)), {48})
+        self.assertEqual(set(heard("cloud(density: 6, around: 30, spread: 9, from: [0, 7, 14], low: 5, high: 8, beats: 4)", 4)), {60})
+        r = run(minor + [("cell", "cloud(density: 6, around: [0, 21], spread: 1, from: [0, 2, 4], beats: 16, grain: 1/4)")], Context(length=16))
+        early, late = [e.pitch for e in r.events if e.beat < 4], [e.pitch for e in r.events if e.beat >= 12]
+        self.assertTrue(max(early) < min(late) and all(p % 12 in (0, 3, 7) for p in early + late))                  # it climbs through the chord
+        leaps = heard("cloud(density: 6, around: 7, spread: 1, shape: \\cauchy, from: [0, 2, 4], beats: 50)")
+        self.assertTrue(max(leaps) - min(leaps) > 24 and leaps.count(60) > len(leaps) / 3)
+        for code, words in (("cloud(from: [])", "from: lists the scale steps"), ("cloud(from: 3)", "from: lists the scale steps"),
+                            ("cloud(from: [0, 2], weights: [1])", "as many weights"), ("cloud(weights: [1])", "goes with from:"),
+                            ("cloud(from: [0], weights: [0])", "not all zero"), ("cloud(from: [0], weights: [-1])", "zero or more"),
+                            ("cloud(from: [0], low: 1, high: 5)", "lies between low and high"), ("cloud(from: [1/2])", "whole number")):
+            r = run(minor + [("cell", code)], Context(length=4))
+            self.assertIn(words, str(r.error), code)
+
+    def test_a_clouds_settings_can_have_any_shape(self):
+        r = self.run_cell("cloud(density: [0, 12, 0], around: [60, 72, 60], spread: [0, 3, 0], beats: 30, grain: 1/4, amp: [0, 1, 0])",
+                          length=30, params={"amp"})
+        self.assertIsNone(r.error, str(r.error))
+        fifths = [[e for e in r.events if a <= e.beat < a + 6] for a in range(0, 30, 6)]
+        counts = [len(f) for f in fifths]
+        self.assertTrue(counts[2] > 2 * counts[0] and counts[2] > 2 * counts[4] and counts[1] > counts[0] and counts[3] > counts[4], counts)
+        middle, ends = sum(e.pitch for e in fifths[2]) / counts[2], [sum(e.pitch for e in f) / len(f) for f in (fifths[0], fifths[4])]
+        self.assertTrue(middle > max(ends) + 5 and abs(ends[0] - ends[1]) < 2.5)            # it swells, climbs and comes back
+        for e in r.events:
+            self.assertAlmostEqual(e.controls["amp"], 1 - abs(e.beat - 15) / 15, delta=0.02)        # the grain moves a note a little
+        steps = self.run_cell("cloud(density: 10, around: [60, 60, 72, 72], spread: 0, beats: 30)", length=30)
+        self.assertEqual({e.pitch for e in steps.events if e.beat < 10}, {60})
+        self.assertEqual({e.pitch for e in steps.events if e.beat >= 20}, {72})
+        one = self.run_cell("cloud(density: [3], around: [60], beats: 8)", length=8)
+        self.assertEqual([(e.beat, e.pitch) for e in one.events],
+                         [(e.beat, e.pitch) for e in self.run_cell("cloud(density: 3, around: 60, beats: 8)", length=8).events])
+        self.fails("cloud(density: [1, 2, 99])", "from 0 to 64")
+        self.fails("cloud(spread: [1, -1, 1])", "spread is zero or more")
+
+    def test_a_chain_remembers_where_it_is(self):
+        round_ = "note(chain([60, 62, 64], [[0, 1, 0], [0, 0, 1], [1, 0, 0]]), step: 1/2)"
+        self.assertEqual(self.pitches(round_), [60, 62, 64, 60, 62, 64, 60, 62])            # certain weights: a fixed round
+        self.assertEqual(self.pitches(round_.replace("]])", "]], start: 64)"))[:4], [64, 60, 62, 64])
+        line = self.pitches("note(chain([60, 64, 67], [[1, 4, 1], [3, 1, 3], [4, 1, 0]]), step: 1/4)", length=200)
+        pairs = list(zip(line, line[1:]))
+        after = lambda a, b: pairs.count((a, b)) / max(1, sum(1 for p in pairs if p[0] == a))
+        self.assertEqual(line[0], 60)
+        self.assertTrue(0.55 < after(60, 64) < 0.78 and 0.68 < after(67, 60) < 0.92 and (67, 67) not in pairs, (after(60, 64), after(67, 60)))
+        self.assertEqual(line, self.pitches("note(chain([60, 64, 67], [[1, 4, 1], [3, 1, 3], [4, 1, 0]]), step: 1/4)", length=200))
+        shared = "def tune = chain([60, 62, 64], [[0, 1, 0], [0, 0, 1], [1, 0, 0]])\nnote(tune, step: 1) | note(tune + 12, step: 1)"
+        self.assertEqual(self.pitches(shared, length=6), [60, 74, 64, 72, 62, 76])          # one chain behind a def, read in two places
+        apart = "note(chain([60, 62], [[0, 1], [1, 0]]), step: 1) | note(chain([60, 62], [[0, 1], [1, 0]]), step: 1)"
+        self.assertEqual(self.pitches(apart), [60, 60, 62, 62])                             # written twice: two chains
+        chords = self.run_cell("note(chain([[60, 64], [62, 65]], [[0, 1], [1, 0]]), step: 2)")
+        self.assertEqual([e.pitch for e in chords.events], [60, 64, 62, 65])
+        for code, words in (("note(chain([60], []))", "needs 1 rows of 1 weights"), ("note(chain(3, 4))", "a list of 1 to 64 states"),
+                            ("note(chain([60, 62], [[1, 1], [0, 0]]), step: 1)", "nowhere to go from 62"),
+                            ("note(chain([60, 62], [[1, 1], [1, 1]], start: 61))", "61 is not one"),
+                            ("note(chain([60, 62], [[1, -1], [1, 1]]), step: 1)", "weights are zero or more"),
+                            ("note(chain([60]))", "'weights'"), ("chain = 3 | note(60)", "already means something")):
+            self.fails(code, words)
+
     def test_a_cloud_on_a_lattice_and_under_a_pace(self):
         r = self.run_cell(". | . | cloud(density: 4, spread: 0, beats: 2)", track="lattice(1, 2)\nscale(\\midi, root: 60)\n")
         self.assertEqual({e.pitch for e in r.events}, {62})                                 # centred on the place it stands
@@ -344,7 +436,7 @@ class Stochastic(unittest.TestCase):
         self.assertTrue(all((e.pitch == 60) == (int(e.beat) in (0, 3)) for e in r.events) and {e.pitch for e in r.events} == {60, 72})
 
     def test_a_cloud_says_what_is_wrong(self):
-        for code, words in (("cloud(density: 65)", "from 0 to 64"), ("cloud(density: [1, 2, 3])", "one number, or two"),
+        for code, words in (("cloud(density: 65)", "from 0 to 64"), ("cloud(density: [])", "one number, or up to 64"),
                             ("cloud(spread: -1)", "spread is zero or more"), ("cloud(shape: \\square)", "\\gauss, \\uniform or \\cauchy"),
                             ("cloud(low: 5, high: 2)", "at or above its low"), ("cloud(beats: 0)", "longer than zero"),
                             ("cloud(around: \\up)", "needs a number"), ("cloud(wobble: 2)", "no control 'wobble'")):

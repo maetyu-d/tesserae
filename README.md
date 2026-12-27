@@ -234,16 +234,32 @@ cloud(density: [0, 12], around: [0, 9], spread: [0, 3], beats: 8, grain: 1/4, lo
 
 - `density:` is notes a beat on average, from 0 to 64. They arrive at random, as rain does.
 - `around:` and `spread:` say where the pitches lie, in steps of the scale, so a cloud stays in the key. With no `around:` it centres on the lattice's pitch for the place it stands, or on 0.
-- Any of the three can be two numbers, `[at the start, at the end]`: the cloud thickens, climbs or widens across its length.
+- Any of the three can be a list giving its shape from start to end, evenly spaced: `[2, 8]` rises across the cloud, `[0, 9, 2]` swells and falls back, and longer lists draw any curve you like. So the cloud thickens, climbs or widens as it goes.
 - `beats:` is how long it lasts: one bar unless told.
 - `grain: 1/4` moves every note back onto a grid. Without it the notes fall freely in time.
 - `low:` and `high:` are walls: a pitch beyond one is thrown back inside.
 - `shape:` is `\gauss` (the default), `\uniform` or `\cauchy`.
-- `hold:` and any control of the instrument work as on a note: `cloud(density: 8, amp: 0.05, hold: 1/8)`.
+- `from: [0, 2, 4]` keeps the cloud to those steps of the scale, in any octave: a cloud of chord notes. `around:` and `spread:` still say which register, and notes nearer the centre are likelier. `weights: [3, 1, 2]` makes some of them commoner than others.
+- `hold:` and any control of the instrument are read afresh for every note, so each can be drawn: `cloud(density: 8, amp: uniform(0.02, 0.1), pan: gauss(0, 0.4), hold: max(1/8, round(expo(1/2), 1/8)))`. A list is a shape across the cloud, as it is for density: `amp: [0, 0.1]` fades it in and `amp: [0, 0.1, 0]` fades it in and out.
 
 The form can pass a density to a section, so one cell is thin in the verse and thick in the chorus: `Verse(mass: 2) | Chorus(mass: 9)` with `cloud(density: mass)` in the cell.
 
 **Walks between walls.** `walk(min: 0, max: 7)` moves one step up or down each time it is read and turns back at either end. `walk(min: 0, max: 14, spread: 2, start: 7)` draws each move from a bell curve instead: mostly short moves, sometimes none, sometimes a leap, as a particle drifts. Each `walk` in the code keeps its own place.
+
+**Chains.** `chain( )` is a Markov chain: each time it is read it gives one of its states, chosen by weights that depend on the state before. It takes the states and one row of weights for each, in the same order:
+
+```text
+// after 0, mostly 2; after 2, either way; after 4, mostly back to 0 and never 4 again
+note(chain([0, 2, 4], [[1, 4, 1], [3, 1, 3], [4, 1, 0]]), step: 1/2)
+```
+
+It starts on its first state, or on `start:`. A state can be anything: a pitch, a chord in `[ ]`, a length for `step:`, or in the form a section's name:
+
+```text
+a: play(chain([\Verse, \Chorus], [[1, 4], [4, 1]])) | if(n < 8, { jump(a) }, { @ })
+```
+
+Each `chain` in the code remembers its own place, so the same chain written twice is two chains; put it behind a `def` to read one chain from several cells of a board. Like a walk, it begins again when its cell does.
 
 **Sieves.** `sieve( )` builds a scale from classes `[every, from]`: `scale(sieve([3, 0], [4, 1]), root: C3)` is every third semitone from C together with every fourth from C sharp. The scale repeats where the classes line up again, which need not be an octave: `sieve(5, [7, 2])` repeats every 35 semitones, so each register has different notes. A list can be given its own repeat too: `scale([0, 3, 7, 10], period: 14)`. These are for unfamiliar scales; for music in a key, use the named ones.
 
@@ -276,16 +292,16 @@ Intro | again: Verse | Verse(bars: 2, only: [\kick, \hat]) | Verse(transpose: 5)
 | `play(\Verse)`, `play(choose([\Verse, \Chorus], weights: [3, 1]))` | Play the section a value names, so it can be chosen or worked out. It takes what `Verse( )` takes: `play(\Verse, bars: 2, only: \kick)`. |
 | `was` | The section this playhead played last, as a name (`\none` before its first), for weights that depend on where the song has just been. |
 
-Weighted movement uses `choose` with weights. Inside a board, `turn(choose([\right, \down], weights: [3, 1]))` turns right three times in four, and `jump(choose([a, b], weights: [1, 3]))` goes to one of two named places. In the form, a table of weights with `was` gives a song that wanders with tendencies:
+Weighted movement uses `choose` with weights. Inside a board, `turn(choose([\right, \down], weights: [3, 1]))` turns right three times in four, and `jump(choose([a, b], weights: [1, 3]))` goes to one of two named places.
+
+In the form, a `chain` gives a song that wanders with tendencies: it takes the sections and, for each, a row of weights for what may follow it.
 
 ```text
 // after Verse, mostly Chorus; after Chorus, mostly Verse; eight sections, then stop
-w = [[1, 4], [4, 1]] | a: play(choose([\Verse, \Chorus], weights: w[was == \Chorus])) | if(n < 8, { jump(a) }, { @ })
+a: play(chain([\Verse, \Chorus], [[1, 4], [4, 1]])) | if(n < 8, { jump(a) }, { @ })
 ```
 
-`w[was == \Chorus]` picks the table's second row after a Chorus and its first otherwise. The song is the same every time until the project's chance seed changes, and **Bake the Form** writes the order out as plain code.
-
-`examples/wander.tesserae` is a whole song made this way, with three sections and a row of weights for each: `w[(was == \Rise) + 2 * (was == \Peak)]` picks the row, since a comparison counts as 1 or 0.
+The song is the same every time until the project's chance seed changes, and **Bake the Form** writes the order out as plain code. `examples/wander.tesserae` is a whole song made this way, with three sections. For choices that depend on more than the last section, `was` is the section played last, to use in an `if` or to pick a row of weights yourself.
 
 In a cell, `visit` is how many times the form has played that section before, so a cell can change each time round: `note(seq(visit, 0, 3, 5))`.
 

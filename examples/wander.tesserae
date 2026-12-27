@@ -3,7 +3,7 @@
   "beats_per_bar": 4,
   "seed": 1,
   "setup": "// Wander: the form chooses each next section by weighted chance, leaning on where it has just been.\nscale(\\minor, root: D3)\n",
-  "form": "// One row of weights for each section the song may have just left: Still, Rise, Peak.\n// Still mostly rises; Rise goes either way; Peak mostly falls back. It opens on Still, and after twelve sections closes on one bar of it.\nw = [[1, 5, 0], [2, 1, 4], [4, 2, 1]] | Still | a: play(choose([\\Still, \\Rise, \\Peak], weights: w[(was == \\Rise) + 2 * (was == \\Peak)])) | if(n < 12, { jump(a) }, { > }) | Still(bars: 1) | @\n",
+  "form": "// A chain: the three sections, and for each a row of weights for what may follow it, in the same order.\n// Still mostly rises; Rise goes either way; Peak mostly falls back. It opens on Still, and after twelve sections closes on one bar of it.\na: play(chain([\\Still, \\Rise, \\Peak], [[1, 5, 0], [2, 1, 4], [4, 2, 1]])) | if(n < 12, { jump(a) }, { > }) | Still(bars: 1) | @\n",
   "tracks": [
     {
       "id": 5,

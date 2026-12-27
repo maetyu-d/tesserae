@@ -64,6 +64,17 @@ class Form(unittest.TestCase):
         p.set_cell(p.tracks[0], p.sections[0], "note(60 + (was == \\A))")
         self.assertIn("belongs in the form", str(score.result(p.tracks[0], p.sections[0]).error))
 
+    def test_a_chain_chooses_the_next_section(self):
+        p, score = song("a: play(chain([\\A, \\B], [[0, 1], [1, 0]], start: \\B)) | if(n < 6, { jump(a) }, { @ })")
+        self.assertEqual("".join(q.section.name for q in score.parts), "BABABA")
+        leaning = "a: play(chain([\\A, \\B], [[1, 4], [4, 1]]), transpose: 12) | if(n < 40, { jump(a) }, { @ })"
+        names = "".join(q.section.name for q in song(leaning)[1].parts)
+        changes = sum(a != b for a, b in zip(names, names[1:]))
+        self.assertTrue(len(names) == 40 and names[0] == "A" and 22 <= changes <= 38, (names, changes))
+        self.assertEqual(names, "".join(q.section.name for q in song(leaning)[1].parts))
+        self.assertIn("\\C is not one", str(song("play(chain([\\A, \\B], [[0, 1], [1, 0]], start: \\C)) | @")[1].form_result.error))
+        self.assertIn("play needs a section's name", str(song("play(chain([1, 2], [[0, 1], [1, 0]])) | @")[1].form_result.error))
+
     def test_order_repeats_and_visits(self):
         p, score = song("B | A | B | @")
         self.assertEqual([(part.section.name, float(part.start), part.visit) for part in score.parts],
