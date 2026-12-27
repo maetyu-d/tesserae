@@ -431,6 +431,8 @@ class Window(unittest.TestCase):
     def test_a_visitor_follows_edits_to_the_board_it_crosses(self):
         self.w.set_cell_text("board")
         bass, rover, drift = self.p.tracks[1], self.p.tracks[4], self.p.sections[0]
+        self.w.select(("cell", rover.id, drift.id))
+        self.assertIn("crossing bells, bass, kick and hat", self.w.count.text())     # in the tracks' order, as words
         visiting = lambda lit: sorted(k for k, v in lit.items() if not isinstance(v, int))
         self.assertEqual(visiting(self.w.grid.lit_cells(bass, drift, 1.6)), [(2, 1)])
         self.p.set_cell(rover, drift, "note()")                             # it stays at home now

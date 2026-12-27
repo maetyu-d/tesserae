@@ -338,6 +338,13 @@ class Handles:
         return self.made.get(key)
 
 
+def crossed_names(res, project):
+    """The tracks whose boards a cell's playheads walked, top to bottom, as words: "bells, bass and hat"."""
+    order = [t.name for t in project.tracks]
+    names = sorted({v[3] for v in res.visits}, key=lambda n: order.index(n) if n in order else len(order))
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def painted(draw):
     """A paintEvent given its painter, which is ended whatever happens while drawing."""
     @functools.wraps(draw)
@@ -951,7 +958,7 @@ class Grid(QWidget):
                 if res is not None and res.reads and not res.error:
                     gives += ", reading " + " and ".join("itself last time" if x == "last" else x for x in res.reads)
                 if res is not None and res.visits and not res.error:
-                    gives += ", crossing " + " and ".join(sorted({v[3] for v in res.visits}))
+                    gives += ", crossing " + crossed_names(res, m.project)
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
             names = [v.name for v in m.score.voices(t)]
@@ -1149,7 +1156,9 @@ class Grid(QWidget):
                     p.setOpacity(1.0)
                 else:
                     band = r
-                crossed = sorted({v[3] for v in res.visits}, key=[t.name for t in proj.tracks].index) if not res.error else []
+                order = [t.name for t in proj.tracks]
+                crossed = sorted({v[3] for v in res.visits}, key=lambda n: order.index(n) if n in order else len(order)) \
+                    if not res.error else []
                 if (res.reads or crossed) and not res.error:         # this cell is made from others, or walks their boards
                     p.setFont(small)
                     words = "   ".join(filter(None, ["⇠ " + ", ".join(res.reads) if res.reads else "",
@@ -2726,7 +2735,7 @@ class Main(QMainWindow):
             if r.reads and not r.error:
                 text += ", reading " + " and ".join("itself last time" if x == "last" else x for x in r.reads)
             if r.visits and not r.error:
-                text += ", crossing " + " and ".join(sorted({v[3] for v in r.visits}))
+                text += ", crossing " + crossed_names(r, self.project)
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
             bars = self.score.length / self.project.beats_per_bar
