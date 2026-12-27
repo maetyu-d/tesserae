@@ -188,8 +188,29 @@ def describe(v):
             Phrase: "a phrase", Blank: "_"}.get(type(v), "nothing")
 
 
+PLAIN = frozenset((int, float, Fraction))      # asked of the type itself: isinstance on a Fraction is slow
+
+
 def is_number(v):
-    return isinstance(v, (int, float, Fraction))
+    return type(v) in PLAIN or isinstance(v, (int, float, Fraction))
+
+
+def earlier(a, b):
+    """a < b. Exact numbers are compared by cross-multiplying, which is much quicker than Fraction's own way."""
+    try:
+        return a.numerator * b.denominator < b.numerator * a.denominator
+    except AttributeError:      # a decimal
+        return a < b
+
+
+def same(a, b):
+    """a == b, for moments in time; exact numbers are kept in lowest terms, so their parts can be compared."""
+    if a is b:
+        return True
+    try:
+        return a.numerator == b.numerator and a.denominator == b.denominator
+    except AttributeError:
+        return a == b
 
 
 def number(v, what="this"):
@@ -198,9 +219,21 @@ def number(v, what="this"):
     return v
 
 
+LARGEST = 1 << 63
+
+
 def tidy_number(v):
     """Keep numbers small enough to compute with: whole, exact ratio or decimal."""
-    if isinstance(v, Fraction):
+    kind = type(v)
+    if kind is int:
+        if -LARGEST < v < LARGEST:
+            return v
+        raise Problem("a number grew too large")
+    if kind is float:
+        if math.isfinite(v):
+            return v
+        raise Problem("a number grew too large")
+    if kind is Fraction or isinstance(v, Fraction):
         if v.denominator == 1:
             v = v.numerator
         elif v.denominator.bit_length() > 48 or v.numerator.bit_length() > 62:
@@ -654,7 +687,9 @@ class Head:
         self.known = set()      # boards whose track's starting values it has picked up
         self.reaction = None    # what it does first on any cell where it finds company: whenMet({ })
         self.reacted = None     # the moment it last did, so that one moment brings one reaction
-        self.landed = (x, y, None, 0)   # the cell and moment it last stepped onto, even if it has since been moved on
+        self.landed = None      # (the cell, the moment) it last stepped onto, even if it has since been moved on
+        self.at = None          # the cell the machine's map has it on
+        self.noted = (None, set())      # the moment, and the cells where it has found company in it
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
@@ -802,7 +837,40 @@ def _ramp(h, i, size, a, b):
     return a if size < 2 else a + (b - a) * Fraction(i % size, size - 1)
 
 
+def sum_of(op, a, b):
+    """Arithmetic on two plain numbers."""
+    if op == "+":
+        return a + b
+    if op == "-":
+        return a - b
+    if op == "*":
+        return a * b
+    if op == "/" or op == "%":
+        if b == 0:
+            raise Problem("division by zero")
+        if op == "%":
+            return a % b
+        return a / b if type(a) is float or type(b) is float else Fraction(a) / Fraction(b)
+    if op == "==":
+        return int(a == b)
+    if op == "!=":
+        return int(a != b)
+    if op == "<":
+        return int(a < b)
+    if op == "<=":
+        return int(a <= b)
+    if op == ">":
+        return int(a > b)
+    if op == ">=":
+        return int(a >= b)
+    return None
+
+
 def arithmetic(op, a, b):
+    if type(a) in PLAIN and type(b) in PLAIN:       # the usual case, before the rarer kinds are asked after
+        v = sum_of(op, a, b)
+        if v is not None:
+            return v
     if isinstance(a, list) or isinstance(b, list):
         if isinstance(a, list) and isinstance(b, list):
             raise Problem(f"'{op}' cannot join two lists")
@@ -861,8 +929,10 @@ class Machine:
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
         self.paced = 0          # silent steps taken under a pace
         self.meets = False      # whether the code looks for meetings (set by run)
+        self.on = {name[3:]: getattr(self, name) for name in dir(type(self)) if name.startswith("on_")}
         self.residents = {}     # per board crossed: {(column, row): [(from, until, playhead)]} of the track that lives there
-        self.noted = set()
+        self.occupied = {}      # where meetings matter: (column, row, board) -> how many playheads stand there
+        self.landings = {}      # and -> {playhead: the moment it stepped onto that cell}
         self.where, self.spot = ("cell", None), None
         self.queue = []
         self.seed = f"{ctx.seed}/{ctx.key or (ctx.track, ctx.section)}"
@@ -889,12 +959,20 @@ class Machine:
                 for _ in self.perform(slot.instruction, h, {}):
                     pass
             if self.grid:
-                heapq.heappush(queue, (h.time, 0, h.id, h, self.travel(h)))
+                heapq.heappush(queue, (0.0, 0, h.id, h, self.travel(h)))
+        meets, pop, push = self.meets, heapq.heappop, heapq.heappush
+        if meets:
+            for h in self.heads:
+                self.land(h)
+        # The queue is ordered by the moment as a plain number: comparing exact fractions cost more than all else.
         while queue:
-            _, _, ident, h, journey = heapq.heappop(queue)
+            _, _, ident, h, journey = pop(queue)
             self.stand(h)
-            if next(journey, None) is not None and h.time < self.length:
-                heapq.heappush(queue, (h.time, h.phase, ident, h, journey))
+            more = next(journey, None)
+            if meets:
+                self.place(h)
+            if more is not None and earlier(h.time, self.length):      # a tempo( ) cell changes the length
+                push(queue, (float(h.time), h.phase, ident, h, journey))
         rate = self.out.rate
         self.out.beats = Fraction(self.ctx.length)
         if rate != 1:       # the cell ran at its own tempo: put its times back on the song's beats
@@ -920,30 +998,55 @@ class Machine:
         while not h.stopped:
             before = h.time
             yield from self.visit(h)
-            if self.meets and h.time != before and not h.stopped:
+            if self.meets and not h.stopped and not same(h.time, before):
                 yield from self.arrive(h)
 
     def arrive(self, h):
         """Where meetings matter, a playhead that has just stepped onto a cell waits for the others due at the
         same moment to step onto theirs, so two that land together both find each other."""
-        h.phase, h.landed = 1, (h.x, h.y, h.board, h.time)
+        h.phase = 1
+        self.land(h)
         yield True
         h.phase = 0
+
+    def place(self, h):
+        """Keep the map of where playheads stand in step with one that may have moved or stopped."""
+        cell = None if h.stopped else (h.x, h.y, h.board)
+        if cell != h.at:
+            occupied = self.occupied
+            if h.at is not None:
+                occupied[h.at] -= 1
+            if cell is not None:
+                occupied[cell] = occupied.get(cell, 0) + 1
+            h.at = cell
+
+    def land(self, h):
+        """Note the cell and moment a playhead has just stepped onto."""
+        if h.landed is not None:
+            self.landings[h.landed[0]].pop(h, None)
+        cell = (h.x, h.y, h.board)
+        h.landed = (cell, h.time)
+        self.landings.setdefault(cell, {})[h] = h.time
+        self.place(h)
 
     def company(self, h):
         """How many other playheads are on this one's cell now: this cell's own, wherever they are, and on
         another track's board the playheads that live there."""
-        x, y, board = h.x, h.y, h.board
-        here, n = (x, y, board, h.time), 0      # one that landed here this moment counts, though it may have gone on
-        for g in self.heads:                    # the place is compared before the moment: whole numbers are quick
-            if g is not h and (g.x == x and g.y == y and g.board == board and not g.stopped or g.landed == here):
-                n += 1
+        cell, now = (h.x, h.y, h.board), h.time
+        n = self.occupied.get(cell, 0) - (h.at == cell)     # the others standing here; only this one moves in its turn
+        landed = self.landings.get(cell)
+        if landed:                              # one that landed here this moment counts, though it has gone on
+            for g, when in landed.items():
+                if g is not h and g.at != cell and when == now:
+                    n += 1
         if h.board is not None:
             at = float(h.time / self.out.rate)
             n += len({who for start, until, who in self.living(h.board).get((h.x, h.y), ())
                       if start - 1e-9 <= at < until - 1e-9})
-        if n and (h.id, h.time, h.board, h.x, h.y) not in self.noted:
-            self.noted.add((h.id, h.time, h.board, h.x, h.y))
+        if n and (h.noted[0] != now or cell not in h.noted[1]):
+            if h.noted[0] != now:
+                h.noted = (now, set())
+            h.noted[1].add(cell)
             self.out.meetings.append((float(h.time), h.id, self.ctx.boards[h.board][0] if h.board is not None else None, h.x, h.y))
         return n
 
@@ -984,7 +1087,7 @@ class Machine:
                 yield from self.perform(slot.instruction, h, {})
             except PassBy:
                 pass
-        if h.pace and h.time == before and not h.stopped and not h.moved and not self.free(slot.instruction):
+        if h.pace and not h.stopped and not h.moved and same(h.time, before) and not self.free(slot.instruction):
             # Travel takes time: a cell that played nothing is a rest of one step.
             self.paced += 1
             if self.paced > MAX_EVENTS:
@@ -1209,14 +1312,14 @@ class Machine:
         if h.muted:
             return
         end = self.length if h.deadline is None else min(self.length, h.deadline)
-        stroke = step / hits
+        stroke = step / hits if hits != 1 or type(step) is int else step
         h.semitones += semitones
         pitches = [self.midi(h, d) for d in (flat(degree) if isinstance(degree, list) else [degree])]
         h.semitones -= semitones
         merged = {**h.defaults, **controls}
         for k in range(hits):
-            at = onset + k * stroke
-            if at >= end:
+            at = onset + k * stroke if k else onset
+            if not earlier(at, end):
                 break
             values = {c: float(v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
             for p in pitches:
@@ -1451,11 +1554,12 @@ class Machine:
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
         self.move(child)        # one cell on, which may be over an edge
-        child.landed = (child.x, child.y, child.board, child.time)
+        if self.meets:
+            self.land(child)
         child.d = d if child.edges != "bounce" else child.d
         self.stand(h)
         self.heads.append(child)
-        heapq.heappush(self.queue, (child.time, 1 if self.meets else 0, child.id, child, self.travel(child)))
+        heapq.heappush(self.queue, (float(child.time), 1 if self.meets else 0, child.id, child, self.travel(child)))
         return
         yield
 
@@ -1756,9 +1860,10 @@ class Machine:
         self.depth += 1
         if self.depth > MAX_DEPTH:
             raise Problem("this goes round in a circle: a def that uses itself, or a cell reading its own setting")
-        v = getattr(self, "on_" + node[0])(node, h, env)
+        on = self.on.get(node[0])
+        v = on(node, h, env) if on else getattr(self, "on_" + node[0])(node, h, env)
         self.depth -= 1
-        return tidy_number(v) if isinstance(v, (Fraction, int, float)) else v
+        return tidy_number(v) if type(v) in PLAIN or isinstance(v, (Fraction, int, float)) else v
 
     def on_lit(self, node, h, env):
         return node[1]
@@ -1831,12 +1936,17 @@ class Machine:
             return h.steps if name == "flowStep" else (h.time - start) / (end - start)
         if name in ("here", "world"):
             raise Problem(f"write {name}.{'offset(1, 0)' if name == 'here' else 'cell(0, 0)'}")
-        return {"t": lambda: math.floor(h.time * 4), "beat": lambda: h.time, "sectionBeat": lambda: h.time,
-                "n": lambda: h.notes, "x": lambda: h.x, "y": lambda: h.y, "tone": lambda: self.tone(h), "met": lambda: self.company(h),
-                "bar": lambda: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda: c.beats_per_bar,
-                "section": lambda: c.section, "track": lambda: c.track, "tempo": lambda: self.tempo_now, "visit": lambda: c.visit,
-                "sectionLength": lambda: self.length, "sectionProgress": lambda: h.time / self.length,
-                "true": lambda: 1, "false": lambda: 0, "pi": lambda: math.pi}[name]()
+        return self.GIVEN[name](self, h, c)
+
+    # The values the language gives by name: each from (the machine, the playhead, the context).
+    GIVEN = {"t": lambda m, h, c: math.floor(h.time * 4), "beat": lambda m, h, c: h.time, "sectionBeat": lambda m, h, c: h.time,
+             "n": lambda m, h, c: h.notes, "x": lambda m, h, c: h.x, "y": lambda m, h, c: h.y,
+             "tone": lambda m, h, c: m.tone(h), "met": lambda m, h, c: m.company(h),
+             "bar": lambda m, h, c: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda m, h, c: c.beats_per_bar,
+             "section": lambda m, h, c: c.section, "track": lambda m, h, c: c.track, "tempo": lambda m, h, c: m.tempo_now,
+             "visit": lambda m, h, c: c.visit, "sectionLength": lambda m, h, c: m.length,
+             "sectionProgress": lambda m, h, c: h.time / m.length,
+             "true": lambda m, h, c: 1, "false": lambda m, h, c: 0, "pi": lambda m, h, c: math.pi}
 
     def on_call(self, node, h, env):
         _, name, args, named = node
