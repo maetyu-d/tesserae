@@ -105,6 +105,12 @@ def cell(score, track, section):
     code = f"// baked from {source}\n" + lead + phrase(before.events, p.section_beats(section), rate)
     p.set_cell(track, section, code)
     after = score.result(track, section)
+    if not after.error and not same_notes(before.events, after.events):
+        # The notes are written where they fell, so the track's swing and lateness must not move them again.
+        code = f"// baked from {source}\n" + lead + "swing(50) | loose(0) | set(late: 0) | " + phrase(
+            before.events, p.section_beats(section), rate)
+        p.set_cell(track, section, code)
+        after = score.result(track, section)
     if after.error or not same_notes(before.events, after.events):
         p.set_cell(track, section, old)
         raise Refused("this cell cannot be written out exactly" + (f" ({after.error.message})" if after.error else ""))

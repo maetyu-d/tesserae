@@ -48,6 +48,17 @@ class Bake(unittest.TestCase):
         self.p.set_cell(arp, loop, code.replace("[0, D3]", "[0, A4]"))          # and it can be edited by hand
         self.assertIn(69, [e.pitch for e in sc.result(arp, loop).events])
 
+    def test_a_swung_late_and_loose_cell_bakes_where_its_notes_fell(self):
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        sc = Score(p, instruments.scan())
+        by = {t.name: t for t in p.tracks}
+        laid = next(s for s in p.sections if s.name == "Laid")
+        for name in ("snare", "hat", "keys"):                   # late with a rushing roll; loose; a whole part late
+            before = list(sc.result(by[name], laid).events)
+            self.assertIn("Baked", bake.cell(sc, by[name], laid))
+            self.assertTrue(bake.same_notes(sc.result(by[name], laid).events, before))
+            self.assertIn("swing(50) | loose(0) | set(late: 0)", p.cell(by[name], laid))
+
     def test_a_cell_that_reads_stops_following(self):
         sc = self.load()
         echo, arp, loop = self.tracks["echo"], self.tracks["arp"], self.p.sections[0]

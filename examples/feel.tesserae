@@ -1,0 +1,167 @@
+{
+  "tempo": 92,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Feel: the same bar of drums played straight, then swung and laid back, then cut up.\nscale(\\dorian, root: D3)\n// one bar each, in sixteenths\ndef kicks = steps([0, _, _, _, _, _, 0, _, _, _, 0, _, _, _, _, _], step: 1/4)\ndef snares = steps([_, _, _, _, 0, _, _, _, _, _, _, _, 0, _, _, 0], step: 1/4)\ndef hats = steps([0, 0, 0, 0, 0, 0, 0, 0], step: 1/2)\ndef line = steps([0, 2, 4, 7, 6, 4, 2, 4], step: 1/2)\n// the order the eight slices of a bar are played in when it is cut up\ndef chop = [0, 0, 3, 2, 7, 7, _, 1]\n// how far through each pair of sixteenths the second falls: 50 is straight. The form sets it.\nfeel = 50\n",
+  "form": "Straight | Laid(feel: 60) | Chop(feel: 56) | Laid(feel: 60, bars: 4) | @\n",
+  "tracks": [
+    {
+      "id": 5,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "// every track swings as far as the form says\nswing(feel, 1/4)\nset(amp: 0.3)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "snare",
+      "instrument": "snareOto309",
+      "code": "// every track swings as far as the form says\nswing(feel, 1/4)\nset(amp: 0.2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "// every track swings as far as the form says\nswing(feel, 1/4)\nset(amp: 0.05)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// every track swings as far as the form says\nswing(feel, 1/4)\n// modRatio: 2 keeps the FM in tune with the note\nscale(\\dorian, root: D2)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.17)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "keys",
+      "instrument": "FMRhodes1",
+      "code": "// every track swings as far as the form says\nswing(feel, 1/4)\nset(amp: 0.35)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "lead",
+      "instrument": "kalimba",
+      "code": "// every track swings as far as the form says\nswing(feel, 1/4)\nscale(\\dorian, root: D4)\nset(amp: 0.08)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Straight",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Laid",
+      "bars": 8,
+      "code": ""
+    },
+    {
+      "id": 4,
+      "name": "Chop",
+      "bars": 8,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 5,
+      "section": 1,
+      "code": "play(kicks)\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "play(kicks)\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "play(snares)\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "play(hats, amp: [0.05, 0.025])\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "// Dilla: the snare sits a little behind everything else, and every fourth bar ends in a roll that rushes\nplay(snares, beats: 14, late: 1/24) | note(0, hits: 7, step: 2, rush: 4, amp: curve([0.06, 0.2]))\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "// no two hats quite in the same place\nloose(1/40) | play(hats, amp: [0.05, 0.025])\n"
+    },
+    {
+      "track": 5,
+      "section": 4,
+      "code": "// Squarepusher: the bar in eight slices, played in another order\nplay(kicks.cut(8, chop))\n"
+    },
+    {
+      "track": 6,
+      "section": 4,
+      "code": "play(snares.cut(8, chop), late: 1/24)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "play(hats.cut(8, chop), amp: [0.05, 0.025]) | note(0, hits: 6, step: 1, rush: 1/3)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "// the chords late as well\nset(late: 1/16) | chord(0, voices: 4, step: 4, hold: 3) | chord(3, voices: 4, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "set(late: 1/16) | chord(0, voices: 4, step: 4, hold: 3) | chord(3, voices: 4, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 10,
+      "section": 3,
+      "code": "rest(16) | play(line, beats: 16)\n"
+    },
+    {
+      "track": 10,
+      "section": 4,
+      "code": "// one slice of the tune caught and repeated, then the tune dealt out by chance\nplay(line.stutter(8, 2, 3)) | play(line.cut(8))\n"
+    }
+  ],
+  "next_id": 11,
+  "version": 2
+}

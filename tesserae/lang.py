@@ -734,6 +734,8 @@ class Head:
         self.rng = Dice(self.key)
         self.voiced = None      # the pitches it sounded last, for the next to glide from
         self.echoes = []        # (how many, how far apart, how much quieter): each note it plays comes again
+        self.swing = None       # (how far through each pair of steps the second falls, the length of a step)
+        self.loose = 0.0        # how far, in beats, chance may move each note either way
         self.drifts = {}        # the points a drift has passed through, so each is drawn once
         self.drawn = set()      # the names whose values were left to chance
         self.slot = EMPTY
@@ -751,12 +753,12 @@ class Head:
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
-INSTRUCTIONS = {"echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+INSTRUCTIONS = {"swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
@@ -1619,7 +1621,7 @@ class Machine:
 
     def check_controls(self, controls):
         for k, v in controls.items():
-            if k == "glide":            # the language's own: the pitch slides from the note before
+            if k in ("glide", "late", "rush"):      # the language's own, not the instrument's
                 for one in flat(v) if isinstance(v, list) else [v]:
                     number(one, k)
                 continue
@@ -1677,9 +1679,18 @@ class Machine:
         finally:
             h.semitones -= semitones
         merged = {**h.defaults, **controls}
-        glide = merged.pop("glide", None)
+        glide, late, rush = merged.pop("glide", None), merged.pop("late", None), merged.pop("rush", None)
+        late = late[0] if isinstance(late, list) and late else late
+        rush = rush[0] if isinstance(rush, list) and rush else rush
+        starts = None
+        if is_number(rush) and rush > 0 and rush != 1 and hits > 1:     # a roll that ends so many times as fast as it starts
+            ratio = min(max(float(rush), 1 / 64), 64.0) ** (-1 / (hits - 1))
+            gaps = [ratio ** i for i in range(hits)]
+            scale = float(step) / sum(gaps)
+            gaps = [g * scale for g in gaps]
+            starts = [sum(gaps[:i]) for i in range(hits)]
         for k in range(hits):
-            at = onset + k * stroke if k else onset
+            at = onset + (starts[k] if starts else k * stroke) if k else onset
             if not earlier(at, end):
                 break
             if odds is not None and not h.rng.random() * 100 < odds:
@@ -1687,7 +1698,18 @@ class Machine:
             values = {c: float(v[0] if isinstance(v, Over) else along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve)
                                else v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
             moves = tuple((c, tuple(v)) for c, v in merged.items() if isinstance(v, Over)) or None
-            length = float(stroke if hold is None else hold)
+            length = float((max(round(gaps[k] * 1920), 1) / 1920 if starts else stroke) if hold is None else hold)
+            when = float(at)
+            if h.swing and not (starts and k):      # the second of each pair of steps falls later; a roll keeps its own shape
+                share, unit = h.swing
+                place = when % (2 * unit)
+                when += (place * share / 0.5 if place < unit else 2 * unit * share + (place - unit) * (1 - share) / 0.5) - place
+            if is_number(late):
+                when += float(late)
+            if h.loose:
+                when += h.rng.uniform(-h.loose, h.loose)
+            if when != float(at) or starts:         # kept on a fine grid, and inside the cell
+                when = min(max(round(when * 1920) / 1920, 0.0), float(end) - 1 / 1920)
             over = glide[k % len(glide)] if isinstance(glide, list) and glide else glide
             over = min(max(float(over), 0.0), length) if is_number(over) else 0.0
             for i, p in enumerate(pitches):
@@ -1695,7 +1717,7 @@ class Machine:
                     raise Problem(f"more than {MAX_EVENTS} notes in one cell")
                 source = h.voiced[min(i, len(h.voiced) - 1)] if over and h.voiced and p is not None else None
                 bend = (source, over) if source is not None and source != p else None
-                made = [Event(float(at), length, p, values, bend, moves)]
+                made = [Event(when, length, p, values, bend, moves)]
                 for count, gap, fade in h.echoes:       # each comes again, later and quieter
                     for e in list(made):
                         level = e.controls.get("amp", (self.ctx.params or {}).get("amp") if isinstance(self.ctx.params, dict) else None)
@@ -2164,6 +2186,30 @@ class Machine:
         but the form keeps its own time and edges unless its own code says otherwise."""
         return self.ctx.sections is not None and self.where[0] != "form"
 
+    def do_swing(self, h, env, args, named):
+        """swing(60): of every two half-beats the second falls 60 hundredths of the way through, not half way.
+        swing(60, 1/4) swings the quarter-beats; swing(50) is straight again."""
+        got = self.only(h, env, args, named, ["amount", "step"], 1)
+        amount = float(number(got["amount"], "swing"))
+        unit = float(beats(got["step"], "swing")) if "step" in got else 0.5
+        if not 10 <= amount <= 90:
+            raise Problem("swing goes from 10 to 90: 50 is straight, 67 is a triplet feel, below 50 pushes ahead")
+        if not self.elsewhere():
+            h.swing = None if amount == 50 else (amount / 100, unit)
+        return
+        yield
+
+    def do_loose(self, h, env, args, named):
+        """loose(1/32): chance moves each note up to a 32nd of a beat either way; loose(0) is exact again."""
+        got = self.only(h, env, args, named, ["amount"], 1)
+        amount = float(number(got["amount"], "loose"))
+        if not 0 <= amount <= 1:
+            raise Problem("loose takes how far a note may move, from 0 to 1 beat, as in loose(1/32)")
+        if not self.elsewhere():
+            h.loose = amount
+        return
+        yield
+
     def do_pace(self, h, env, args, named):
         """Travel takes time: every cell entered lasts this long, unless it plays, rests, steers or sets."""
         got = self.only(h, env, args, named, ["step"], 1)
@@ -2446,6 +2492,7 @@ class Machine:
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.voiced = h.voiced
+        child.swing, child.loose = h.swing, h.loose
         child.drawn = set(h.drawn)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
@@ -2891,6 +2938,34 @@ class Machine:
             else:
                 for n in notes:
                     n["degree"] = moved(n["degree"])
+        elif name in ("cut", "stutter") and 1 <= len(args) <= 3:
+            pieces = whole(args[0], name)               # so many equal slices, played in another order
+            if not 1 <= pieces <= 256:
+                raise Problem(f"{name} slices a phrase into 1 to 256 pieces")
+            if name == "stutter":
+                if len(args) != 3:
+                    raise Problem("stutter(8, 3, 4) slices a phrase into 8 and plays slice 3 four times in a row; they count from 0")
+                which, times = whole(args[1], "stutter"), whole(args[2], "stutter")
+                if not 0 <= which < pieces or times < 1:
+                    raise Problem(f"this phrase has slices 0 to {pieces - 1}, and a slice plays at least once")
+                order = [which if which <= i < which + times else i for i in range(pieces)]
+            elif len(args) == 2:
+                order = args[1] if isinstance(args[1], list) else [args[1]]
+                order = [None if isinstance(i, Blank) else whole(i, "cut") for i in order]
+                if not order or len(order) > 1024 or any(i is not None and not 0 <= i < pieces for i in order):
+                    raise Problem(f"cut({pieces}, [...]) takes slices 0 to {pieces - 1} in the order to play them, with _ for a silence")
+            else:
+                order = list(range(pieces))             # with no order given, chance deals one
+                h.rng.shuffle(order)
+            size = phrase.length / pieces
+            taken = []
+            for place, which in enumerate(order):
+                if which is not None:
+                    taken += [{**n, "beat": n["beat"] - which * size + place * size}
+                              for n in notes if which * size <= n["beat"] < (which + 1) * size]
+            if len(taken) > MAX_EVENTS:
+                raise Problem(f"more than {MAX_EVENTS} notes in one phrase")
+            return Phrase(sorted(taken, key=lambda n: n["beat"]), size * len(order), phrase.column)
         elif name == "share" and len(args) == 2:
             among, which = whole(args[0], "share"), whole(args[1], "share")     # one line passed between several players
             if not 1 <= among <= 64 or not 0 <= which < among:
@@ -2938,7 +3013,7 @@ class Machine:
                     n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
             raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), share(2, 0), at(3), "
-                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), shift(2), with([beat, pitch]), "
+                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), shift(2), cut(8), stutter(8, 3, 4), with([beat, pitch]), "
                           "with(phrase), then(phrase), morph(phrase, 1/2), without(beat), and by chance keep(50), shuffle(), wander(2) and displace(1)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
@@ -3279,7 +3354,7 @@ def shown(v):
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose"))
 
 
 def split_rule(prog, label):

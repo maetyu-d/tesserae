@@ -400,6 +400,22 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 
 `examples/echoes.tesserae` uses all of these: a drone that holds one beating tone through each section while its level moves, a sequence whose echoes fall between its own notes, and a tune that morphs into another over eight bars with a second part a third above it.
 
+### Feel, rolls and cuts
+
+**Swing.** `swing(60)` in a track's code or a cell moves the second of every two half-beats to 60 hundredths of the way through the pair: 50 is straight, 67 is a triplet feel, and below 50 pushes ahead. Everything between swings with it, so sixteenths keep their place. `swing(60, 1/4)` swings the quarter-beats instead.
+
+**Late and early.** `late: 1/32` on a note or a `play` sets it behind the beat, and a negative number ahead of it; `set(late: 1/24)` in a track's code lays a whole part back, which is most of J Dilla's feel.
+
+**Loose.** `loose(1/32)` lets chance move each note up to that far either way. It is the same every time the song plays and different on another take.
+
+**Rolls that rush.** `note(0, hits: 8, step: 2, rush: 4)` is a roll whose last gap is a quarter of its first, so it ends four times as fast as it starts; `rush: 1/4` slows to a quarter speed, like a ball coming to rest backwards.
+
+**Cutting up.** `tune.cut(8, [0, 0, 3, 2, 7, 7, _, 1])` slices a phrase into eight and plays the slices in that order, with `_` for a silence; the result is as long as the slices listed. `tune.cut(8)` deals them by chance, each once. `tune.stutter(8, 3, 4)` plays slice 3 four times in a row in place of the three after it. On a drum pattern read from another track, `play(from(\\drums).cut(8))`, this is break-chopping with notes.
+
+Notes moved by any of these stay inside their cell and on a grid of 1,920 to the beat.
+
+`examples/feel.tesserae` plays one bar of drums three ways: straight; then swung, with the snare a little late, the hats loose and a rushing roll every fourth bar; then cut into eight slices and replayed in another order. The form sets how far each section swings.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

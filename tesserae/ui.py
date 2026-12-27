@@ -163,6 +163,10 @@ other octaves by chance · <code>arp([0, 2, 4], \\updown, step: 1/4, octaves: 2)
 <p><code>amp: over([0, 0.2, 0])</code> a control that moves while the note sounds · <code>echo(3, 3/4, { play(tune) })</code> each note again,
 later and quieter · <code>note([0, beating(0, 2)])</code> a note that beats twice a second against another · <code>a.then(b)</code> one phrase
 after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tune.shift(2)</code> up two steps of the scale.</p>
+<p><code>swing(60)</code> the second of each pair of half-beats falls late · <code>late: 1/32</code> a note or part behind the beat ·
+<code>loose(1/32)</code> chance moves each note a little · <code>note(0, hits: 8, step: 2, rush: 4)</code> a roll that ends four times as fast ·
+<code>tune.cut(8, [0, 0, 3, 2, 7, 7, _, 1])</code> slices replayed in another order · <code>tune.cut(8)</code> by chance ·
+<code>tune.stutter(8, 3, 4)</code> one slice four times.</p>
 <h4>THE FORM</h4>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>

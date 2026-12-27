@@ -737,6 +737,56 @@ class Stochastic(unittest.TestCase):
         self.assertEqual([p for _, p in got(named)], [64, 67, 71, 69])                      # a note outside the scale takes the nearest step
         self.assertEqual([p for _, p in got("def tune = steps([60, 62], step: 1)\nscale(\\midi) | play(tune.shift(2))", length=2)], [62, 64])
 
+    def test_swing_late_and_loose(self):
+        beats_of = lambda code, **kw: [round(e.beat, 3) for e in self.run_cell(code, **kw).events]
+        self.assertEqual(beats_of("swing(75) | note(0, step: 1/2)", length=2), [0, 0.75, 1, 1.75])
+        self.assertEqual(beats_of("swing(60, 1/4) | note(0, step: 1/4)", length=1), [0, 0.3, 0.5, 0.8])
+        self.assertEqual(beats_of("swing(75) | note(0, step: 1/4)", length=1), [0, 0.375, 0.75, 0.875])     # what lies between swings with it
+        self.assertEqual(beats_of("swing(75) | swing(50) | note(0, step: 1/2)", length=1), [0, 0.5])
+        self.assertEqual(beats_of("swing(40) | note(0, step: 1/2)", length=1), [0, 0.4])                    # ahead of the beat
+        self.fails("swing(99) | note(0)", "from 10 to 90")
+        self.assertEqual(beats_of("note(0, step: 1, late: 1/16) | note(0, step: 1, late: -1/16)", length=2), [0.062, 0.938])
+        self.assertEqual(beats_of("note(0, step: 1, late: -1)", length=1), [0])                             # never before the cell
+        self.assertTrue(beats_of("note(0, step: 1, late: 5)", length=1)[0] < 1)                             # nor after it
+        r = self.run_cell("note(0, step: 1)", length=4, track="set(late: 1/8)")
+        self.assertEqual([e.beat for e in r.events], [0.125, 1.125, 2.125, 3.125])                          # a whole part behind
+        loose = beats_of("loose(1/16) | note(0, step: 1)", length=8)
+        self.assertEqual(loose, beats_of("loose(1/16) | note(0, step: 1)", length=8))
+        self.assertTrue(all(abs(b - k) <= 0.0626 for k, b in enumerate(loose)) and len({round(b % 1, 3) for b in loose}) > 4)
+        self.assertNotEqual(loose, beats_of("take(1) | loose(1/16) | note(0, step: 1)", length=8))
+        self.assertEqual(beats_of("loose(1/16) | loose(0) | note(0, step: 1)", length=2), [0, 1])
+        self.fails("loose(3) | note(0)", "from 0 to 1 beat")
+        r = self.run_cell("note(0, step: 1/2)", length=1, track="swing(75)\nloose(0)\nset(amp: 0.2)")
+        self.assertEqual([(e.beat, e.controls["amp"]) for e in r.events], [(0, 0.2), (0.75, 0.2)])   # in a track's code they prepare
+        self.assertIsNone(self.run_cell("", length=1, track="swing(75)\nset(amp: 0.2)").error)        # and are not a rule
+
+    def test_a_roll_that_rushes(self):
+        r = self.run_cell("note(0, hits: 6, step: 4, rush: 4)")
+        gaps = [b.beat - a.beat for a, b in zip(r.events, r.events[1:])] + [4 - r.events[-1].beat]
+        self.assertEqual(len(r.events), 6)
+        self.assertAlmostEqual(gaps[0] / gaps[-1], 4, places=1)                     # it ends four times as fast
+        self.assertTrue(all(a > b for a, b in zip(gaps, gaps[1:])))
+        self.assertAlmostEqual(sum(gaps), 4)
+        self.assertAlmostEqual(r.events[0].hold, gaps[0], places=2)                 # each as long as its gap
+        r = self.run_cell("note(0, hits: 4, step: 2, rush: 1/2)", length=2)
+        gaps = [b.beat - a.beat for a, b in zip(r.events, r.events[1:])]
+        self.assertTrue(all(a < b for a, b in zip(gaps, gaps[1:])))                 # and one that slows
+        self.assertEqual([e.beat for e in self.run_cell("note(0, hits: 2, step: 1, rush: 1)", length=1).events], [0, 0.5])
+        self.assertEqual(len(self.run_cell("note(0, step: 1, rush: 4)", length=1).events), 1)
+
+    def test_a_phrase_cut_up(self):
+        tune = "def tune = steps([60, 61, 62, 63, 64, 65, 66, 67], step: 1/2)\nscale(\\midi) | "
+        got = lambda code, **kw: [(e.beat, e.pitch) for e in self.run_cell(tune + code, **kw).events]
+        self.assertEqual(got("play(tune.cut(8, [0, 0, 3, 2, 7, 7, _, 1]))"),
+                         [(0, 60), (0.5, 60), (1, 63), (1.5, 62), (2, 67), (2.5, 67), (3.5, 61)])
+        self.assertEqual(got("play(tune.cut(4, [3, 0]))", length=2), [(0, 66), (0.5, 67), (1, 60), (1.5, 61)])     # as long as its slices
+        dealt = got("play(tune.cut(4))")
+        self.assertEqual(sorted(p for _, p in dealt), list(range(60, 68)))          # by chance: every slice once, whole
+        self.assertEqual({(a[1], b[1]) for a, b in zip(dealt[::2], dealt[1::2])}, {(60, 61), (62, 63), (64, 65), (66, 67)})
+        self.assertEqual([p for _, p in got("play(tune.stutter(8, 2, 3))")], [60, 61, 62, 62, 62, 65, 66, 67])
+        self.fails(tune + "play(tune.cut(4, [9]))", "slices 0 to 3")
+        self.fails(tune + "play(tune.stutter(8, 2))", "plays slice 3 four times")
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -1108,6 +1158,36 @@ class EchoesExample(unittest.TestCase):
         self.assertNotIn(first("seq", 3), (first("seq", 0), first("seq", 7)))       # and between
         dorian = {4, 6, 7, 9, 11, 1, 2}
         self.assertTrue({e.pitch % 12 for e in notes("thirds", "Turn")} <= dorian)  # thirds that stay in the key
+
+
+class FeelExample(unittest.TestCase):
+    """The example that plays one bar of drums straight, then swung and laid back, then cut up."""
+    def test_feel_rolls_and_cuts(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Straight", "Laid", "Chop", "Laid"])
+        by = {t.name: t for t in p.tracks}
+        beats_of = lambda name, i: [round(e.beat, 3) for e in score.result(by[name], score.parts[i].section, score.parts[i]).events]
+        for q in score.parts:
+            for t in p.tracks:
+                self.assertIsNone(score.result(t, q.section, q).error, f"{t.name}, {q.section.name}")
+        self.assertEqual(beats_of("kick", 0)[:3], [0, 1.5, 2.5])
+        self.assertEqual(beats_of("snare", 0)[:3], [1, 3, 3.75])
+        self.assertEqual(beats_of("snare", 1)[:3], [1.042, 3.042, 3.842])           # late by a 24th, and the last sixteenth swung
+        roll = [b for b in beats_of("snare", 1) if 14 <= b < 16]
+        gaps = [b - a for a, b in zip(roll, roll[1:])]
+        self.assertEqual(len(roll), 7)
+        self.assertTrue(all(a > b for a, b in zip(gaps, gaps[1:])))                 # the roll rushes
+        hats = beats_of("hat", 1)
+        self.assertTrue(all(abs(b - k / 2) <= 0.026 for k, b in enumerate(hats)) and len({round(b % 0.5, 3) for b in hats}) > 10)
+        self.assertEqual(beats_of("kick", 2)[:3], [0, 0.5, 1])                      # slice 0 twice, then slice 3
+        lead = [e.pitch for e in score.result(by["lead"], score.parts[2].section, score.parts[2]).events]
+        self.assertEqual(lead[:8], [62, 65, 69, 69, 69, 69, 65, 69])                # one slice caught and repeated
+        self.assertEqual(sorted(lead[8:16]), sorted([62, 65, 69, 74, 72, 69, 65, 69]))
 
 
 if __name__ == "__main__":
