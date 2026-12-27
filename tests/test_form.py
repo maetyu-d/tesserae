@@ -130,6 +130,16 @@ class Form(unittest.TestCase):
         self.assertEqual(score.trim_state(p.tracks[0], 13), (-12.0, -12.0, 0.0))
 
 
+class Notes(unittest.TestCase):
+    def test_the_form_says_when_it_is_given_notes(self):
+        for code in ("note(60) | A | @", "A | cloud(density: 4) | @", "chord(0) | A | @", "emit(3) | A | @"):
+            _, score = song(code)
+            self.assertIn("the form plays sections, not notes", str(score.form_result.error), code)
+        _, score = song("rest(4) | A | B | @")                      # a silence is the form's to make
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([(part.section.name, float(part.start)) for part in score.parts], [("A", 4), ("B", 8)])
+
+
 class Wander(unittest.TestCase):
     """The example whose form chooses its next section by weighted chance."""
     def setUp(self):

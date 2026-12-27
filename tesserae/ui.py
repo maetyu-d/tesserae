@@ -136,8 +136,10 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <code>low: [7, 0], high: [7, 14]</code>. Each note reads its own settings: <code>amp: uniform(0.02, 0.1)</code>; <code>amp: [0, 0.1, 0]</code> fades in and out.</p>
 <p><code>chain([0, 2, 4], [[1, 4, 1], [3, 1, 3], [4, 1, 0]])</code> a Markov chain: one state each reading, by the row of weights
 for the state before; in the form, <code>play(chain([\\Verse, \\Chorus], [[1, 4], [4, 1]]))</code>. <code>chain(tune)</code> learns its table from a phrase,
-or from another track with <code>chain(from(\\lead))</code>; with nothing to learn from it rests, or learns from <code>or: tune</code>,
-as in <code>chain(last, or: tune)</code>. A pitch that chance puts out of range is left out.</p>
+or from another track with <code>chain(from(\\lead))</code>; <code>learn: \\rhythm</code> gives the tune's lengths, <code>learn: \\both</code>
+whole notes with their time, and <code>order: 2</code> remembers two notes back; with nothing to learn from it rests, or learns from <code>or: tune</code>,
+as in <code>chain(last, or: tune)</code>. A pitch that chance puts out of range is left out,
+and a time it draws too short takes the shortest step.</p>
 <p><b>R</b> rolls the selected cell again: the next take of its chance. <b>Shift+R</b> goes back. Bake keeps the one you like.</p>
 <p><code>walk(min: 0, max: 14, spread: 2)</code> drifts between two walls · <code>scale(sieve([3, 0], [4, 1]))</code> every third semitone
 from 0 with every fourth from 1 · <code>scale([0, 3, 7], period: 9)</code></p>

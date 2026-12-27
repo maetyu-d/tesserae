@@ -445,9 +445,64 @@ class Stochastic(unittest.TestCase):
                      "note(60 + choose([0, 1]), step: 1) | note(200)", "transpose(100, { note(60) })"):
             self.fails("scale(\\midi) | " + code, "outside 0 to 127")          # what you write there is still a mistake
 
+    def test_a_time_left_to_chance_never_fails(self):
+        for take in range(30):                          # a draw at or below zero takes the shortest step there is
+            r = self.run_cell(f"scale(\\midi) | take({take}) | note(60, step: gauss(0.5, 0.5))", length=8)
+            self.assertIsNone(r.error, f"take {take}: {r.error}")
+        r = self.run_cell("scale(\\midi) | note(60, step: uniform(-2, -1)) | note(62, step: 1)")
+        self.assertEqual([(round(e.beat * 480), e.pitch) for e in r.events][:4], [(0, 60), (1, 62), (481, 60), (482, 62)])
+        for code in ("k = expo(1/100000) | note(60, step: k) | rest(1)", "rest(uniform(-2, -1)) | note(60, step: 1)",
+                     "set(step: gauss(0, 0.001)) | note(60) | rest(1)", "note(60, step: 1, hold: uniform(-2, -1))"):
+            self.assertIsNone(self.run_cell("scale(\\midi) | " + code).error, code)
+        for code in ("note(60, step: 0)", "k = -1 | note(60, step: k)", "rest(0)", "set(step: 0)"):
+            self.fails("scale(\\midi) | " + code, "longer than zero")                # written so, it is still a mistake
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
+
+    def test_a_chain_learns_rhythm(self):
+        tune = "def tune = phrase([0, 60], [1, 62], [3/2, 64], [2, 60, hold: 1/2], [7/2, 67], beats: 4)\nscale(\\midi) | "
+        got = lambda code, **kw: [(e.beat, e.pitch, e.hold) for e in self.run_cell(tune + code, **kw).events]
+        whole = got("note(chain(tune, learn: \\both))", length=8)       # each note with the time to the next: here, the tune again
+        self.assertEqual(whole[:5], [(0, 60, 0.25), (1, 62, 0.25), (1.5, 64, 0.25), (2, 60, 0.5), (3.5, 67, 0.25)])
+        self.assertEqual([(b - 4, p, h) for b, p, h in whole[5:]], whole[:5])
+        self.assertEqual([p for _, p, _ in got("note(chain(tune, learn: \\both) + 12)")], [72, 74, 76, 72, 79])
+        self.assertEqual([b for b, _, _ in got("note(chain(tune, learn: \\both), step: 1)")], [0, 1, 2, 3])   # a step given here wins
+        self.assertEqual(got("note(chain(tune, learn: \\both, start: 64))")[0][:2], (0, 64))
+        beats = [b for b, _, _ in got("note(72, step: chain(tune, learn: \\rhythm))", length=200)]
+        gaps = [b - a for a, b in zip(beats, beats[1:])]
+        self.assertEqual(set(gaps), {0.5, 1, 1.5})                      # only the tune's own lengths
+        self.assertTrue(0.3 < gaps.count(0.5) / len(gaps) < 0.7)        # three of its five are a half
+        drums = self.run_cell("def hits = phrase([0, 0], [3/4, 0], [2, 0], beats: 4)\nnote(step: chain(hits, learn: \\rhythm))",
+                              length=8, pitched=False)
+        self.assertEqual([e.beat for e in drums.events][:4], [0, 0.75, 2, 4])      # from a tune without pitch as well
+        hush = "def hush = steps([_, _], step: 1)\nscale(\\midi) | "
+        self.assertEqual(len(self.run_cell(hush + "note(60, step: chain(hush, learn: \\rhythm))").events), 16)  # the step it had
+        self.assertEqual(self.run_cell(hush + "note(chain(hush, learn: \\both)) | note(70, step: 1)").events[0].pitch, 70)
+        for code, words in (("note(chain(tune, learn: \\loud))", "learn: is \\pitch, \\rhythm or \\both"),
+                            ("note(chain([0, 1], [[1, 1], [1, 1]], learn: \\both))", "learn: is what a chain takes from a tune"),
+                            ("note(chain(tune, learn: \\both) * 2)", "a note from a chain")):
+            self.fails(tune + code, words)
+
+    def test_a_chain_remembers_more_than_one_note(self):
+        tune = "def tune = steps([60, 62, 60, 64, 60, 65, 60, 67], step: 1/2)\nscale(\\midi) | "
+        one = self.pitches(tune + "note(chain(tune), step: 1/4)", length=50)
+        two = self.pitches(tune + "note(chain(tune, order: 2), step: 1/4)", length=50)
+        cycle = [60, 62, 60, 64, 60, 65, 60, 67]
+        self.assertEqual(two, [cycle[i % 8] for i in range(200)])       # two notes back settles what follows every 60
+        self.assertNotEqual(one, two)                                   # one note back does not
+        loose = "def tune = steps([60, 62, 64, 60, 62, 67, 60, 62, 64, 65], step: 1/2)\nscale(\\midi) | "
+        line = self.pitches(loose + "note(chain(tune, order: 2), step: 1/4)", length=100)
+        runs = set(zip(line, line[1:], line[2:]))
+        self.assertEqual(runs, {(60, 62, 64), (62, 64, 60), (64, 60, 62), (60, 62, 67), (62, 67, 60), (67, 60, 62),
+                                (62, 64, 65), (64, 65, 60), (65, 60, 62)})         # every run of three is one the tune has
+        for code, words in (("note(chain(tune, order: 5))", "order goes from 1 to 4"),
+                            ("note(chain(tune, order: 3/2))", "whole number"),
+                            ("note(chain([0, 1], [[1, 1], [1, 1]], order: 2))", "order: is how many notes back")):
+            self.fails(tune + code, words)
+        long = "def tune = steps([" + ", ".join(str(__import__("random").Random(i).randrange(40, 100)) for i in range(300)) + "], step: 1/4)\nscale(\\midi) | "
+        self.fails(long + "note(chain(tune, order: 3), step: 1)", "up to 256 different runs of 3 notes")
 
     def test_a_chain_with_nothing_to_learn_from(self):
         quiet = "def hush = steps([_, _], step: 1)\ndef seed = steps([60, 62, 64], step: 1)\nscale(\\midi) | "

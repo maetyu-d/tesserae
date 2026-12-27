@@ -151,6 +151,14 @@ class Blank:
     """`_`, a rest: inside a phrase, as a note's pitch, or what a chain gives when it has nothing to learn from."""
 
 
+class Tone:
+    """A note a chain learnt whole: its pitch, the time it takes and, where that is shorter, how long it sounds."""
+    __slots__ = ("degree", "step", "hold")
+
+    def __init__(self, degree, step, hold):
+        self.degree, self.step, self.hold = degree, step, hold
+
+
 class Dice(random.Random):
     """A playhead's own chance. It marks when it has been thrown, so that a note whose pitch was left to chance
     can be left out when the draw lands beyond the range of pitch, rather than turn the cell into a mistake."""
@@ -163,6 +171,10 @@ class Dice(random.Random):
     def getrandbits(self, k):
         self.thrown = True
         return super().getrandbits(k)
+
+    def gauss(self, mu, sigma):         # every second one comes from a store, without a throw of its own
+        self.thrown = True
+        return super().gauss(mu, sigma)
 
 
 
@@ -206,7 +218,7 @@ def describe(v):
     if isinstance(v, Fraction):
         return str(v)
     return {list: "a list", Items: "a list with settings", Quote: "an instruction in { }", Address: "a cell",
-            Phrase: "a phrase", Blank: "_"}.get(type(v), "nothing")
+            Phrase: "a phrase", Blank: "_", Tone: "a note from a chain"}.get(type(v), "nothing")
 
 
 PLAIN = frozenset((int, float, Fraction))      # asked of the type itself: isinstance on a Fraction is slow
@@ -271,6 +283,9 @@ def whole(v, what="this"):
     if v != int(v):
         raise Problem(f"{what} needs a whole number, not {describe(v)}")
     return int(v)
+
+
+SHORTEST = Fraction(1, 480)     # of a beat: the shortest time chance may draw
 
 
 def beats(v, what, zero=False):
@@ -732,6 +747,7 @@ class Head:
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud"}
+NOTES = {"note", "emit", "chord", "cloud"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
 FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
@@ -1017,6 +1033,10 @@ def arithmetic(op, a, b):
             return v
     if (a is BLANK or b is BLANK) and op in ("+", "-", "*", "/", "%"):
         return BLANK                                # a rest moved up or down is still a rest
+    if isinstance(a, Tone) and op in ("+", "-") and not isinstance(b, Tone):
+        return Tone(arithmetic(op, a.degree, b), a.step, a.hold)     # a learnt note moved up or down keeps its time
+    if isinstance(b, Tone) and op == "+" and not isinstance(a, Tone):
+        return Tone(arithmetic(op, a, b.degree), b.step, b.hold)
     if isinstance(a, list) or isinstance(b, list):
         if isinstance(a, list) and isinstance(b, list):
             raise Problem(f"'{op}' cannot join two lists")
@@ -1070,6 +1090,7 @@ class Machine:
         self.places = program.places
         self.home = (self.grid, self.width, self.height, self.places, self.defs)
         self.away = {}          # other tracks' boards, read when a playhead first crosses to them
+        self.tables = {}        # what chains have learnt from tunes, by the tune
         self.out = Result()
         self.work = self.depth = 0
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
@@ -1364,6 +1385,9 @@ class Machine:
             if node[0] == "call" and node[1] in ("tempo", "gain", "voice") and h.board is not None:
                 pass                # on another track's board: its tempo, fades and voices are its own business
             elif node[0] == "call" and node[1] in INSTRUCTIONS:
+                if node[1] in NOTES and self.ctx.sections is not None and self.where[0] == "form":
+                    raise Problem(f"the form plays sections, not notes: {node[1]}( ) belongs in a cell; "
+                                  "for a silence here, write rest(4)")
                 h.rng.thrown = False        # from here, whether this instruction's values were left to chance
                 yield from getattr(self, "do_" + node[1])(h, env, node[2], node[3])
             elif node[0] == "method":
@@ -1464,6 +1488,7 @@ class Machine:
         for d in flat(degree) if isinstance(degree, list) else [degree]:
             if isinstance(d, Blank):
                 continue
+            d = d.degree if isinstance(d, Tone) else d
             try:
                 found.append(self.midi(h, d))
             except Beyond:
@@ -1495,9 +1520,16 @@ class Machine:
                     raise Problem(f"more than {MAX_EVENTS} notes in one cell")
                 self.out.events.append(Event(float(at), float(stroke if hold is None else hold), p, values))
 
+    def span(self, h, v, what, zero=False):
+        """A length of time. One that chance draws too short takes the shortest there is, a 480th of a beat:
+        chance never makes a mistake. One written too short is a mistake, and says so."""
+        if h.rng.thrown and is_number(v) and v < SHORTEST:
+            return Fraction(0) if zero and v <= 0 else SHORTEST
+        return beats(v, what, zero)
+
     def timing(self, h, got):
-        step = beats(got["step"], "step") if "step" in got else h.step
-        hold = beats(got["hold"], "hold", zero=True) if "hold" in got else h.hold
+        step = self.span(h, got["step"], "step") if "step" in got else h.step
+        hold = self.span(h, got["hold"], "hold", zero=True) if "hold" in got else h.hold
         hits = whole(got.get("hits", 1), "hits")
         if not 1 <= hits <= 256:
             raise Problem("hits goes from 1 to 256")
@@ -1517,6 +1549,11 @@ class Machine:
         if len(args) > 1:
             raise Problem("a note takes one pitch; put a chord in [ ] and name the rest, as in step: 1/2")
         degree = got.get("degree")
+        if isinstance(degree, Tone):        # a note a chain learnt whole brings its own time, unless one is given here
+            got.setdefault("step", degree.step)
+            if degree.hold is not None:
+                got.setdefault("hold", degree.hold)
+            degree = degree.degree
         if degree is None and h.lattice is not None:
             degree = self.tone(h)           # no pitch given: the place it stands on gives it
         yield from self.strike(h, degree, got, extra, advance)
@@ -1538,51 +1575,110 @@ class Machine:
 
     CLOUD = ["density", "around", "spread", "beats", "grain", "low", "high", "shape", "from", "weights"]
 
+    LEARN = ("pitch", "rhythm", "both")
+
+    def learnt(self, h, tune, kind, order):
+        """What a chain learns from a tune: its states, and for each how often each other one follows it.
+        By pitch it follows the single notes; by rhythm, the time from each onset to the next; by both, each single
+        note with the time to the next. With an order above one a state is a run of that many, so it remembers more."""
+        notes = sorted(tune.notes, key=lambda n: n["beat"])
+        key = (kind, order, tune.length, id(h.scale[0]), h.scale[1], h.semitones,
+               tuple((n["beat"], frozen_or_none(n["degree"]), n["step"], n["hold"], n.get("semitones", 0)) for n in notes))
+        if key in self.tables:
+            return self.tables[key]
+
+        def grid(v):
+            return Fraction(round(Fraction(v) * 480), 480)
+
+        def gaps(beats):
+            """From each onset to the next; from the last, round to the first again."""
+            ends = beats[1:] + [beats[0] + max(Fraction(tune.length), beats[-1] - beats[0] + SHORTEST)]
+            return [max(grid(b - a), SHORTEST) for a, b in zip(beats, ends)]
+
+        single = []
+        for n in notes if kind != "rhythm" else ():
+            d, lift = n["degree"], n.get("semitones", 0)
+            if isinstance(d, list) or not (isinstance(d, Pitch) or is_number(d)):
+                continue                            # chords and rests are passed over: it follows the single notes
+            d = d if not lift else Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift)
+            if kind == "pitch" or not single or grid(n["beat"]) > grid(single[-1][0]["beat"]):
+                single.append((n, d))
+        if kind == "pitch":
+            outs = [d for _, d in single]
+            keys = [frozen(d) for d in outs]
+        elif kind == "rhythm":
+            outs = keys = gaps(sorted({grid(n["beat"]) for n in notes})) if notes else []
+        else:
+            outs, keys = [], []
+            for (n, d), gap in zip(single, gaps([grid(n["beat"]) for n, _ in single]) if single else ()):
+                sounds = grid(n["hold"] if n["hold"] is not None else n["step"])
+                hold = sounds if sounds < gap else None             # shorter than its time: the silence after is kept
+                outs.append(Tone(d, gap, hold))
+                keys.append((frozen(d), gap, hold))
+        table = None
+        if keys:
+            size = len(keys)
+            runs = [tuple(keys[(i - order + 1 + k) % size] for k in range(order)) for i in range(size)]
+            known = list(dict.fromkeys(runs))
+            if len(known) > 256:
+                raise Problem("a chain learns up to 256 different " + ("notes" if order == 1 else f"runs of {order} notes")
+                              + "; this tune has more, so give it a shorter one" + (" or a lower order" if order > 1 else ""))
+            place = {run: i for i, run in enumerate(known)}
+            rows = [[0.0] * len(known) for _ in known]
+            for i, run in enumerate(runs):                          # the last leads back to the first, so it never ends
+                rows[place[run]][place[runs[(i + 1) % size]]] += 1
+            table = ([outs[runs.index(run)] for run in known], rows)
+        if len(self.tables) >= 32:
+            self.tables.clear()
+        self.tables[key] = table
+        return table
+
     def chain(self, node, h, env, args, named):
         """A Markov chain: one of some states each time it is read, chosen by weights that depend on the state before.
         Each chain in the code remembers where it is."""
-        got = self.only(h, env, args, named, ["states", "weights", "start", "or"], 1)
+        got = self.only(h, env, args, named, ["states", "weights", "start", "or", "learn", "order"], 1)
         states, rows = got["states"], got.get("weights")
-        if "or" in got and not isinstance(states, Phrase):
-            raise Problem("or: is the tune a chain learns from when its own has no notes, as in chain(last, or: tune)")
-        if "or" in got and not isinstance(got["or"], Phrase):
-            raise Problem(f"or: needs a tune, not {describe(got['or'])}")
         example = "as in chain([\\A, \\B], [[1, 3], [2, 1]]): after A, B three times in four; after B, A twice in three"
-        if isinstance(states, Phrase):              # learnt from a tune: how often each of its notes follows each other one
+        tuned = isinstance(states, Phrase)
+        for name, use in (("or", "the tune a chain learns from when its own has no notes, as in chain(last, or: tune)"),
+                          ("learn", "what a chain takes from a tune, as in chain(tune, learn: \\rhythm)"),
+                          ("order", "how many notes back a chain learnt from a tune remembers, as in chain(tune, order: 2)")):
+            if name in got and not tuned:
+                raise Problem(f"{name}: is {use}")
+        if tuned:                                   # learnt from a tune: how often each of its notes follows each other one
             if rows is not None:
                 raise Problem("a chain made from a tune counts its own weights; give the tune alone, as in chain(tune)")
-            line = []
-            for tune in (states, got.get("or")):    # its own tune, or the one named for when that has no notes
-                for n in sorted(tune.notes, key=lambda n: n["beat"]) if tune is not None and not line else ():
-                    d, lift = n["degree"], n.get("semitones", 0)
-                    if isinstance(d, list) or not (isinstance(d, Pitch) or is_number(d)):
-                        continue                    # chords and rests are passed over: it follows the single notes
-                    line.append(d if not lift else Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift))
-            if not line:
-                return BLANK                        # nothing to learn from, as with last on a first playing: it rests
-            keys = [frozen(d) for d in line]
-            order = list(dict.fromkeys(keys))
-            states = [line[keys.index(k)] for k in order]
-            rows = [[0] * len(order) for _ in order]
-            for one, two in zip(keys, keys[1:] + keys[:1]):     # the last note leads back to the first, so it never ends
-                rows[order.index(one)][order.index(two)] += 1
-            if len(states) > 64:
-                raise Problem("a chain learns from a tune of up to 64 different notes")
+            if "or" in got and not isinstance(got["or"], Phrase):
+                raise Problem(f"or: needs a tune, not {describe(got['or'])}")
+            kind = got.get("learn", Symbol("pitch"))
+            if not isinstance(kind, Symbol) or str(kind) not in self.LEARN:
+                raise Problem(f"learn: is \\pitch, \\rhythm or \\both, not {describe(kind)}")
+            order = whole(got.get("order", 1), "order")
+            if not 1 <= order <= 4:
+                raise Problem("order goes from 1 to 4: how many notes back the chain remembers")
+            table = self.learnt(h, states, str(kind), order)
+            if table is None and "or" in got:       # its own tune has nothing to learn from: the one named instead
+                table = self.learnt(h, got["or"], str(kind), order)
+            if table is None:                       # nothing at all, as with last on a first playing: it rests
+                return h.step if kind == "rhythm" else BLANK
+            states, rows = table
         elif rows is None:
             raise Problem("a chain needs a row of weights for each state, " + example + "; or a tune to learn from, as in chain(tune)")
-        if not isinstance(states, list) or not 1 <= len(states) <= 64:
+        elif not isinstance(states, list) or not 1 <= len(states) <= 64:
             raise Problem("a chain needs a list of 1 to 64 states and a row of weights for each, " + example)
-        if not isinstance(rows, list) or len(rows) != len(states) or not all(isinstance(r, list) and len(r) == len(states) for r in rows):
+        elif not isinstance(rows, list) or len(rows) != len(states) or not all(isinstance(r, list) and len(r) == len(states) for r in rows):
             raise Problem(f"a chain of {len(states)} states needs {len(states)} rows of {len(states)} weights, " + example)
         now = h.walks.get(id(node))
         if now is None or now >= len(states):       # its first reading: where it starts
             now = 0
             if "start" in got:
-                now = next((i for i, state in enumerate(states) if frozen_or_none(state) == frozen_or_none(got["start"])), None)
+                want = frozen_or_none(got["start"])
+                now = next((i for i, state in enumerate(states)
+                            if frozen_or_none(state.degree if isinstance(state, Tone) else state) == want), None)
                 if now is None:
                     raise Problem(f"a chain starts on one of its states, and {describe(got['start'])} is not one")
         else:
-            weights = [float(number(w, "a weight")) for w in rows[now]]
+            weights = rows[now] if tuned else [float(number(w, "a weight")) for w in rows[now]]
             if min(weights) < 0:
                 raise Problem("weights are zero or more")
             if sum(weights) <= 0:
@@ -1776,8 +1872,12 @@ class Machine:
                 seen.add((at, degree))
             mine = {}
             for k, node in each.items():        # this note's own hold and controls
+                h.rng.thrown = False            # whether this one setting is left to chance, apart from the cloud's own
                 mine[k] = level(shape_of(self.value(node, h, env), k), along)
-            hold = max(Fraction(round(beats(mine.pop("hold"), "hold") * 480), 480), Fraction(1, 480)) if "hold" in mine else steady
+                if k == "hold":
+                    mine[k] = self.span(h, mine[k], "hold")
+            h.rng.thrown = True
+            hold = max(Fraction(round(mine.pop("hold") * 480), 480), SHORTEST) if "hold" in mine else steady
             self.sound(h, h.time + at, degree, hold, hold, 1, mine)
             made += 1
         if made and not h.muted:
@@ -1786,7 +1886,7 @@ class Machine:
 
     def do_rest(self, h, env, args, named):
         got = self.only(h, env, args, named, ["beats"])
-        yield from self.pass_time(h, beats(got["beats"], "a rest") if "beats" in got else h.step)
+        yield from self.pass_time(h, self.span(h, got["beats"], "a rest") if "beats" in got else h.step)
 
     do_wait = do_rest
 
@@ -1795,9 +1895,9 @@ class Machine:
         if args:
             raise Problem("name each setting, as in set(step: 1/4)")
         if "step" in got:
-            h.step = beats(got["step"], "step")
+            h.step = self.span(h, got["step"], "step")
         if "hold" in got:
-            h.hold = beats(got["hold"], "hold", zero=True)
+            h.hold = self.span(h, got["hold"], "hold", zero=True)
         if h.slot.source.split(" ")[0] in ("setup", "section") and self.ctx.params is not None:
             # Shared code covers many sounds; each takes the settings it has.
             extra = {k: v for k, v in extra.items() if k in self.ctx.params}
