@@ -3,6 +3,7 @@
 import bisect
 import functools
 import os
+import random
 import tempfile
 import re
 import shutil
@@ -143,11 +144,18 @@ and a time it draws too short takes the shortest step.</p>
 <p><b>R</b> rolls the selected cell again: the next take of its chance. <b>Shift+R</b> goes back. Bake keeps the one you like.</p>
 <p><code>walk(min: 0, max: 14, spread: 2)</code> drifts between two walls · <code>scale(sieve([3, 0], [4, 1]))</code> every third semitone
 from 0 with every fourth from 1 · <code>scale([0, 3, 7], period: 9)</code></p>
+<p><code>deal([0, 2, 4, 7])</code> gives every one once, in an order left to chance, before any comes again.
+<code>bracket({ note(0) }, start: [0, 4], end: [6, 10])</code> is a time bracket: the note begins somewhere in the first window and
+ends somewhere in the second, in beats from where the playhead stands; <code>step: 8</code> says when the playhead moves on,
+<code>grain: 1/2</code> keeps the times to a grid.</p>
+<p><code>group(bar, [3, 2, 4])</code> which group a count falls in · <code>within(bar, [3, 2, 4])</code> how far into it.</p>
 <h4>THE FORM</h4>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
 <p><code>Verse(bars: 2, only: [\\kick, \\hat], mute: \\arp, transpose: 5)</code> · <code>n</code> sections played so far ·
 two playheads layer their sections · <code>@</code> ends the song.</p>
+<p><code>proportion([3, 2, 4], [\\A, \\B, \\C])</code> plays nine units of nine bars: three of A, two of B, four of C,
+each passed its number as <code>unit</code>. Transport ▸ A New Performance on Every Play draws the chance seed afresh each time.</p>
 <p><code>play(choose([\\Verse, \\Chorus], weights: [3, 1]))</code> plays the section a value names ·
 <code>was</code> is the section played last, as in <code>weights: w[was == \\Chorus]</code>.</p>
 <p>In a cell, <code>visit</code> counts the times the form has played that section before.</p>
@@ -200,7 +208,7 @@ def mono(size=12):
 
 def syntax_rules():
     """(pattern, colour, italic), later ones winning: shared by the editor and the arrangement's cells."""
-    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "from", "count"}))
+    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "deal", "from", "count"}))
     given = "|".join(sorted((lang.VALUES | {"last"}) - {"here", "world"}))
     c = SYNTAX
     return ((r"\b(\d+(\.\d+)?|[A-G][sb]?\d)\b", c["number"], False), (rf"\b({names})\b(?=[(.])", c["call"], False),
@@ -2497,7 +2505,10 @@ class Main(QMainWindow):
         self.bpb.valueChanged.connect(lambda v: self.project_value("beats_per_bar", v))
         self.seed = QSpinBox(minimum=0, maximum=99999)
         self.seed.valueChanged.connect(lambda v: self.project_value("seed", v))
-        self.project_box = row("Beats per bar", self.bpb, "Chance seed", self.seed)
+        self.fresh = QCheckBox("New each play")
+        self.fresh.setToolTip("Draw the chance seed afresh every time Play is pressed, so no two performances are the same")
+        self.fresh.toggled.connect(self.set_indeterminate)
+        self.project_box = row("Beats per bar", self.bpb, "Chance seed", self.seed, self.fresh)
 
         strip = QWidget()
         h = QHBoxLayout(strip)
@@ -2667,6 +2678,10 @@ class Main(QMainWindow):
         m = mb.addMenu("Transport")
         act(m, "Play / Stop", self.toggle_play, "Ctrl+Return")
         act(m, "Loop Section", self.loop_box.toggle, "Ctrl+L")
+        m.addSeparator()
+        self.fresh_action = act(m, "A New Performance on Every Play", lambda: self.set_indeterminate(not self.project.indeterminate))
+        self.fresh_action.setCheckable(True)
+        act(m, "Keep This Performance", lambda: self.set_indeterminate(False, keep=True))
 
         # names for screen readers: the painted panes describe themselves, and say what the keys do
         for widget, name, about in (
@@ -2679,7 +2694,7 @@ class Main(QMainWindow):
                 (self.editor, "Code", ""), (self.play_button, "Play or stop", ""), (self.loop_box, "Loop the selected section", ""),
                 (self.tempo, "Tempo in beats a minute", ""), (self.track_name, "Track name", ""), (self.inst_button, "Track sound", ""),
                 (self.gain, "Track level", ""), (self.section_name, "Section name", ""), (self.bars, "Bars in the section", ""),
-                (self.bpb, "Beats per bar", ""), (self.seed, "Chance seed", ""), (self.controls, "The sound's controls", ""),
+                (self.bpb, "Beats per bar", ""), (self.seed, "Chance seed", ""), (self.fresh, "A new performance on every play", ""), (self.controls, "The sound's controls", ""),
                 (self.help, "Language reference", ""), (self.status, "Mistake in the code", ""), (self.count, "What the code gives", ""),
                 (self.where, "Position and tempo", "")):
             widget.setAccessibleName(name)
@@ -2980,6 +2995,9 @@ class Main(QMainWindow):
             self.bars.setValue(s.bars)
         self.bpb.setValue(p.beats_per_bar)
         self.seed.setValue(p.seed)
+        self.seed.setEnabled(not p.indeterminate)
+        self.fresh.setChecked(p.indeterminate)
+        self.fresh_action.setChecked(p.indeterminate)
         self.tempo.setValue(p.tempo)
         inst = self.library.get(t.instrument) if t else None
         html = f"<p style='color:{BAD}'>{t.instrument} is not installed.</p>" if t else ""
@@ -3004,7 +3022,10 @@ class Main(QMainWindow):
         self.redo_stack.clear()
 
     def restore(self, snap):
+        seed = self.project.seed
         self.project.__dict__.update(Project.from_json(snap).__dict__)
+        if self.project.indeterminate:      # its seed is not kept with it: stay with the performance that is showing
+            self.project.seed = seed
         self.grid.resize_to_project()
         self.fit()
         self.select(self.selection)
@@ -3298,6 +3319,30 @@ class Main(QMainWindow):
             setattr(self.project, name, value)
             self.changed(structure=True)
 
+    def set_indeterminate(self, on, keep=False):
+        """Whether every play is a new performance. Turning it off keeps the one that is showing."""
+        p = self.project
+        if self.loading:
+            return
+        if bool(on) == p.indeterminate:
+            if keep:
+                self.announce(f"Every play is already the same performance: chance seed {p.seed}.", force=True)
+            return
+        self.checkpoint()
+        p.indeterminate = bool(on)
+        self.changed(structure=True)
+        self.announce("Every play will be a new performance." if on else
+                      f"Kept this performance: every play is now the same, chance seed {p.seed}.", force=True)
+
+    def new_performance(self):
+        """Draw the chance seed afresh, as Play does when every play is to be new."""
+        p, seed = self.project, self.project.seed
+        while seed == p.seed:
+            seed = random.randint(1, 99999)
+        p.seed = seed
+        self.changed(structure=True)
+        self.announce(f"Performance {seed}.")
+
     def tempo_changed(self, value):
         if not self.loading and self.project.tempo != value:
             self.project.tempo = value
@@ -3544,6 +3589,8 @@ class Main(QMainWindow):
             self.start_sound()
             if not self.player:
                 return
+        if self.project.indeterminate:
+            self.new_performance()
         s = self.sel_section()
         part = self.score.first(s) if s else None
         self.player.start(float(part.start) if part else 0, self.loop_range() if self.loop_box.isChecked() else None)

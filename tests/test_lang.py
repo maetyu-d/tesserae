@@ -457,6 +457,59 @@ class Stochastic(unittest.TestCase):
         for code in ("note(60, step: 0)", "k = -1 | note(60, step: k)", "rest(0)", "set(step: 0)"):
             self.fails("scale(\\midi) | " + code, "longer than zero")                # written so, it is still a mistake
 
+    def test_dealing_gives_each_once_before_any_again(self):
+        line = self.pitches("scale(\\midi) | note(deal([60, 62, 64, 67, 69]), step: 1/4)", length=50)
+        packs = [line[i:i + 5] for i in range(0, 200, 5)]
+        self.assertTrue(all(sorted(pack) == [60, 62, 64, 67, 69] for pack in packs))        # every pack is the whole list
+        self.assertTrue(len({tuple(pack) for pack in packs}) > 10)                          # in an order left to chance
+        self.assertTrue(all(a != b for a, b in zip(line, line[1:])))                        # and never the same twice running
+        self.assertEqual(self.pitches("scale(\\midi) | note(deal([60]), step: 1)"), [60, 60, 60, 60])
+        two = self.pitches("scale(\\midi) | note(deal([60, 62]), step: 1) | note(deal([72, 74]), step: 1)", length=8)
+        self.assertEqual([sorted(two[0:8:2][i:i + 2]) for i in (0, 2)], [[60, 62], [60, 62]])   # each deal has its own pack
+        for code in ("note(deal(3))", "note(deal([]))", "note(deal())"):
+            self.assertIsNotNone(self.run_cell(code).error, code)
+
+    def test_a_time_bracket(self):
+        code = "scale(\\midi) | take({}) | bracket({{ note(60) }}, start: [1, 4], end: [6, 10])"
+        seen = set()
+        for take in range(40):
+            r = self.run_cell(code.format(take), length=20)
+            self.assertIsNone(r.error, str(r.error))
+            self.assertEqual(len(r.events), 2)                              # the playhead moves on when the bracket closes
+            for at, e in zip((0, 10), r.events):
+                self.assertTrue(at + 1 <= e.beat <= at + 4 and at + 6 <= e.beat + e.hold <= at + 10 + 1e-9, (e.beat, e.hold))
+            seen.add(round(r.events[0].beat, 3))
+        self.assertTrue(len(seen) > 30)                                     # where it falls is left to chance
+        r = self.run_cell("scale(\\midi) | bracket({ note(60) }, start: [0, 2], end: [3, 6], step: 4)", length=16)
+        self.assertEqual([int(e.beat // 4) for e in r.events], [0, 1, 2, 3])       # step: when the playhead moves on
+        self.assertTrue(any(e.beat + e.hold > 4 * (i + 1) for i, e in enumerate(r.events)))  # so one may sound into the next
+        r = self.run_cell("scale(\\midi) | bracket({ note(60) }, start: [0, 2], end: [3, 6], grain: 1/2)", length=60)
+        self.assertTrue(all((e.beat * 2) % 1 == 0 and (e.hold * 2) % 1 == 0 and e.hold >= 0.5 for e in r.events))
+        r = self.run_cell("scale(\\midi) | bracket({ note(60) }, start: 1, end: 3)", length=8)
+        self.assertEqual([(e.beat, e.hold) for e in r.events], [(1, 2), (4, 2), (7, 2)])    # one time each: no freedom
+        r = self.run_cell("scale(\\midi) | bracket({ note([60, 64, 67], amp: 0.1) }, end: [2, 4])", length=4, params={"amp"})
+        self.assertEqual([(e.beat, e.pitch) for e in r.events], [(0, 60), (0, 64), (0, 67)])
+        self.assertTrue(len({e.hold for e in r.events}) == 1 and 2 <= r.events[0].hold <= 4)
+        r = self.run_cell("scale(\\midi) | bracket({ note(60) }, start: [0, 6], end: [1, 13/2], grain: 1/2)", length=130)
+        self.assertTrue(all(e.hold >= 0.5 and e.beat % 6.5 + e.hold <= 6.5 for e in r.events))   # windows that overlap
+        for code, words in (("bracket({ note(60) })", "write bracket"), ("bracket(note(60), end: [1, 2])", "in { }"),
+                            ("bracket({ note(60) }, start: [4, 2], end: [6, 8])", "from the earlier time to the later"),
+                            ("bracket({ note(60) }, start: [4, 5], end: [1, 2])", "ends after it may begin"),
+                            ("bracket({ note(60) }, start: [0, 1, 2], end: 4)", "a window [earliest, latest]"),
+                            ("bracket({ note(200) }, end: [1, 2])", "outside 0 to 127")):
+            self.fails("scale(\\midi) | " + code, words)
+
+    def test_counting_in_groups(self):
+        self.assertEqual(self.pitches("scale(\\midi) | note(60 + group(beat, [3, 2, 4]), step: 1)", length=10),
+                         [60, 60, 60, 61, 61, 62, 62, 62, 62, 60])
+        self.assertEqual(self.pitches("scale(\\midi) | note(60 + within(beat, [3, 2, 4]), step: 1)", length=10),
+                         [60, 61, 62, 60, 61, 60, 61, 62, 63, 60])
+        r = self.run_cell("scale(\\midi) | if(within(beat * 2, [3, 3, 2]) == 0, { note(60, step: 1/2) }, { rest(1/2) })")
+        self.assertEqual([e.beat for e in r.events], [0, 1.5, 3])           # an additive rhythm: 3 + 3 + 2
+        self.fails("note(group(1, [3, 0]))", "more than zero")
+        self.fails("note(within(1, 3))", "a count and a list")
+        self.fails("proportion([3, 2], [\\A, \\B])", "belongs in the form")
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])

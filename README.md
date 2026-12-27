@@ -292,6 +292,34 @@ Each `chain` in the code remembers its own place, so the same chain written twic
 
 Chance repeats exactly, and each cell keeps its own draws when tracks or sections are added or moved. Change the project's seed for another take. The glyphs also work inside `{ }`, as in `if(n == 8, { @ })`.
 
+### Chance without a shape
+
+Four things after John Cage, where the clouds and chains above are after Xenakis: these do not shape chance, they give it room.
+
+**Time brackets.** `bracket( )` lets a sound begin anywhere in one window and end anywhere in another, as in Cage's late number pieces. The windows are in beats from where the playhead stands:
+
+```text
+bracket({ note(0) }, start: [0, 4], end: [6, 10])
+```
+
+The note begins somewhere in the first four beats and ends somewhere between the sixth and the tenth; what it plays is any instruction in `{ }`, which takes the drawn length as its step and hold. The playhead moves on when the bracket closes, at beat 10 here. `step: 8` moves it on sooner, so that one bracket's sound may still be going when the next one's begins. `grain: 1/2` keeps both times to a grid, and a window written as one number leaves no freedom at that end. Brackets on several tracks, each at its own tempo, give long tones that overlap differently in every take; **R** rolls a cell for another.
+
+**Dealing.** `choose( )` may give the same thing twice running. `deal([0, 2, 4, 7])` gives every one once, in an order left to chance, before any comes again, and never the same one twice in a row. Each `deal` in the code keeps its own pack. It deals sections in the form too: `play(deal([\Verse, \Chorus, \Bridge]))`.
+
+**A new performance on every play.** A song is the same each time it plays, until its chance seed changes. **Transport > A New Performance on Every Play** (or **New each play**, beside the seed) draws the seed afresh whenever Play is pressed, so that no two performances are the same; the seed of the one playing shows beside it. **Transport > Keep This Performance** turns it off again and keeps the performance you just heard. While it is on the seed is not saved with the project, so playing does not count as a change, and `--render` writes a different performance each time.
+
+**Proportions.** In the form, `proportion([3, 2, 4], [\A, \B, \C])` sets the whole by one series of numbers, as in Cage's early pieces: nine units, each nine bars long, three of them A, two B and four C. `bars:` gives the units another length, and one section may be given for them all. Each unit is passed its number as `unit`, from 0. The same series can phrase the bars inside each unit: `group(bar, [3, 2, 4])` is which group a count falls in (0 0 0 1 1 2 2 2 2 and round again) and `within(bar, [3, 2, 4])` how far into it (0 1 2 0 1 0 1 2 3). Both count anything, so `within(beat * 2, [3, 3, 2]) == 0` is the first of each group in a rhythm of 3 + 3 + 2.
+
+```text
+// setup
+series = [3, 2, 4]
+unit = 0
+// form
+proportion(series, [\A, \B, \C]) | @
+// a cell: a low note at the start of each phrase
+if(within(bar, series) == 0, { note(0, step: 4) }, { rest(4) })
+```
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

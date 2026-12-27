@@ -746,15 +746,15 @@ class Head:
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
-                "cloud"}
-NOTES = {"note", "emit", "chord", "cloud"}       # what makes sound, so has no place in the form
+                "cloud", "bracket", "proportion"}
+NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
 FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
-RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "from", "last", "count"}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count"}
 
 
 def function(name, low, high=None):
@@ -863,6 +863,33 @@ class Steps(tuple):
         return not self == other
 
     __hash__ = tuple.__hash__
+
+
+def grouped(n, sizes, what):
+    """Where a count falls among groups of the given sizes, which come round again: (which group, how far into it)."""
+    if not isinstance(sizes, list) or not sizes or len(sizes) > 64:
+        raise Problem(f"{what} needs a count and a list of 1 to 64 sizes, as in {what}(bar, [3, 2, 4])")
+    sizes = [number(v, what) for v in sizes]
+    if min(sizes) <= 0:
+        raise Problem(f"the sizes {what} counts in are more than zero")
+    at = number(n, what) % sum(sizes)
+    for i, size in enumerate(sizes):
+        if at < size:
+            return i, at
+        at -= size
+    return len(sizes) - 1, at       # only by a rounding of decimals
+
+
+@function("group", 2)
+def _group(h, n, sizes):
+    """Which of some groups a count falls in: group(bar, [3, 2, 4]) is 0 0 0 1 1 2 2 2 2 and round again."""
+    return grouped(n, sizes, "group")[0]
+
+
+@function("within", 2)
+def _within(h, n, sizes):
+    """How far into its group a count is: within(bar, [3, 2, 4]) is 0 1 2 0 1 0 1 2 3 and round again."""
+    return grouped(n, sizes, "within")[1]
 
 
 @function("sieve", 1, MANY)
@@ -1687,6 +1714,67 @@ class Machine:
         h.walks[id(node)] = now
         return states[now]
 
+    def deal(self, node, h, env, args, named):
+        """One of a list each time it is read, like cards dealt from a shuffled pack: every one comes once, in an
+        order left to chance, before any comes again. Each deal in the code keeps its own pack."""
+        items = self.only(h, env, args, named, ["items"], 1)["items"]
+        if not isinstance(items, list) or not 1 <= len(items) <= 256:
+            raise Problem("deal needs a list of 1 to 256 things to deal from, as in deal([0, 2, 4, 7])")
+        order, place = h.walks.get(id(node)) or ((), 0)
+        if len(order) != len(items) or place >= len(order):         # a fresh pack, shuffled
+            last = order[-1] if len(order) == len(items) else None
+            order = list(range(len(items)))
+            h.rng.shuffle(order)
+            if order[0] == last and len(order) > 1:                 # never the same one twice running
+                order[0], order[1] = order[1], order[0]
+            place = 0
+        h.walks[id(node)] = (order, place + 1)
+        return items[order[place]]
+
+    def window(self, v, what):
+        """A stretch of time something may fall in: [earliest, latest] in beats, or one time for no freedom."""
+        v = v if isinstance(v, list) else [v, v]
+        if len(v) != 2:
+            raise Problem(f"{what}: is a window [earliest, latest] in beats, as in {what}: [0, 4]")
+        low, high = (beats(one, what, zero=True) for one in v)
+        if high < low:
+            raise Problem(f"{what}: goes from the earlier time to the later, as in {what}: [0, 4]")
+        return low, high
+
+    def do_bracket(self, h, env, args, named):
+        """A time bracket: its instruction begins somewhere in one window and ends somewhere in another, counted in
+        beats from where the playhead stands. Within them the times are left to chance."""
+        example = "bracket({ note(0) }, start: [0, 4], end: [6, 10])"
+        if len(args) != 1 or "end" not in named:
+            raise Problem(f"write {example}: what sounds, when it may begin and when it may end")
+        q = self.quoted(args[0], h, env)
+        got = self.only(h, env, [], named, ["start", "end", "step", "grain"])
+        (a, b), (c, d) = self.window(got.get("start", 0), "start"), self.window(got["end"], "end")
+        grain = beats(got["grain"], "grain") if "grain" in got else SHORTEST
+        if d - a < grain:
+            raise Problem("a bracket ends after it may begin: the end window closes later than the start window opens")
+        step = beats(got["step"], "step") if "step" in got else d   # when the playhead moves on: by default, when the bracket closes
+
+        def draw(low, high):
+            slots = int((high - low) / grain)
+            return low + grain * h.rng.randint(0, slots) if slots > 0 else low
+        onset = draw(a, min(b, d - grain))
+        onset = (onset // grain) * grain if "grain" in got else onset
+        close = draw(max(c, onset + grain), d)
+        close = max((close // grain) * grain, onset + grain) if "grain" in got else close
+        # The instruction is done as from the drawn beginning, with the drawn length as its step and hold;
+        # then the playhead's own clock is put back, and moves on by the bracket's step.
+        saved = h.time, h.step, h.hold, h.steps, len(self.out.trace), len(self.out.visits)
+        h.time, h.step, h.hold = h.time + onset, close - onset, close - onset
+        try:
+            for _ in self.perform(q.instruction, h, q.env):
+                pass
+        finally:
+            h.time, h.step, h.hold, h.steps = saved[:4]
+            del self.out.trace[saved[4]:], self.out.visits[saved[5]:]
+        self.where, self.spot = (h.slot.source, h.slot.line), h.slot
+        yield from self.pass_time(h, step)
+
     def do_cloud(self, h, env, args, named):
         """A mass of notes described by how many there are and where they tend to lie, not one by one."""
         if len(args) > 3:
@@ -1994,13 +2082,46 @@ class Machine:
                 raise Problem(f"{key}: takes track names, as in {key}: [\\kick, \\hat]")
             return None if v is None else tuple(str(i) for i in v)
         semitones = whole(got.get("transpose", 0), "transpose")
+        yield from self.play_section(h, name, length, tracks("only"), tracks("mute"), semitones, passed)
+
+    def play_section(self, h, name, length, only=None, mute=None, semitones=0, passed=None):
         if len(self.out.plays) >= MAX_PLAYS:
             raise Problem(f"the form plays more than {MAX_PLAYS} sections")
         length = min(length, self.length - h.time)
-        self.out.plays.append((h.time, name, length, tracks("only"), tracks("mute"), semitones, passed))
+        self.out.plays.append((h.time, name, length, only, mute, semitones, passed or {}))
         h.played = len(self.out.plays) - 1
         h.notes += 1
         yield from self.pass_time(h, length)
+
+    def do_proportion(self, h, env, args, named):
+        """In the form: one series of numbers sets the lengths of the whole. proportion([3, 2, 4], [\\A, \\B, \\C]) plays
+        nine units, each nine bars long: three of A, two of B, four of C. Each is passed `unit`, its number from 0,
+        so that cells can phrase their nine bars by the same series with group(bar, …) and within(bar, …)."""
+        example = "proportion([3, 2, 4], [\\A, \\B, \\C])"
+        if self.ctx.sections is None:
+            raise Problem(f"proportion( ) belongs in the form: it plays sections, as in {example}")
+        got = self.only(h, env, args, named, ["series", "sections", "bars"], 2)
+        series, names = got.get("series"), got.get("sections")
+        names = [names] if isinstance(names, Symbol) else names
+        if not isinstance(series, list) or not 1 <= len(series) <= 32 or not isinstance(names, list) or not names:
+            raise Problem(f"proportion needs a series of numbers and the sections to play, as in {example}")
+        series = [whole(v, "proportion") for v in series]
+        if min(series) < 1 or sum(series) > 64:
+            raise Problem("a proportion's numbers are 1 or more, and add up to 64 at most")
+        for name in names:
+            if not isinstance(name, Symbol) or str(name) not in self.ctx.sections:
+                raise Problem(f"proportion plays sections named with a backslash, as in {example}; there is no section "
+                              f"{describe(name)}")
+        if "unit" in self.defs or "unit" in self.ctx.sections:
+            raise Problem("proportion passes each section its number as 'unit', which already means something here")
+        bars = beats(got["bars"], "bars") if "bars" in got else sum(series)        # the square: as many bars as units
+        unit = 0
+        for i, count in enumerate(series):
+            for _ in range(count):
+                if not earlier(h.time, self.length):
+                    return
+                yield from self.play_section(h, str(names[i % len(names)]), bars * self.ctx.beats_per_bar, passed={"unit": unit})
+                unit += 1
 
     def do_tempo(self, h, env, args, named):
         """The song's tempo from the form or a section's code; a track's or cell's own tempo elsewhere."""
@@ -2578,6 +2699,8 @@ class Machine:
             return at
         if name == "chain":
             return self.chain(node, h, env, args, named)
+        if name == "deal":
+            return self.deal(node, h, env, args, named)
         if name == "choose" and named:
             got = self.only(h, env, args, named, ["items", "weights"], 1)
             items, weights = got["items"], got.get("weights")
@@ -2609,7 +2732,7 @@ class Machine:
 
     def unknown(self, name, h):
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
-            | {"cell", "steps", "phrase", "walk", "chain", "from", "last", "count"}
+            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
         return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
 

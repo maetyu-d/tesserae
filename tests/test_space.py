@@ -859,6 +859,41 @@ class Window(unittest.TestCase):
         self.w.undo()
         self.assertEqual(self.p.cell(bells, drift), before)
 
+    def test_a_new_performance_on_every_play(self):
+        self.w.close()
+        self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)
+        self.w.tick.stop()
+        self.w.show()
+        said = []
+        self.w.announce = lambda text, **kw: said.append(text)
+        p = self.w.project
+        rain, storm = p.tracks[1], p.sections[1]
+        notes = lambda: [(e.beat, e.pitch) for e in self.w.score.result(p.tracks[1], p.sections[1]).events]
+        saved, first = p.to_json(), notes()
+        self.w.fresh.setChecked(True)
+        self.assertTrue(p.indeterminate and self.w.fresh_action.isChecked() and not self.w.seed.isEnabled())
+        self.assertIn("new performance", said[-1])
+        written = p.to_json()
+        self.assertTrue('"indeterminate": true' in written and '"seed"' not in written)     # the seed is no part of what is kept
+        self.assertTrue(Project.from_json(written).indeterminate)
+        self.w.new_performance()                                        # what Play does first
+        self.assertNotEqual(notes(), first)
+        self.assertEqual((self.w.seed.value(), said[-1]), (p.seed, f"Performance {p.seed}."))
+        self.assertEqual(p.to_json(), written)                          # playing does not make the project a changed one
+        seed, steps = p.seed, len(self.w.undo_stack)
+        self.w.new_performance()
+        self.assertTrue(p.seed != seed and len(self.w.undo_stack) == steps)
+        seed, heard = p.seed, notes()
+        self.w.set_indeterminate(False, keep=True)                      # Keep This Performance
+        self.assertTrue(not p.indeterminate and p.seed == seed and self.w.seed.isEnabled() and not self.w.fresh.isChecked())
+        self.assertIn(f"chance seed {seed}", said[-1])
+        self.assertEqual(notes(), heard)
+        self.assertIn(f'"seed": {seed}', p.to_json())
+        self.w.undo()
+        self.assertTrue(self.w.project.indeterminate and self.w.project.seed == seed)      # still the performance showing
+        self.w.undo()
+        self.assertEqual(self.w.project.to_json(), saved)
+
     def test_rolling_a_cell_again(self):
         self.w.close()
         self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)

@@ -31,6 +31,7 @@ class Project:
     tempo: float = 120.0
     beats_per_bar: int = 4
     seed: int = 1
+    indeterminate: bool = False     # a new performance on every play: the chance seed is drawn afresh each time
     setup: str = ""
     form: str = ""         # code that decides which sections play when; empty means left to right
     tracks: list = field(default_factory=list)
@@ -147,6 +148,10 @@ class Project:
         takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
         if takes:               # left out of a project that has none, so older files are written as they were
             d["takes"] = takes
+        if not d["indeterminate"]:
+            del d["indeterminate"]
+        else:                   # the seed is drawn afresh at every play, so it is no part of what is kept
+            del d["seed"]
         d["version"] = VERSION
         return json.dumps(d, indent=2, ensure_ascii=False)
 

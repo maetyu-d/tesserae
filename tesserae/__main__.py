@@ -15,6 +15,10 @@ def main():
         from .model import Project
         from .score import Score
         project, library = Project.load(a.project), instruments.scan()
+        if project.indeterminate:       # a new performance each time it is written out, too
+            import random
+            project.seed = random.randint(1, 99999)
+            print(f"performance {project.seed}")
         score = Score(project, library)
         failed = False
         if score.form_result.error:

@@ -140,6 +140,32 @@ class Notes(unittest.TestCase):
         self.assertEqual([(part.section.name, float(part.start)) for part in score.parts], [("A", 4), ("B", 8)])
 
 
+class Proportion(unittest.TestCase):
+    def test_one_series_sets_the_whole(self):
+        p, score = song("proportion([2, 1], [\\A, \\B]) | @")
+        self.assertIsNone(score.form_result.error)                  # three units of three bars: two of A, one of B
+        self.assertEqual([(q.section.name, float(q.start)) for q in score.parts], [("A", 0), ("A", 12), ("B", 24)])
+        self.assertEqual(float(score.length), 36)
+        p.setup += "\nseries = [2, 1]\nunit = 0"
+        p.form = "proportion(series, [\\A, \\B]) | @"
+        p.set_cell(p.tracks[0], p.sections[0], "note(60 + unit, step: 1) | note(72 + group(bar, series), step: 1) | note(84 + within(bar, series), step: 2)")
+        score = Score(p, instruments.scan())
+        heard = [[e.pitch for e in score.result(p.tracks[0], q.section, q).events] for q in score.parts[:2]]
+        self.assertEqual(heard, [[60, 72, 84, 60, 72, 85, 60, 73, 84], [61, 72, 84, 61, 72, 85, 61, 73, 84]])   # unit, and the bars phrased 2 + 1
+        _, score = song("proportion([2, 1], \\A, bars: 1) | @")
+        self.assertEqual([(q.section.name, float(q.start)) for q in score.parts], [("A", 0), ("A", 4), ("A", 8)])
+        for code, words in (("proportion([2, 1], [\\A, \\Z]) | @", "there is no section"), ("proportion([0, 1], [\\A]) | @", "1 or more"),
+                            ("proportion(3, \\A) | @", "a series of numbers and the sections")):
+            _, score = song(code)
+            self.assertIn(words, str(score.form_result.error), code)
+
+    def test_sections_are_dealt(self):
+        _, score = song("a: play(deal([\\A, \\B])) | if(n < 6, { jump(a) }, { @ })")
+        self.assertIsNone(score.form_result.error)
+        names = [q.section.name for q in score.parts]
+        self.assertTrue(len(names) == 6 and all(a != b for a, b in zip(names, names[1:])), names)
+
+
 class Wander(unittest.TestCase):
     """The example whose form chooses its next section by weighted chance."""
     def setUp(self):
