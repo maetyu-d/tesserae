@@ -1,0 +1,138 @@
+{
+  "tempo": 80,
+  "beats_per_bar": 4,
+  "indeterminate": true,
+  "setup": "// Brackets: nothing here says exactly when a note sounds. Each has a window to begin in and a window to end in.\n// Every play is a new performance (Transport > Keep This Performance holds on to one).\n// Five notes of F major, so that whatever overlaps is in tune.\nscale(\\majorPentatonic, root: F3)\n// one series for the whole and for the bars: 2 + 1 + 2\nseries = [2, 1, 2]\n// which of the five units this is, when the form does not say\nunit = 0\n",
+  "form": "// five units of five bars: two of Open, one of Thick, two of Close\nproportion(series, [\\Open, \\Thick, \\Close]) | @\n",
+  "tracks": [
+    {
+      "id": 5,
+      "name": "long",
+      "instrument": "apadMH",
+      "code": "// long tones: each begins in its first four beats and ends between the eighth and the twelfth.\n// The playhead moves on after ten, so one is still sounding when the next begins.\nset(amp: 0.1)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "voice",
+      "instrument": "FMRhodes1",
+      "code": "// deal gives each of its notes once before any comes again\nset(amp: 0.5)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "bells",
+      "instrument": "kalimba",
+      "code": "// short brackets on a grid, louder with each unit\nset(amp: 0.06 + unit * 0.02)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// the bars are phrased by the same series: a note where each group of bars begins.\n// modRatio: 2 keeps the FM in tune with the note\nscale(\\majorPentatonic, root: F2)\nset(amp: 0.18, modRatio: 2, modIndex: 90)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "tick",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.05)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Open",
+      "bars": 5,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Thick",
+      "bars": 5,
+      "code": ""
+    },
+    {
+      "id": 4,
+      "name": "Close",
+      "bars": 5,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 5,
+      "section": 1,
+      "code": "bracket({ note(deal([0, 2, 3, 4])) }, start: [0, 4], end: [8, 12], step: 10)\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "bracket({ note(deal([0, 2, 3, 4])) }, start: [0, 4], end: [8, 12], step: 10)\n"
+    },
+    {
+      "track": 5,
+      "section": 4,
+      "code": "bracket({ note(deal([0, 2, 3, 4])) }, start: [0, 4], end: [8, 12], step: 10)\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "bracket({ note(deal([5, 7, 8, 9])) }, start: [1, 4], end: [5, 7], step: 7)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "bracket({ note(deal([5, 7, 8, 9, 10])) }, start: [0, 2], end: [2, 4], step: 4)\n"
+    },
+    {
+      "track": 6,
+      "section": 4,
+      "code": "bracket({ note(deal([5, 7, 8, 9])) }, start: [1, 4], end: [5, 7], step: 7)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "bracket({ note(deal([10, 12, 13, 14, 15])) }, start: [0, 2], end: [2, 3], step: 5/2, grain: 1/4)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "bracket({ note(deal([10, 12, 13, 14, 15])) }, start: [0, 2], end: [2, 3], step: 5/2, grain: 1/4)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "if(within(bar, series) == 0, { note(seq(group(bar, series), 0, 3, 2), step: 4, hold: 3) }, { rest(4) })\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "if(within(bar, series) == 0, { note(seq(group(bar, series), 0, 3, 2), step: 4, hold: 3) }, { rest(4) })\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "if(within(bar, series) == 0, { note(seq(group(bar, series), 0, 3, 2), step: 4, hold: 3) }, { rest(4) })\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "// the first of each group in a rhythm of 3 + 3 + 2\nif(within(beat * 2, [3, 3, 2]) == 0, { note(step: 1/2) }, { rest(1/2) })\n"
+    }
+  ],
+  "next_id": 10,
+  "version": 2
+}

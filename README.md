@@ -320,6 +320,8 @@ proportion(series, [\A, \B, \C]) | @
 if(within(bar, series) == 0, { note(0, step: 4) }, { rest(4) })
 ```
 
+`examples/brackets.tesserae` uses all four: long tones in overlapping brackets, notes dealt from small packs, a form of 2 + 1 + 2 units whose bars the bass phrases by the same series, and a new performance on every play.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

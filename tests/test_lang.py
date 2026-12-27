@@ -730,5 +730,35 @@ class HearsayExample(unittest.TestCase):
         self.assertEqual(lengths(played["hat", "Rumour", 0]), {2, 4})                               # and half of them
 
 
+class BracketsExample(unittest.TestCase):
+    """The example of time brackets, dealing and a proportioned form, which is new on every play."""
+    def test_whatever_the_performance_it_holds(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "brackets.tesserae"))
+        self.assertTrue(p.indeterminate)
+        lib, heard = instruments.scan(), set()
+        for seed in (1, 77, 4242):
+            p.seed = seed
+            score = Score(p, lib)
+            self.assertIsNone(score.form_result.error)
+            self.assertEqual("".join(q.section.name[0] for q in score.parts), "OOTCC")       # 2 + 1 + 2 units
+            self.assertEqual([float(q.start) for q in score.parts], [0, 20, 40, 60, 80])      # of five bars each
+            for q in score.parts:
+                for t in p.tracks:
+                    r = score.result(t, q.section, q)
+                    self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
+                    self.assertTrue(all(e.pitch is None or e.pitch % 12 in (5, 7, 9, 0, 2) for e in r.events), t.name)  # F G A C D
+            long = score.result(p.tracks[0], p.sections[0], score.parts[0]).events
+            self.assertEqual(len(long), 2)
+            for at, e in zip((0, 10), long):                                                  # each inside its windows
+                self.assertTrue(at <= e.beat <= at + 4 and at + 8 <= e.beat + e.hold <= at + 12 + 1e-9)
+            bass = score.result(p.tracks[3], p.sections[0], score.parts[0]).events
+            self.assertEqual([(e.beat, e.pitch) for e in bass], [(0, 41), (8, 48), (12, 45)])  # where each group of bars begins
+            heard.add(tuple(round(e.beat, 3) for e in long))
+        self.assertEqual(len(heard), 3)                                                       # no two performances alike
+
+
 if __name__ == "__main__":
     unittest.main()
