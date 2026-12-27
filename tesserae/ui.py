@@ -144,6 +144,8 @@ each column to the right and two higher for each row up, from the top-left cell.
 as in <code>note(tone + 7)</code>.</p>
 <p><code>edges(\\bounce)</code> playheads turn back at the edges instead of coming round. Diagonals:
 <code>turn(\\downRight)</code>, <code>head 0 0 &gt;v</code>.</p>
+<p><code>edges(\\cross)</code> the top and bottom edges lead onto the next track's board in the same section:
+the playhead walks that track's cells and plays them in its own sound, keeping its own settings.</p>
 <p>View &gt; Arrangement Cells Show &gt; Board and Notes draws each cell's grid, with its playheads moving.</p>
 <p>Grid &gt; Bake writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
@@ -822,6 +824,7 @@ class Grid(QWidget):
         self.main, self.scroll = main, scroll
         self.ppb = 74.0          # pixels per bar
         self.drag = None         # (section, start x, start bars) while resizing
+        self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
         self.folded = set()      # ids of tracks whose voices are drawn in the track's own cells, not on rows
         self.tall = None         # the height last laid out, to notice voices coming and going
         self.setMouseTracking(True)
@@ -879,6 +882,7 @@ class Grid(QWidget):
 
     def check_height(self):
         """Voices come and go as code is edited: keep the rows, and what screen readers reach, in step."""
+        self.tiles_key.clear()
         if self.bottom() != self.tall:
             self.resize_to_project()
             self.main.fit()
@@ -941,6 +945,8 @@ class Grid(QWidget):
                     gives += f", and {len(voices[0])} from its voice{'s' if len(voices[2]) != 1 else ''} {' and '.join(voices[2])}"
                 if res is not None and res.reads and not res.error:
                     gives += ", reading " + " and ".join("itself last time" if x == "last" else x for x in res.reads)
+                if res is not None and res.visits and not res.error:
+                    gives += ", crossing " + " and ".join(sorted({v[3] for v in res.visits}))
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
             names = [v.name for v in m.score.voices(t)]
@@ -1081,7 +1087,8 @@ class Grid(QWidget):
                 if grid:                    # the cell's grid of operations, playheads lit, with its notes beneath
                     tag = ("↳ rule" if r.width() >= 170 else "↳") if res.rule else ""
                     keep = QFontMetricsF(small).horizontalAdvance(tag) + 10 if tag else 0     # room for the tag beside the board
-                    band = self.draw_board(p, r, grid, starts, colour, self.lit_cells(track, s, now), audible, res.rule, keep)
+                    band = self.draw_board(p, r, grid, starts, colour, self.lit_cells(track, s, now), audible, res.rule, keep,
+                                           self.shared_tiles(s, w - 2))
                     if tag:                 # nothing written here: it is the track's rule, tagged and a little fainter
                         p.setFont(small)
                         p.setPen(QColor(DIM))
@@ -1135,9 +1142,11 @@ class Grid(QWidget):
                     p.setOpacity(1.0)
                 else:
                     band = r
-                if res.reads and not res.error:         # this cell is made from others
+                crossed = sorted({v[3] for v in res.visits}, key=[t.name for t in proj.tracks].index) if not res.error else []
+                if (res.reads or crossed) and not res.error:         # this cell is made from others, or walks their boards
                     p.setFont(small)
-                    words = "⇠ " + ", ".join(res.reads)
+                    words = "   ".join(filter(None, ["⇠ " + ", ".join(res.reads) if res.reads else "",
+                                                     "⇅ " + ", ".join(crossed) if crossed else ""]))
                     wide = p.fontMetrics().horizontalAdvance(words)
                     p.setPen(Qt.NoPen)
                     p.setBrush(QColor(0, 0, 0, 120))
@@ -1360,35 +1369,68 @@ class Grid(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 150), 1.3))
         p.drawPolyline(points)
 
+    def shared_tiles(self, section, width):
+        """In a section where playheads cross between tracks, every board uses one tile width, so columns line up
+        down the section. None where nothing crosses."""
+        key = (section.id, width)
+        if self.tiles_key.get(section.id) == key:
+            return self.tiles.get(section.id)
+        proj, widths, crossing = self.main.project, [], False
+        for track in proj.tracks:
+            res = self.main.score.result(track, section)
+            crossing = crossing or bool(res.visits)
+            rows, _ = lang.board(track.code, proj.cell(track, section))
+            if rows:
+                th = max(4.0, min(20.0, (ROW_H - 2 - 35) / len(rows)))
+                widths.append(self.tile_width(QRectF(0, 0, width, ROW_H - 2), rows, th, 34 if res.rule else 0))
+        self.tiles_key[section.id] = key
+        self.tiles[section.id] = min(widths) if crossing and widths else None
+        return self.tiles[section.id]
+
     def lit_cells(self, track, section, beat):
-        """Where a cell's playheads are at this beat of the song: {(column, row): playhead number}."""
+        """Where playheads stand on a cell's board at this beat of the song: {(column, row): its own playhead's
+        number, or the colour of the track whose playhead has crossed onto it}."""
         if beat is None:
             return {}
-        part = next((q for q in self.main.score.parts_at(beat) if q.section is section and q.plays(track)), None)
+        part = next((q for q in self.main.score.parts_at(beat) if q.section is section), None)
         if part is None:
             return {}
-        res = self.main.score.result(track, section, part)
-        if res.error:
-            return {}
-        local, trace, lit = float(beat - part.start), res.trace, {}
-        i = bisect.bisect_right(trace, (local, float("inf")))
-        for at, until, head, _, _, x, y in reversed(trace[max(0, i - 400):i]):
-            if until > local and x is not None and (x, y) not in lit:
-                lit[(x, y)] = head
+        local, lit, tracks = float(beat - part.start), {}, self.main.project.tracks
+        for ti, other in enumerate(tracks):
+            if not part.plays(other):
+                continue
+            res = self.main.score.result(other, section, part)
+            if res.error:
+                continue
+            if other is track:
+                i = bisect.bisect_right(res.trace, (local, float("inf")))
+                for at, until, head, _, _, x, y in reversed(res.trace[max(0, i - 400):i]):
+                    if until > local and x is not None:
+                        lit.setdefault((x, y), head)
+            elif res.visits:                # its playheads may be on this board now
+                i = bisect.bisect_right(res.visits, (local, float("inf")))
+                for at, until, _, name, x, y in reversed(res.visits[max(0, i - 400):i]):
+                    if until > local and name == track.name:
+                        lit[(x, y)] = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
         return lit
 
     PLAYS = re.compile(r"(?:[A-Za-z_]\w*\s*:\s*)?(note|emit|chord|play|flow|steps|phrase)\b")
 
-    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0):
+    @staticmethod
+    def tile_width(r, rows, th, keep=0, pad=5):
+        fm = QFontMetricsF(mono(9 if th >= 15 else 8))
+        longest = max((fm.horizontalAdvance(text) for row in rows for text in row), default=0.0)
+        # tiles as wide as their longest text when there is room, so a board stays a compact map of its cell
+        return max(4.0, min(max(30.0, longest + 16), (r.width() - 2 * pad - keep) / max(len(row) for row in rows)))
+
+    def draw_board(self, p, r, rows, starts, colour, lit, audible, ruled=False, keep=0, tw=None):
         """A cell's grid of operations, small, at the top of its box. Returns the band left under it for the notes."""
         columns, pad = max(len(row) for row in rows), 5
         room = r.height() - pad - 30                    # the notes keep a band of their own
         th = max(4.0, min(20.0, room / len(rows)))
         p.setFont(mono(9 if th >= 15 else 8))
         fm = QFontMetricsF(p.font())
-        longest = max((fm.horizontalAdvance(text) for row in rows for text in row), default=0.0)
-        # tiles as wide as their longest text when there is room, so a board stays a compact map of its cell
-        tw = max(4.0, min(max(30.0, longest + 16), (r.width() - 2 * pad - keep) / columns))
+        tw = min(tw or 1e9, self.tile_width(r, rows, th, keep, pad))
         words = tw >= 26 and th >= 12
         dim = 1.0 if audible else 0.5
         marked = {(x, y) for x, y, _ in starts} if tw >= 9 and th >= 9 else set()
@@ -1405,7 +1447,8 @@ class Grid(QWidget):
                 p.setBrush(fill)
                 p.drawRoundedRect(t, 2.5, 2.5)
                 if (x, y) in lit:               # a playhead is here now
-                    glow = QColor(TRACK_COLOURS[lit[(x, y)] % len(TRACK_COLOURS)]).lighter(125)
+                    who = lit[(x, y)]       # a visitor from another track shows in that track's colour
+                    glow = (who if isinstance(who, QColor) else QColor(TRACK_COLOURS[who % len(TRACK_COLOURS)])).lighter(125)
                     glow.setAlpha(225)
                     p.setBrush(glow)
                     p.setPen(QPen(QColor(255, 255, 255, 230), 1.2))
@@ -1961,29 +2004,51 @@ class Main(QMainWindow):
     def build(self):
         bar = self.addToolBar("Transport")
         bar.setMovable(False)
+        self.bar = bar
+
+        def gap(width):
+            w = QWidget()
+            w.setFixedWidth(width)
+            bar.addWidget(w)
+
+        # Transport: play or stop, where the song is, and whether the section loops.
         self.play_button = QPushButton("▶  Play")
-        self.play_button.setFixedWidth(92)
-        self.play_button.setStyleSheet(f"QPushButton {{ color:#15161a; background:{ACCENT}; border:none; border-radius:4px; "
-                                       f"padding:4px 8px; font-weight:600 }} QPushButton:hover {{ background:#ffe6bf }}")
+        self.play_button.setCursor(Qt.PointingHandCursor)
+        self.play_button.setToolTip("Play from the selected section, or stop (Ctrl+Return)")
         self.play_button.clicked.connect(self.toggle_play)
         bar.addWidget(self.play_button)
-        self.loop_box = QCheckBox("Loop section")
-        self.loop_box.toggled.connect(self.loop_changed)
-        bar.addWidget(self.loop_box)
-        bar.addSeparator()
-        bar.addWidget(QLabel("  Tempo "))
-        self.tempo = QDoubleSpinBox(minimum=20, maximum=400, decimals=1, singleStep=1)
-        self.tempo.valueChanged.connect(self.tempo_changed)
-        bar.addWidget(self.tempo)
+        gap(8)
         self.where = QLabel("")
         self.where.setFont(mono(12))
-        self.where.setMinimumWidth(190)
+        self.where.setAlignment(Qt.AlignCenter)
+        self.where.setToolTip("Bar and beat, and the tempo there")
         bar.addWidget(self.where)
+        gap(8)
+        self.loop_box = QPushButton("⟲  Loop section")
+        self.loop_box.setCheckable(True)
+        self.loop_box.setCursor(Qt.PointingHandCursor)
+        self.loop_box.setToolTip("Play the selected section round and round")
+        self.loop_box.toggled.connect(self.loop_changed)
+        bar.addWidget(self.loop_box)
+        gap(10)
+        bar.addSeparator()
+        gap(10)
+        self.tempo_label = QLabel("Tempo")
+        bar.addWidget(self.tempo_label)
+        gap(6)
+        self.tempo = QDoubleSpinBox(minimum=20, maximum=400, decimals=1, singleStep=1)
+        self.tempo.setSuffix(" bpm")
+        self.tempo.valueChanged.connect(self.tempo_changed)
+        bar.addWidget(self.tempo)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
-        self.sound_label = QLabel("Sound starting…  ")
+        self.sound_label = QLabel()
+        self.sound_label.setTextFormat(Qt.RichText)
         bar.addWidget(self.sound_label)
+        self.sound_state("starting")
+        self.style_transport()
+        self.show_where(None)
 
         scroll = QScrollArea()
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -2252,15 +2317,14 @@ class Main(QMainWindow):
         self.title.setStyleSheet(f"color:{TEXT}; padding:6px 2px 2px 2px")
         self.count.setStyleSheet(f"color:{DIM}; padding:6px 4px 2px 2px")
         self.cell_scroll.setStyleSheet(f"QScrollArea {{ background:{BASE} }}")
-        self.play_button.setStyleSheet(f"QPushButton {{ color:#15161a; background:{ACCENT}; border:none; border-radius:4px; "
-                                       f"padding:4px 8px; font-weight:600 }} QPushButton:hover {{ background:#ffe6bf }}")
+        self.style_transport()
         for label in self.dim_labels:
             label.setStyleSheet(f"color:{DIM}")
-        for widget, width in ((self.play_button, 92), (self.track_name, 110), (self.section_name, 100), (self.gain, 110)):
+        for widget, width in ((self.track_name, 110), (self.section_name, 100), (self.gain, 110)):
             widget.setFixedWidth(int(width * Z))
         self.inst_button.setMinimumWidth(int(110 * Z))
         self.strip.fit()
-        self.where.setMinimumWidth(int(190 * Z))
+        self.show_where(None if not (self.player and self.player.playing) else self.player.position)
         self.grid.resize_to_project()
         self.load_editor()
         self.ribbon.arrange()
@@ -2580,6 +2644,8 @@ class Main(QMainWindow):
                     text += f" + {len(extra)} from {' and '.join(names)}"
             if r.reads and not r.error:
                 text += ", reading " + " and ".join("itself last time" if x == "last" else x for x in r.reads)
+            if r.visits and not r.error:
+                text += ", crossing " + " and ".join(sorted({v[3] for v in r.visits}))
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
             bars = self.score.length / self.project.beats_per_bar
@@ -2966,10 +3032,10 @@ class Main(QMainWindow):
         try:
             self.server = audio.Server()
             self.player = audio.Player(self.project, self.score, self.library, self.server)
-            self.sound_label.setText("Sound ready  ")
+            self.sound_state("ready")
         except Exception as e:
             self.server = self.player = None
-            self.sound_label.setText("No sound  ")
+            self.sound_state("No sound")
             self.sound_label.setToolTip(str(e))
             self.statusBar().showMessage(f"No sound: {e}", 15000)
 
@@ -2985,6 +3051,48 @@ class Main(QMainWindow):
         if self.player and self.player.playing:
             self.player.retime(self.loop_range() if on else None)
 
+    def style_transport(self):
+        """The top bar's look, which follows the text size and whether the song is playing."""
+        playing = bool(getattr(self, "player", None) and self.player.playing)
+        tall, r = int(30 * Z), int(6 * Z)
+        self.bar.setStyleSheet(f"QToolBar {{ background:{BG}; border:none; border-bottom:1px solid {LINE}; "
+                               f"padding:{int(7 * Z)}px {int(12 * Z)}px; spacing:0 }} "
+                               f"QToolBar::separator {{ background:{LINE}; width:1px; margin:{int(4 * Z)}px 0 }}")
+        self.play_button.setText("■  Stop" if playing else "▶  Play")
+        self.play_button.setFixedSize(int(104 * Z), tall)
+        if playing:         # while it plays the button is the way to stop: outlined, so it does not read as "go"
+            self.play_button.setStyleSheet(f"QPushButton {{ color:{ACCENT}; background:{BASE}; border:{max(1, round(1.5 * Z))}px solid {ACCENT}; "
+                                           f"border-radius:{r}px; font-weight:600 }} QPushButton:hover {{ background:{RAISED} }}")
+        else:
+            self.play_button.setStyleSheet(f"QPushButton {{ color:#15161a; background:{ACCENT}; border:none; border-radius:{r}px; "
+                                           f"font-weight:600 }} QPushButton:hover {{ background:#ffe6bf }}")
+        self.where.setFixedSize(int(178 * Z), tall)
+        self.where.setFont(mono(12 * Z))
+        self.where.setStyleSheet(f"QLabel {{ background:{BASE}; border:1px solid {LINE}; border-radius:{r}px; "
+                                 f"color:{TEXT if playing else DIM} }}")
+        self.loop_box.setFixedHeight(tall)
+        self.loop_box.setStyleSheet(
+            f"QPushButton {{ color:{DIM}; background:transparent; border:1px solid {LINE}; border-radius:{r}px; padding:0 {int(12 * Z)}px }} "
+            f"QPushButton:hover {{ color:{TEXT}; border-color:{DIM} }} "
+            f"QPushButton:checked {{ color:#15161a; background:{ACCENT}; border-color:{ACCENT}; font-weight:600 }}")
+        self.tempo_label.setStyleSheet(f"color:{DIM}")
+        self.tempo.setFixedHeight(tall)
+        self.tempo.setMinimumWidth(int(112 * Z))
+
+    def show_where(self, beat):
+        """The readout beside Play: bar . beat and the tempo there; at rest, where Play would start."""
+        if beat is None:
+            s = self.sel_section() if getattr(self, "ready", False) else None
+            part = self.score.first(s) if s else None
+            beat = float(part.start) if part else 0.0
+        bpb = self.project.beats_per_bar
+        self.where.setText(f"{int(beat // bpb) + 1:3d} . {int(beat % bpb) + 1}    {self.score.tempo_map.bpm(beat):.0f} bpm")
+
+    def sound_state(self, state):
+        dot = {"ready": "#7bd66f", "starting": ACCENT}.get(state, BAD)
+        words = {"ready": "Sound ready", "starting": "Sound starting…"}.get(state, state)
+        self.sound_label.setText(f"<span style='color:{dot}'>●</span>&nbsp; <span style='color:{DIM}'>{words}</span>")
+
     def toggle_play(self):
         if self.player and self.player.playing:
             return self.stop()
@@ -2997,13 +3105,13 @@ class Main(QMainWindow):
         s = self.sel_section()
         part = self.score.first(s) if s else None
         self.player.start(float(part.start) if part else 0, self.loop_range() if self.loop_box.isChecked() else None)
-        self.play_button.setText("■  Stop")
+        self.style_transport()
 
     def stop(self):
         if self.player and self.player.playing:
             self.player.stop()
-        self.play_button.setText("▶  Play")
-        self.where.setText("")
+        self.style_transport()
+        self.show_where(None)
         self.show_playheads(None)
         self.grid.update()
         self.ribbon.update()
@@ -3020,7 +3128,7 @@ class Main(QMainWindow):
                 bpb = self.project.beats_per_bar
                 if not self.acc["motion"] or int(beat) != self.drawn_beat:      # reduced motion: once a beat
                     self.drawn_beat = int(beat)
-                    self.where.setText(f"  {int(beat // bpb) + 1:3d} . {int(beat % bpb) + 1}   {self.score.tempo_map.bpm(beat):.0f} bpm")
+                    self.show_where(beat)
                     self.grid.update()
                     self.ribbon.update()
                     self.show_playheads(beat)
