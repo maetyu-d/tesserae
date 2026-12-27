@@ -1,0 +1,169 @@
+{
+  "tempo": 132,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Process: one pattern of eight notes, built up, phased against itself, added to and thinned out.\nscale(\\dorian, root: D4)\ndef tune = steps([0, 4, 2, 7, 4, 9, 7, 4], step: 1/2)\ndef tones = [0, 2, 4]\n",
+  "form": "// Build comes round eight times, a note more each time; then the rest, once each\na: Build | if(times(\\Build) < 8, { jump(a) }) | Phase | Add | Still | @\n",
+  "tracks": [
+    {
+      "id": 6,
+      "name": "pad",
+      "instrument": "apadMH",
+      "code": "scale(\\dorian, root: D3)\nset(amp: 0.06)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "one",
+      "instrument": "marimba1",
+      "code": "set(amp: 0.2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "two",
+      "instrument": "kalimba",
+      "code": "set(amp: 0.06)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "three",
+      "instrument": "FMRhodes1",
+      "code": "set(amp: 0.3)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\dorian, root: D2)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.17)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Build",
+      "bars": 2,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Phase",
+      "bars": 8,
+      "code": ""
+    },
+    {
+      "id": 4,
+      "name": "Add",
+      "bars": 8,
+      "code": ""
+    },
+    {
+      "id": 5,
+      "name": "Still",
+      "bars": 8,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 7,
+      "section": 1,
+      "code": "// Reich: the pattern filled in a note at a time, each in its own place\nplay(tune.build(visit + 1), pan: -0.5)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "// the second player starts when the first is half built\nif(visit > 3, { play(tune.build(visit - 3), pan: 0.5) }, { rest(4) })\n"
+    },
+    {
+      "track": 9,
+      "section": 1,
+      "code": "// a pulsing chord that swells and dies over the two bars\nnote([0, 2, 4], hits: 16, step: 8, hold: 1/4, amp: curve([0, 0.3, 0]))\n"
+    },
+    {
+      "track": 10,
+      "section": 1,
+      "code": "if(visit > 1, { note(0, step: 8, hold: 6) }, { rest(8) })\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "play(tune, pan: -0.5)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "// the same pattern, sliding half a beat later over six bars, then holding there\nplay(tune.phase(1/2, 24), pan: 0.5)\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "// what results: the top line of the two together, an octave up\nplay(from(\\one).with(from(\\two)).top().transpose(12))\n"
+    },
+    {
+      "track": 10,
+      "section": 3,
+      "code": "note(0, step: 8, hold: 6) | note(3, step: 8, hold: 6)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "note([0, 4], step: 16, hold: 16) | note([3, 7], step: 16, hold: 16)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "// Glass: an arpeggio a note longer every bar\nplay(arp(tones, \\up, step: 1/4, octaves: 3).first(bar + 2), pan: -0.5)\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "play(arp(tones, \\down, step: 1/4, octaves: 3).last(bar + 2), pan: 0.5)\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "note([0, 2, 4], hits: 32, step: 16, hold: 1/4, amp: curve([0, 0.3, 0]))\n"
+    },
+    {
+      "track": 10,
+      "section": 4,
+      "code": "note(0, step: 3, hold: 2) | note(0, step: 3, hold: 2) | note(4, step: 2, hold: 2)\n"
+    },
+    {
+      "track": 6,
+      "section": 4,
+      "code": "note([0, 2, 4], step: 32, hold: 32)\n"
+    },
+    {
+      "track": 7,
+      "section": 5,
+      "code": "// Feldman: the pattern slow, its notes in other octaves, a different silence after each time\nplay(tune.first(4).stretch(2).displace(1).pad(deal([1, 3, 2])), pan: drift(8))\n"
+    },
+    {
+      "track": 8,
+      "section": 5,
+      "code": "rest(2) | play(tune.last(3).stretch(3).displace(1).pad(deal([2, 0, 4])), pan: drift(8, 1))\n"
+    },
+    {
+      "track": 6,
+      "section": 5,
+      "code": "note([0, 4, 8], step: 32, hold: 32)\n"
+    }
+  ],
+  "next_id": 11,
+  "version": 2
+}

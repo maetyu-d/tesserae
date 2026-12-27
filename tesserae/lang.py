@@ -759,7 +759,7 @@ MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetin
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
-RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep"}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp"}
 
 
 def function(name, low, high=None):
@@ -855,6 +855,27 @@ def _round(h, value, grain=1):
 class Sieve(list):
     """Steps made by sieve( ): they repeat every `period` semitones, which need not be 12."""
     period = 12
+
+
+class Curve(list):
+    """Made by curve( ): a control's shape from start to end, read along the hits of a note or the length of a phrase."""
+
+
+def along(points, place):
+    """Where a shape stands, from 0 at its start to 1 at its end."""
+    if len(points) == 1:
+        return points[0]
+    place = min(max(place, 0), 1) * (len(points) - 1)
+    i = min(int(place), len(points) - 2)
+    return points[i] + (points[i + 1] - points[i]) * (place - i)
+
+
+@function("curve", 1)
+def _curve(h, points):
+    """A shape for a control: curve([0, 0.3, 0]) swells and falls across the hits of a note, or across a phrase."""
+    if not isinstance(points, list) or not 1 <= len(points) <= 64:
+        raise Problem("curve takes up to 64 numbers for its shape from start to end, as in amp: curve([0, 0.3, 0])")
+    return Curve(float(number(v, "curve")) for v in points)
 
 
 class Tuning(list):
@@ -1649,7 +1670,8 @@ class Machine:
                 break
             if odds is not None and not h.rng.random() * 100 < odds:
                 continue
-            values = {c: float(v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
+            values = {c: float(along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve) else
+                               v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
             length = float(stroke if hold is None else hold)
             over = glide[k % len(glide)] if isinstance(glide, list) and glide else glide
             over = min(max(float(over), 0.0), length) if is_number(over) else 0.0
@@ -2555,13 +2577,15 @@ class Machine:
         total = beats(got["beats"], "beats") if "beats" in got else phrase.length
         limit = min(total, (self.length if h.deadline is None else h.deadline) - h.time)
         start = Fraction(0)
+        shaped = [k for k, v in extra.items() if isinstance(v, Curve)]     # these follow their shape across the playing
         while start < limit:
             for note in phrase.notes:
                 self.work += 1
                 if start + note["beat"] < limit:
+                    here = {**extra, **{k: along(extra[k], float((start + note["beat"]) / total)) for k in shaped}} if shaped else extra
                     self.sound(h, h.time + start + note["beat"], note["degree"], note["step"],
                                note["hold"] if note["hold"] is not None else h.hold, note["hits"],
-                               {**self.check_controls(note["controls"]), **extra}, note["semitones"], odds)
+                               {**self.check_controls(note["controls"]), **here}, note["semitones"], odds)
             start += phrase.length
             self.spend()
         if not h.muted:
@@ -2615,6 +2639,36 @@ class Machine:
             count += 1
         return Phrase(notes, len(items) * step, step)
 
+    ARPS = ("up", "down", "updown", "downup", "converge")
+
+    def make_arp(self, h, env, args, named):
+        """A chord spelt out a note at a time, as a phrase: arp([0, 2, 4], \\updown, step: 1/4, octaves: 2)."""
+        example = "arp([0, 2, 4], \\updown, step: 1/4)"
+        got, extra = self.take(h, env, args, named, ["notes", "shape", "step", "octaves"], 1)
+        tones = got["notes"]
+        if not isinstance(tones, list) or not tones:
+            raise Problem(f"arp needs the notes of a chord in a list, as in {example}")
+        tones = [t for t in flat(tones) if not isinstance(t, Blank)]
+        if not tones or not all(isinstance(t, Pitch) or is_number(t) for t in tones):
+            raise Problem(f"arp spells out notes, as in {example}")
+        shape = got.get("shape", Symbol("up"))
+        if not isinstance(shape, Symbol) or str(shape) not in self.ARPS:
+            raise Problem("an arpeggio goes \\" + ", \\".join(self.ARPS))
+        octaves = whole(got.get("octaves", 1), "octaves")
+        if not 1 <= octaves <= 6:
+            raise Problem("octaves goes from 1 to 6")
+        span = len(h.scale[0])
+        up = [Pitch(t.value + 12 * o) if isinstance(t, Pitch) else t + span * o for o in range(octaves) for t in tones]
+        if len(up) > 256:
+            raise Problem("an arpeggio has up to 256 notes")
+        down = up[::-1]
+        line = {"up": up, "down": down, "updown": up + down[1:-1], "downup": down + up[1:-1],
+                "converge": [x for pair in zip(up, down) for x in pair][:len(up)]}[str(shape)]
+        step = beats(got["step"], "step") if "step" in got else h.step
+        notes = [self.make_note(h, i * step, t, step, {k: v[i % len(v)] if isinstance(v, list) and v and not isinstance(v, Curve)
+                                                      else v for k, v in extra.items()}) for i, t in enumerate(line)]
+        return Phrase(notes, len(line) * step, step)
+
     def pair(self, h, item, step):
         values, named = (item.values, item.named) if isinstance(item, Items) else (item, {})
         if not isinstance(values, list) or not 1 <= len(values) <= 2:
@@ -2649,6 +2703,76 @@ class Machine:
         elif name == "without" and args:
             gone = [beats(a, "a beat", zero=True) for a in args]
             notes = [n for n in notes if n["beat"] not in gone]
+        elif name == "with" and args and all(isinstance(a, Phrase) for a in args):
+            for other in args:                          # two lines as one: what the players make between them
+                notes += [dict(n) for n in other.notes]
+            if len(notes) > MAX_EVENTS:
+                raise Problem(f"more than {MAX_EVENTS} notes in one phrase")
+            notes.sort(key=lambda n: n["beat"])
+            return Phrase(notes, max([phrase.length] + [o.length for o in args]), phrase.column)
+        elif name in ("top", "bottom") and not args:
+            def height(d, lift):
+                if isinstance(d, Pitch):
+                    return d.value + lift
+                try:
+                    return self.midi(h, d) + lift if is_number(d) else None
+                except Problem:
+                    return None
+            best = {}
+            for n in notes:                             # of all that start together, the highest or the lowest
+                for d in flat(n["degree"]) if isinstance(n["degree"], list) else [n["degree"]]:
+                    at = height(d, n["semitones"])
+                    if at is not None and (n["beat"] not in best or (at > best[n["beat"]][0]) == (name == "top")
+                                           and at != best[n["beat"]][0]):
+                        best[n["beat"]] = (at, {**n, "degree": d})
+            notes = [n for _, n in best.values()]
+        elif name == "build" and 1 <= len(args) <= 2:
+            order = sorted(notes, key=lambda n: n["beat"])
+            if len(args) == 2:                          # the order they come in, by their place in the phrase
+                if not isinstance(args[1], list):
+                    raise Problem("build takes how many notes, and the order they come in, as in build(3, [4, 0, 2, 5, 1, 3])")
+                places = [whole(i, "build") for i in flat(args[1])]
+                if any(not 0 <= i < len(order) for i in places):
+                    raise Problem(f"this phrase has notes 0 to {len(order) - 1}")
+            else:                                       # or spread through it, so that it fills evenly
+                places = sorted(range(len(order)), key=lambda i: (i * 0.6180339887498949) % 1)
+            count = min(max(math.floor(number(args[0], "build")), 0), len(places))
+            notes = [order[i] for i in dict.fromkeys(places[:count])]
+        elif name in ("first", "last") and len(args) == 1:
+            onsets = sorted({n["beat"] for n in notes})
+            if onsets:                                  # so many of its notes, and only as long as they are
+                count = min(max(math.floor(number(args[0], name)), 1), len(onsets))
+                if name == "first":
+                    cut = onsets[count] if count < len(onsets) else phrase.length
+                    return Phrase([n for n in notes if n["beat"] < cut], cut, phrase.column)
+                cut = onsets[-count]
+                for n in notes:
+                    n["beat"] -= cut
+                return Phrase([n for n in notes if n["beat"] >= 0], max(phrase.length - cut, SHORTEST), phrase.column)
+        elif name == "pad" and len(args) == 1:
+            more = number(args[0], "pad")               # a silence after it
+            if h.rng.thrown and more < 0:
+                more = 0
+            if not 0 <= more <= 64:
+                raise Problem("pad adds a silence of 0 to 64 beats after a phrase")
+            return Phrase(notes, phrase.length + Fraction(more).limit_denominator(1920), phrase.column)
+        elif name == "phase" and len(args) == 2:
+            by, over = number(args[0], "phase"), number(args[1], "phase")
+            if over <= 0:
+                raise Problem("phase(1/2, 32) slides a phrase by half a beat over 32 beats, more than zero")
+            done = min(Fraction(h.time) / Fraction(over).limit_denominator(1920), 1)       # then it holds
+            by = (Fraction(by).limit_denominator(1920) * done).limit_denominator(480)
+            for n in notes:
+                n["beat"] = (n["beat"] + by) % phrase.length
+        elif name == "displace" and len(args) == 1:
+            reach = whole(args[0], "displace")          # each note up to that many octaves away, by chance
+            if not 0 <= reach <= 4:
+                raise Problem("displace moves notes up to 4 octaves")
+            span = len(h.scale[0])
+            for n in notes:
+                o = h.rng.randint(-reach, reach)
+                move = lambda d: Pitch(d.value + 12 * o) if isinstance(d, Pitch) else d + span * o if is_number(d) else d
+                n["degree"] = [move(d) for d in n["degree"]] if isinstance(n["degree"], list) else move(n["degree"])
         elif name == "with" and args:
             for item in args:
                 beat, degree, own = self.pair(h, item, phrase.column)
@@ -2724,7 +2848,8 @@ class Machine:
                     n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
             raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), share(2, 0), at(3), "
-                          "with([beat, pitch]), without(beat), and by chance keep(50), shuffle() and wander(2)")
+                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), with([beat, pitch]), "
+                          "with(phrase), without(beat), and by chance keep(50), shuffle(), wander(2) and displace(1)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
 
@@ -2905,6 +3030,8 @@ class Machine:
             return self.make_steps(h, env, args, named)
         if name == "phrase":
             return self.make_phrase(h, env, args, named)
+        if name == "arp":
+            return self.make_arp(h, env, args, named)
         if name == "walk":
             got = self.only(h, env, args, named, ["min", "max", "step", "spread", "start"])
             low, high = whole(got.get("min", 0), "walk"), whole(got.get("max", 7), "walk")
@@ -2983,7 +3110,7 @@ class Machine:
 
     def unknown(self, name, h):
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
-            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep"}
+            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
         return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
 

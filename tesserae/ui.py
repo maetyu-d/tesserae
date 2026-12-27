@@ -156,6 +156,10 @@ double the tempo · <code>tune.stretch(2)</code> twice as long · <code>tune.exp
 <code>scale(equal(78))</code> steps of 78 cents · <code>scale(ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8]))</code> just intonation ·
 <code>note(4, glide: 1/2)</code> slides from the note before · <code>tune.share(3, 0)</code> the first of three players' part ·
 <code>tune.at(k)</code> its k-th note · <code>drift(8)</code> wanders between -1 and 1 by chance.</p>
+<p><code>tune.build(3)</code> three of its notes, each in its place · <code>tune.first(3)</code> <code>tune.last(3)</code> so many notes,
+and only as long · <code>tune.pad(1)</code> a silence after · <code>tune.phase(1/2, 32)</code> slides by half a beat over 32 beats ·
+<code>a.with(b)</code> two phrases as one · <code>.top()</code> <code>.bottom()</code> the highest or lowest line · <code>tune.displace(1)</code>
+other octaves by chance · <code>arp([0, 2, 4], \\updown, step: 1/4, octaves: 2)</code> · <code>amp: curve([0, 0.3, 0])</code> a shape across hits or a phrase.</p>
 <h4>THE FORM</h4>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
@@ -217,7 +221,7 @@ def mono(size=12):
 
 def syntax_rules():
     """(pattern, colour, italic), later ones winning: shared by the editor and the arrangement's cells."""
-    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "deal", "from", "count", "times", "tempoStep"}))
+    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "deal", "from", "count", "times", "tempoStep", "arp"}))
     given = "|".join(sorted((lang.VALUES | {"last"}) - {"here", "world"}))
     c = SYNTAX
     return ((r"\b(\d+(\.\d+)?|[A-G][sb]?\d)\b", c["number"], False), (rf"\b({names})\b(?=[(.])", c["call"], False),

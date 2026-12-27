@@ -366,6 +366,28 @@ Four things after Wendy Carlos and two after Suzanne Ciani.
 
 `examples/pure.tesserae` uses most of these: a just scale whose root the form moves from C to F to G, a tune that three instruments play between them, a lead that glides from note to note, and bells whose notes and place are called up by drift.
 
+### One pattern, changed by a rule
+
+Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most take a number, and the number that makes a process of them is `visit` (how many times the form has played this section) or `bar`.
+
+**Building up.** `tune.build(3)` is three of a phrase's notes, each in its own place with the rest silent, as Reich fills a pattern in a note at a time. `play(tune.build(visit + 1))` adds one each time round. The notes arrive spread through the phrase; `tune.build(3, [4, 0, 2, 5, 1, 3])` gives the order yourself.
+
+**Adding on.** `tune.first(3)` is the first three notes and only as long as they are, and `tune.last(3)` the last three: Glass's 1, 1 2, 1 2 3. `play(tune.first(bar + 1))` grows by a note every bar, and the phrase gets longer as it does.
+
+**Phasing.** `play(tune.phase(1/2, 32))` on a looping row slides the phrase later by half a beat over 32 beats of the cell, a little more each time it comes round, and then holds there. One track plays `tune` and another `tune.phase(…)`. (A stepped phase is `tune.rotate(visit / 2)`, and a track's own `tempo(tempo * 1.01)` never stops sliding.)
+
+**What results.** `a.with(b)` is two phrases as one, so `from(\one).with(from(\two))` is everything two tracks play. `.top()` keeps the highest of the notes that start together and `.bottom()` the lowest: `play(from(\one).with(from(\two)).top())` doubles the tune that two phased patterns make between them.
+
+**Arpeggios.** `arp([0, 2, 4], \updown, step: 1/4, octaves: 2)` spells a chord out as a phrase, going `\up`, `\down`, `\updown`, `\downup` or `\converge`. It is a phrase like any other: `arp(…).first(visit + 2)`, `.share(2, 0)`, `.stretch(2)`.
+
+**Curves.** `amp: curve([0, 0.3, 0])` is a shape from start to end. On a note it runs across its hits, so `note([0, 2, 4], hits: 16, step: 4, amp: curve([0, 0.3, 0]))` is a pulsing chord that swells and dies; on `play(tune, amp: curve([0.1, 0.4]))` it runs across the playing.
+
+**Other octaves.** `tune.displace(1)` moves each note up to an octave either way by chance and keeps its name, as Feldman re-voices one handful of pitches.
+
+**Uneven breath.** `tune.pad(1)` adds a beat of silence after a phrase. `play(tune.pad(deal([0, 1/2, 3/2])))` leaves a different gap after each repeat.
+
+`examples/process.tesserae` puts one eight-note pattern through all of these: it is built up a note at a time over eight rounds, phased against itself while a third part plays what results, turned into arpeggios that grow by a note a bar, and at last slowed, scattered across the octaves and left with uneven silences.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

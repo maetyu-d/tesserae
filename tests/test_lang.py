@@ -630,6 +630,59 @@ class Stochastic(unittest.TestCase):
         self.assertNotEqual(first, levels("take(1) | " + code))                 # another take, another wander
         self.fails("note(drift(0))", "more than zero")
 
+    def test_a_phrase_built_up_and_cut_down(self):
+        tune = "def tune = phrase([0, 60], [1, 62], [3/2, 67], [2, 60], [3, 64], [7/2, 65], beats: 4)\nscale(\\midi) | "
+        got = lambda code, **kw: [(e.beat, e.pitch) for e in self.run_cell(tune + code, **kw).events]
+        whole_tune = got("play(tune)")
+        sizes = [got(f"play(tune.build({k}))") for k in range(8)]
+        self.assertEqual([len(x) for x in sizes], [0, 1, 2, 3, 4, 5, 6, 6])
+        for less, more in zip(sizes, sizes[1:]):                    # each keeps its place, and none is taken back
+            self.assertTrue(set(less) <= set(more) <= set(whole_tune))
+        self.assertEqual(got("play(tune.build(2, [5, 0, 3]))"), [(0, 60), (3.5, 65)])
+        self.fails(tune + "play(tune.build(2, [9]))", "notes 0 to 5")
+        self.assertEqual(got("play(tune.first(3))", length=4), [(0, 60), (1, 62), (1.5, 67), (2, 60), (3, 62), (3.5, 67)])  # two beats long
+        self.assertEqual(got("play(tune.first(1))", length=2), [(0, 60), (1, 60)])
+        self.assertEqual(got("play(tune.last(3))", length=4), [(0, 60), (1, 64), (1.5, 65), (2, 60), (3, 64), (3.5, 65)])
+        self.assertEqual(got("play(tune.first(99))"), whole_tune)
+        self.assertEqual(got("play(tune.first(2).pad(1))", length=5), [(0, 60), (1, 62), (2.5, 60), (3.5, 62)])
+        self.fails(tune + "play(tune.pad(-1))", "0 to 64 beats")
+        self.assertIsNone(self.run_cell(tune + "play(tune.pad(gauss(0, 1)))").error)       # chance never makes a mistake
+
+    def test_phasing_and_what_results(self):
+        tune = "def tune = phrase([0, 60], [1, 62], [3/2, 67], [2, 60], [3, 64], [7/2, 65], beats: 4)\nscale(\\midi) | "
+        got = lambda code, **kw: [(e.beat, e.pitch) for e in self.run_cell(tune + code, **kw).events]
+        slid = got("play(tune.first(1).phase(1/2, 8))", length=12)          # one note a beat: it slides by half a beat, then holds
+        self.assertEqual(slid[0], (0, 60))
+        late = [beat % 1 for beat, _ in slid]
+        self.assertEqual(late, sorted(late))
+        self.assertEqual(late[-3:], [0.5, 0.5, 0.5])
+        self.fails(tune + "play(tune.phase(1/2, 0))", "more than zero")
+        both = got("play(tune.first(2).with(tune.last(2).transpose(12)))", length=1.5)
+        self.assertEqual(both, [(0, 60), (0, 76), (0.5, 77), (1, 62)])
+        two = "tune.with(tune.transpose(7).rotate(1))"
+        self.assertEqual([p for _, p in got(f"play({two}.top())")], [71, 72, 67, 67, 69, 74, 67, 65])
+        self.assertEqual([p for _, p in got(f"play({two}.bottom())")], [60, 72, 62, 67, 60, 74, 64, 65])
+        moved = got("play(tune.displace(2))")
+        self.assertEqual([(b, p % 12) for b, p in moved], [(b, p % 12) for b, p in got("play(tune)")])     # the same notes, other octaves
+        self.assertNotEqual(moved, got("play(tune)"))
+
+    def test_arpeggios_and_curves(self):
+        got = lambda code, **kw: [e.pitch for e in self.run_cell(code, **kw).events]
+        self.assertEqual(got("scale(\\major, root: 60) | play(arp([0, 2, 4], \\updown, step: 1/4, octaves: 2))", length=3),
+                         [60, 64, 67, 72, 76, 79, 76, 72, 67, 64, 60, 64])
+        chord = "scale(\\midi) | play(arp([C4, E4, G4, B4], \\%s, step: 1/4))"
+        for shape, notes in (("up", [60, 64, 67, 71]), ("down", [71, 67, 64, 60]), ("converge", [60, 71, 64, 67]),
+                             ("downup", [71, 67, 64, 60, 64, 67])):
+            self.assertEqual(got(chord % shape, length=len(notes) / 4), notes, shape)
+        self.assertEqual(got("scale(\\midi) | play(arp([60, 64, 67], step: 1).first(2))", length=2), [60, 64])
+        self.fails("play(arp([0, 2], \\sideways))", "an arpeggio goes")
+        self.fails("play(arp(3))", "the notes of a chord")
+        r = self.run_cell("scale(\\midi) | note(60, hits: 5, step: 4, amp: curve([0, 0.4, 0]))", params={"amp"})
+        self.assertEqual([round(e.controls["amp"], 2) for e in r.events], [0, 0.2, 0.4, 0.2, 0])
+        r = self.run_cell("def tune = steps([60, 62, 64, 65], step: 1)\nscale(\\midi) | play(tune, amp: curve([0.1, 0.5]))", params={"amp"})
+        self.assertEqual([round(e.controls["amp"], 2) for e in r.events], [0.1, 0.2, 0.3, 0.4])
+        self.fails("note(0, amp: curve(3))", "its shape from start to end", params={"amp"})
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -935,6 +988,40 @@ class PureExample(unittest.TestCase):
         self.assertTrue(all(e.glide for e in lead[1:]) and lead[0].glide is None)
         pans = [e.controls["pan"] for e in score.result(by["one"], sing.section, sing).events]
         self.assertTrue(max(pans) - min(pans) > 0.3 and len(set(pans)) > 8)
+
+
+class ProcessExample(unittest.TestCase):
+    """The example that builds one pattern up, phases it, adds to it and thins it out."""
+    def test_one_pattern_changed_by_rules(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "process.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Build"] * 8 + ["Phase", "Add", "Still"])
+        by = {t.name: t for t in p.tracks}
+        notes = lambda name, q: score.result(by[name], q.section, q).events
+        for q in score.parts:
+            for t in p.tracks:
+                self.assertIsNone(score.result(t, q.section, q).error, f"{t.name}, {q.section.name}")
+        built = [{(e.beat, e.pitch) for e in notes("one", q)} for q in score.parts[:8]]
+        self.assertEqual([len(x) for x in built], [2 * (k + 1) for k in range(8)])      # a note more each time, twice a section
+        self.assertTrue(all(a < b for a, b in zip(built, built[1:])))
+        phase = score.parts[8]
+        late = [e.beat % 0.5 for e in notes("two", phase)]
+        self.assertEqual(late[0], 0)
+        self.assertAlmostEqual(max(late), 0.5 - 1 / 12, places=3)                       # it slides, a twelfth of a beat a time
+        self.assertEqual([e.pitch for e in notes("two", phase)][-8:], [69, 62, 69, 65, 74, 69, 77, 74])       # and settles half a beat on
+        top = {(e.beat, e.pitch - 12) for e in notes("three", phase)}
+        self.assertTrue(top <= {(e.beat, e.pitch) for n in ("one", "two") for e in notes(n, phase)})
+        grown = [sum(1 for e in notes("one", score.parts[9]) if bar * 4 <= e.beat < bar * 4 + 4) for bar in range(8)]
+        self.assertEqual(grown, [16] * 8)
+        first_bar = [e.pitch for e in notes("one", score.parts[9]) if e.beat < 4]
+        self.assertEqual(len(set(first_bar)), 2)                                        # two notes of the arpeggio, then three…
+        self.assertEqual(len({e.pitch for e in notes("one", score.parts[9]) if 12 <= e.beat < 16}), 5)
+        still = notes("one", score.parts[10])
+        self.assertEqual({e.pitch % 12 for e in still}, {2, 9, 5})                      # the same notes, wherever they fall
 
 
 if __name__ == "__main__":

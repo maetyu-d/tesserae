@@ -408,7 +408,7 @@ class Chance(Heard):
         self.assertNotEqual(moved, [60, 62, 64, 65, 67, 69, 71, 72])
         self.assertEqual(self.pitches("play(tune.wander(12, 0))" + self.TUNE, length=2), [60, 62, 64, 65, 67, 69, 71, 72])
         self.fails("play(tune.wander(200))" + self.TUNE, "0 to 127")
-        self.fails("play(tune.jumble())" + self.TUNE, "keep(50), shuffle() and wander(2)")
+        self.fails("play(tune.jumble())" + self.TUNE, "keep(50), shuffle(), wander(2) and displace(1)")
 
 
 class AcrossTracks(unittest.TestCase):
