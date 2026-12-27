@@ -22,7 +22,10 @@ def ratio(x):
 
 def amount(x):
     """A control's value as code."""
-    return repr(int(x)) if float(x) == int(x) and abs(x) < 1e15 else repr(round(float(x), 9))
+    if float(x) == int(x) and abs(x) < 1e15:
+        return repr(int(x))
+    text = repr(round(float(x), 9))
+    return text if "e" not in text else f"{float(x):.9f}".rstrip("0").rstrip(".") if abs(x) < 1 else text    # the language has no 1e-05
 
 
 def value(v):

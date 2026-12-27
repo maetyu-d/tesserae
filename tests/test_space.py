@@ -575,6 +575,70 @@ class Collisions(unittest.TestCase):
                                 [(e.beat, e.pitch) for e in self.score.result(t, again.section, again).events], t.name)
 
 
+class Takes(unittest.TestCase):
+    """Each cell has its own take of its chance, and clouds and chains can follow other tracks."""
+    def setUp(self):
+        self.p = Project.load(str(Path(EXAMPLE).parent / "clouds.tesserae"))
+        self.rain, self.drift, self.kick = self.p.tracks[1], self.p.tracks[2], self.p.tracks[4]
+        self.mist, self.storm = self.p.sections
+
+    def notes(self, track, section, project=None):
+        r = Score(project or self.p, instruments.scan()).result(track, section)
+        self.assertIsNone(r.error, str(r.error))
+        return [(e.beat, e.pitch) for e in r.events]
+
+    def test_a_take_changes_one_cell_only(self):
+        first = {(t.id, s.id): self.notes(t, s) for t in self.p.tracks for s in self.p.sections}
+        self.p.set_take(self.rain, self.mist, 1)
+        second = self.notes(self.rain, self.mist)
+        self.assertNotEqual(second, first[(self.rain.id, self.mist.id)])
+        for t in self.p.tracks:
+            for s in self.p.sections:
+                if (t, s) != (self.rain, self.mist):
+                    self.assertEqual(self.notes(t, s), first[(t.id, s.id)], (t.name, s.name))
+        self.p.set_take(self.rain, self.mist, 2)
+        self.assertNotIn(self.notes(self.rain, self.mist), (second, first[(self.rain.id, self.mist.id)]))
+        self.p.set_take(self.rain, self.mist, 1)
+        self.assertEqual(self.notes(self.rain, self.mist), second)             # a take can always be had again
+        self.p.set_take(self.rain, self.mist, 0)
+        self.assertEqual((self.notes(self.rain, self.mist), self.p.takes), (first[(self.rain.id, self.mist.id)], {}))
+
+    def test_takes_are_saved_and_follow_their_cells(self):
+        plain = self.p.to_json()
+        self.assertNotIn('"takes"', plain)                                      # a project without any is written as before
+        self.p.set_take(self.rain, self.mist, 3)
+        self.p.set_take(self.drift, self.storm, 1)
+        again = Project.from_json(self.p.to_json())
+        self.assertEqual(again.takes, {(self.rain.id, self.mist.id): 3, (self.drift.id, self.storm.id): 1})
+        self.assertEqual(self.notes(again.tracks[1], again.sections[0], again), self.notes(self.rain, self.mist))
+        copy = self.p.duplicate_section(self.mist)
+        self.assertEqual(self.p.take(self.rain, copy), 3)
+        self.p.remove_section(self.storm)
+        self.assertEqual(sorted(self.p.takes), [(self.rain.id, self.mist.id), (self.rain.id, copy.id)])
+        self.p.remove_track(self.rain)
+        self.assertEqual(self.p.takes, {})
+        self.assertEqual(Project.from_json(plain).takes, {})
+
+    def test_a_cloud_follows_another_track(self):
+        pad = self.p.tracks[0]
+        self.p.set_cell(self.rain, self.storm, "cloud(density: 6, around: 10, spread: 3, beats: 16, low: 4, high: 15, from: from(\\pad))\n")
+        score = Score(self.p, instruments.scan())
+        r, chords = score.result(self.rain, self.storm), score.result(pad, self.storm).events
+        self.assertIsNone(r.error, str(r.error))
+        self.assertEqual(r.reads, ["pad"])
+        for half in (0, 8):
+            mine = {e.pitch % 12 for e in r.events if half <= e.beat < half + 8}
+            theirs = {e.pitch % 12 for e in chords if half <= e.beat < half + 8}
+            self.assertTrue(mine and mine <= theirs, (mine, theirs))
+        self.p.set_cell(pad, self.storm, "note([0, 2], step: 16, hold: 16)\n")             # change the chord: the cloud goes with it
+        r = Score(self.p, instruments.scan()).result(self.rain, self.storm)
+        self.assertEqual({e.pitch % 12 for e in r.events}, {2, 7})
+        self.p.set_cell(self.rain, self.storm, "note(chain(from(\\drift)), step: 1/2)\n")  # and a chain learns another track's tune
+        score = Score(self.p, instruments.scan())
+        self.assertEqual({e.pitch for e in score.result(self.rain, self.storm).events},
+                         {e.pitch for e in score.result(self.drift, self.storm).events})
+
+
 class Board(unittest.TestCase):
     def test_a_cell_shows_its_own_grid(self):
         self.assertEqual(lang.board("set(step: 1)", "// two\nhead 1 1 >v\na | b\nc | d"),
@@ -794,6 +858,53 @@ class Window(unittest.TestCase):
         self.w.undo()
         self.w.undo()
         self.assertEqual(self.p.cell(bells, drift), before)
+
+    def test_rolling_a_cell_again(self):
+        self.w.close()
+        self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)
+        self.w.tick.stop()
+        self.w.show()
+        said = []
+        announce = self.w.announce
+        self.w.announce = lambda text, **kw: (said.append(text), announce(text, **kw))[1]
+        p, g = self.w.project, self.w.grid
+        rain, kick, mist, storm = p.tracks[1], p.tracks[4], p.sections[0], p.sections[1]
+        notes = lambda t, s: [(e.beat, e.pitch) for e in self.w.score.result(t, s).events]
+        self.w.select(("cell", rain.id, mist.id))
+        g.setFocus()
+        first = notes(rain, mist)
+        QTest.keyClick(g, Qt.Key_R)
+        second = notes(rain, mist)
+        QTest.keyClick(g, Qt.Key_R)
+        self.assertEqual((p.take(rain, mist), said[-1]), (2, "rain, Mist: take 3."))
+        self.assertTrue(first != second != notes(rain, mist) != first)
+        self.assertIn("Take 3", self.w.statusBar().currentMessage() + self.w.status.text() if hasattr(self.w, "status") else "Take 3")
+        self.assertFalse(g.grab().isNull())
+        QTest.keyClick(g, Qt.Key_R, Qt.ShiftModifier)                  # back to the take before: the same notes again
+        self.assertEqual((p.take(rain, mist), notes(rain, mist)), (1, second))
+        self.w.undo()
+        self.assertEqual(p.take(rain, mist), 2)
+        for _ in range(2):
+            self.w.undo()
+        self.assertEqual((p.takes, notes(rain, mist)), ({}, first))
+        rain, kick, mist, storm = p.tracks[1], p.tracks[4], p.sections[0], p.sections[1]    # undo made them anew
+        QTest.keyClick(g, Qt.Key_R, Qt.ShiftModifier)
+        self.assertIn("first take", said[-1])
+        self.w.select(("cell", kick.id, storm.id))                      # nothing left to chance: nothing changes, nothing to undo
+        steps = len(self.w.undo_stack)
+        QTest.keyClick(g, Qt.Key_R)
+        self.assertIn("every take is the same", said[-1])
+        self.assertEqual((p.takes, len(self.w.undo_stack)), ({}, steps))
+        self.w.select(("track", rain.id))
+        self.w.roll()
+        self.assertIn("Select a cell", said[-1])
+        self.w.select(("cell", rain.id, storm.id))                      # roll, then keep it: Bake writes the take that was chosen
+        self.w.roll()
+        chosen = sorted(notes(rain, storm))
+        self.w.bake("cell")
+        self.assertNotIn("cloud", p.cell(rain, storm))
+        self.assertEqual(sorted(notes(rain, storm)), chosen)
+        self.w.saved = p.to_json()
 
     def test_a_rule_is_edited_where_it_is_shown(self):
         g, bells, drift = self.boards()

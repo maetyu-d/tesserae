@@ -5,6 +5,7 @@ mirror, skip and random-turn glyphs come from HELIX. A cell's playheads start at
 the beginning of its section and circulate until the section ends.
 """
 
+import bisect
 import difflib
 import dataclasses
 import functools
@@ -1497,9 +1498,30 @@ class Machine:
     def chain(self, node, h, env, args, named):
         """A Markov chain: one of some states each time it is read, chosen by weights that depend on the state before.
         Each chain in the code remembers where it is."""
-        got = self.only(h, env, args, named, ["states", "weights", "start"], 2)
-        states, rows = got["states"], got["weights"]
+        got = self.only(h, env, args, named, ["states", "weights", "start"], 1)
+        states, rows = got["states"], got.get("weights")
         example = "as in chain([\\A, \\B], [[1, 3], [2, 1]]): after A, B three times in four; after B, A twice in three"
+        if isinstance(states, Phrase):              # learnt from a tune: how often each of its notes follows each other one
+            if rows is not None:
+                raise Problem("a chain made from a tune counts its own weights; give the tune alone, as in chain(tune)")
+            line = []
+            for n in sorted(states.notes, key=lambda n: n["beat"]):
+                d, lift = n["degree"], n.get("semitones", 0)
+                if isinstance(d, list) or not (isinstance(d, Pitch) or is_number(d)):
+                    continue                        # chords and rests are passed over: it follows the single notes
+                line.append(d if not lift else Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift))
+            if not line:
+                raise Problem("a chain made from a tune needs a tune with notes in it")
+            keys = [frozen(d) for d in line]
+            order = list(dict.fromkeys(keys))
+            states = [line[keys.index(k)] for k in order]
+            rows = [[0] * len(order) for _ in order]
+            for one, two in zip(keys, keys[1:] + keys[:1]):     # the last note leads back to the first, so it never ends
+                rows[order.index(one)][order.index(two)] += 1
+            if len(states) > 64:
+                raise Problem("a chain learns from a tune of up to 64 different notes")
+        elif rows is None:
+            raise Problem("a chain needs a row of weights for each state, " + example + "; or a tune to learn from, as in chain(tune)")
         if not isinstance(states, list) or not 1 <= len(states) <= 64:
             raise Problem("a chain needs a list of 1 to 64 states and a row of weights for each, " + example)
         if not isinstance(rows, list) or len(rows) != len(states) or not all(isinstance(r, list) and len(r) == len(states) for r in rows):
@@ -1554,10 +1576,11 @@ class Machine:
             raise Problem("spread is zero or more")
         grain = beats(got["grain"], "grain") if "grain" in got else None
         steady = h.hold if h.hold is not None else grain or Fraction(1, 4)
-        low = whole(got["low"], "low") if "low" in got else None
-        high = whole(got["high"], "high") if "high" in got else None
-        if low is not None and high is not None and high < low:
+        floor = shape_of(got["low"], "low") if "low" in got else None       # the walls may move, as everything else may
+        roof = shape_of(got["high"], "high") if "high" in got else None
+        if floor and roof and any(level(roof, i / 64) < level(floor, i / 64) for i in range(65)):
             raise Problem("a cloud's high is at or above its low")
+        walls = [None, None]            # where they stand for the note being made
         shape = got.get("shape", Symbol("gauss"))
         shape = str(shape) if isinstance(shape, Symbol) and shape in ("gauss", "uniform", "cauchy") else None
         if shape is None:
@@ -1567,15 +1590,48 @@ class Machine:
             return max(-100.0, min(100.0, math.tan(math.pi * (h.rng.random() - 0.5))))
 
         def inside(d):
-            return (low is None or d >= low) and (high is None or d <= high)
+            return (walls[0] is None or d >= walls[0]) and (walls[1] is None or d <= walls[1])
 
-        allowed = None
-        if "from" in got:               # only these steps of the scale, in any octave: a cloud that keeps to a chord
-            notes, size = got["from"], len(h.scale[0])
+        size, allowed, heard, sounding = len(h.scale[0]), None, None, [None, None]
+        classes = {}
+
+        def pitch_class(d):
+            """Which of the twelve notes a step of this cloud's own scale is."""
+            if d not in classes:
+                steps, root = h.scale
+                octave, i = divmod(d, len(steps))
+                classes[d] = int(round(root + getattr(steps, "period", 12) * octave + steps[i] + h.semitones)) % 12
+            return classes[d]
+        if isinstance(got.get("from"), Phrase):     # the notes sounding in a phrase, or on another track, at that moment
+            if "weights" in got:
+                raise Problem("weights: goes with a list of steps, as in from: [0, 2, 4], weights: [3, 1, 2]")
+            phrase, marks = got["from"], []
+            for n in phrase.notes:
+                for d in flat(n["degree"]) if isinstance(n["degree"], list) else [n["degree"]]:
+                    if isinstance(d, Pitch) or is_number(d):
+                        note = int(round(d.value + n.get("semitones", 0))) % 12 if isinstance(d, Pitch) else \
+                            (pitch_class(int(round(d))) + int(round(n.get("semitones", 0)))) % 12
+                        start = float(n["beat"])
+                        marks += [(start, 1, note), (start + max(float(n.get("hold") or n["step"]), 1 / 64), -1, note)]
+            marks.sort()
+            times, sets, live, i = [], [], {}, 0
+            while i < len(marks):                   # the notes sounding from each moment that one starts or stops
+                moment = marks[i][0]
+                while i < len(marks) and marks[i][0] == moment:
+                    live[marks[i][2]] = live.get(marks[i][2], 0) + marks[i][1]
+                    i += 1
+                now = frozenset(k for k, v in live.items() if v > 0)
+                times.append(moment)
+                sets.append(now or (sets[-1] if sets else None))     # in a silence, the notes last heard
+            first = next((x for x in sets if x), None)
+            if first:
+                heard = (times, [x or first for x in sets], float(phrase.length))
+        elif "from" in got:             # only these steps of the scale, in any octave: a cloud that keeps to a chord
+            notes = got["from"]
             weights = got.get("weights", [1] * len(notes) if isinstance(notes, list) else None)
             if not isinstance(notes, list) or not notes or not isinstance(weights, list) or len(weights) != len(notes):
                 raise Problem("from: lists the scale steps a cloud may play, with as many weights if any, "
-                              "as in from: [0, 2, 4], weights: [3, 1, 2]")
+                              "as in from: [0, 2, 4], weights: [3, 1, 2]; or it is a phrase or another track, as in from: from(\\pad)")
             allowed = {}
             for note, weight in zip(notes, weights):
                 weight = float(number(weight, "a weight"))
@@ -1585,18 +1641,23 @@ class Machine:
             allowed = {k: v for k, v in allowed.items() if v > 0}
             if not allowed:
                 raise Problem("weights are zero or more, and not all zero")
-            if low is not None and high is not None and not any(d % size in allowed for d in range(low, min(high, low + size) + 1)):
+            if floor and roof and len(floor) == 1 and len(roof) == 1 and not any(
+                    d % size in allowed for d in range(int(floor[0]), min(int(roof[0]), int(floor[0]) + size) + 1)):
                 raise Problem("none of the notes in from: lies between low and high")
         elif "weights" in got:
             raise Problem("weights: goes with from:, as in from: [0, 2, 4], weights: [3, 1, 2]")
 
+        def permit(d):
+            """How welcome a step is: nothing if the cloud may not play it."""
+            return allowed.get(d % size, 0.0) if allowed else float(pitch_class(d) in sounding[1])
+
         def nearest(c):
             """The allowed note closest to a pitch, inside the walls."""
-            c = c if low is None else max(low, c)
-            c = int(round(c if high is None else min(high, c)))
-            for k in range(2 * size + 1):
+            c = c if walls[0] is None else max(walls[0], c)
+            c = int(round(c if walls[1] is None else min(walls[1], c)))
+            for k in range(2 * max(size, 12) + 1):
                 for d in (c - k, c + k):
-                    if d % size in allowed and inside(d):
+                    if permit(d) and inside(d):
                         return d
             return c
 
@@ -1604,26 +1665,28 @@ class Machine:
 
         def chosen(c, w):
             """One of the allowed notes, likelier the closer it lies to the centre, as the shape has it."""
-            table = tables.get((c, w))
+            key = (c, w, walls[0], walls[1], sounding[0])
+            table = tables.get(key)
             if table is None:
                 reach = max(size, min(48, math.ceil({"gauss": 4, "uniform": 1, "cauchy": 30}[shape] * w)))
                 table, total = [], 0.0
                 for d in range(math.floor(c - reach), math.ceil(c + reach) + 1):
-                    if d % size in allowed and inside(d):
+                    if inside(d) and permit(d):
                         far = abs(d - c)
                         near = (far <= w) if shape == "uniform" else 0.0 if not w else \
                             math.exp(-far * far / (2 * w * w)) if shape == "gauss" else 1 / (1 + (far / w) ** 2)
                         if near > 0:
-                            total += near * allowed[d % size]
+                            total += near * permit(d)
                             table.append((total, d))
-                if len(tables) < 4:
-                    tables[(c, w)] = table
+                if len(tables) < 64:
+                    tables[key] = table
             if not table:
                 return nearest(c)
             pick = h.rng.random() * table[-1][0]
             return next((d for upto, d in table if pick < upto), table[-1][1])
 
         def drawn(c, w):
+            low, high = walls
             degree = int(round(c + (h.rng.gauss(0, w) if w else 0) if shape == "gauss" else
                                c + w * (2 * h.rng.random() - 1) if shape == "uniform" else c + w * leap()))
             for _ in range(64):                 # low and high throw it back, as a walk's walls do
@@ -1644,8 +1707,15 @@ class Machine:
             if h.rng.random() * top >= level(mass, along):
                 continue
             c, w = level(centre, along), level(width, along)
-            degree = chosen(c, w) if allowed else drawn(c, w)
-            at = Fraction(t).limit_denominator(9600)
+            walls[0] = None if floor is None else int(round(level(floor, along)))
+            walls[1] = None if roof is None else int(round(level(roof, along)))
+            if heard:                           # what the other part is playing now
+                times, sets, cycle = heard
+                when = float(h.time) + t
+                slot = bisect.bisect_right(times, when % cycle if cycle > 0 else when) - 1
+                sounding[0], sounding[1] = slot, sets[max(slot, 0)]
+            degree = chosen(c, w) if allowed or heard else drawn(c, w)
+            at = Fraction(int(t * 480), 480)        # free time, on a grid too fine to hear, so that Bake can write it down
             if grain:
                 at = (at // grain) * grain
                 if (at, degree) in seen:
@@ -1654,7 +1724,7 @@ class Machine:
             mine = {}
             for k, node in each.items():        # this note's own hold and controls
                 mine[k] = level(shape_of(self.value(node, h, env), k), along)
-            hold = beats(mine.pop("hold"), "hold") if "hold" in mine else steady
+            hold = max(Fraction(round(beats(mine.pop("hold"), "hold") * 480), 480), Fraction(1, 480)) if "hold" in mine else steady
             self.sound(h, h.time + at, degree, hold, hold, 1, mine)
             made += 1
         if made and not h.muted:

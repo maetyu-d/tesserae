@@ -289,7 +289,7 @@ class Score:
         boards = (tuple((t.name, tuple(self.sources(t, section))) for t in p.tracks)
                   if any("\\cross" in text for _, text in self.sources(track, section)) else None)
         key = (p.setup, section.code, track.code, code, p.beats_per_bar,
-               tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards)
+               tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards, p.take(track, section))
         slot = self.slot(voice, section, part)
         hit = self.cache.get(slot)
         if hit and hit[0] == key and (hit[2] is None or hit[2] == self.stamp()):
@@ -303,7 +303,7 @@ class Score:
         else:
             ctx = lang.Context(length=length, beats_per_bar=p.beats_per_bar, tempo=tempo,
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
-                               seed=p.seed, key=f"{track.id}/{section.id}", pitched=inst.pitched, gated=inst.gated, params=inst.params,
+                               seed=p.seed, key=f"{track.id}/{section.id}" + (f"/take {p.take(track, section)}" if p.take(track, section) else ""), pitched=inst.pitched, gated=inst.gated, params=inst.params,
                                given=dict(given), read=self.reader(voice, section, part), taken=others,
                                voice=voice.name if voice is not track else None, boards=boards, at=ti)
             self.reading.append(me)
@@ -352,7 +352,7 @@ class Score:
 
     def fresh_stamp(self):
         p = self.project
-        return hash((p.form, p.setup, p.tempo, p.seed, p.beats_per_bar, tuple(sorted(p.cells.items())),
+        return hash((p.form, p.setup, p.tempo, p.seed, p.beats_per_bar, tuple(sorted(p.cells.items())), tuple(sorted(p.takes.items())),
                      tuple((t.id, t.name, t.code, t.instrument) for t in p.tracks),
                      tuple((s.id, s.name, s.code, s.bars) for s in p.sections)))
 

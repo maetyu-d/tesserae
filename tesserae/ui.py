@@ -132,9 +132,12 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <p><code>cloud(density: 6, around: 4, spread: 3, beats: 4)</code> fills the time with notes: so many a beat, lying round a pitch.
 <code>density: [0, 12, 3]</code> is its shape from start to end; <code>grain: 1/4</code> keeps a grid; <code>low:</code> <code>high:</code> are walls;
 <code>shape: \\uniform</code> or <code>\\cauchy</code>. <code>from: [0, 2, 4]</code> keeps it to those steps in any octave
-(<code>weights:</code> too). Each note reads its own settings: <code>amp: uniform(0.02, 0.1)</code>; <code>amp: [0, 0.1, 0]</code> fades in and out.</p>
+(<code>weights:</code> too); <code>from: from(\\pad)</code> keeps it to what another track is playing then. The walls can move:
+<code>low: [7, 0], high: [7, 14]</code>. Each note reads its own settings: <code>amp: uniform(0.02, 0.1)</code>; <code>amp: [0, 0.1, 0]</code> fades in and out.</p>
 <p><code>chain([0, 2, 4], [[1, 4, 1], [3, 1, 3], [4, 1, 0]])</code> a Markov chain: one state each reading, by the row of weights
-for the state before; in the form, <code>play(chain([\\Verse, \\Chorus], [[1, 4], [4, 1]]))</code>.</p>
+for the state before; in the form, <code>play(chain([\\Verse, \\Chorus], [[1, 4], [4, 1]]))</code>. <code>chain(tune)</code> learns its table from a phrase,
+or from another track with <code>chain(from(\\lead))</code>.</p>
+<p><b>R</b> rolls the selected cell again: the next take of its chance. <b>Shift+R</b> goes back. Bake keeps the one you like.</p>
 <p><code>walk(min: 0, max: 14, spread: 2)</code> drifts between two walls · <code>scale(sieve([3, 0], [4, 1]))</code> every third semitone
 from 0 with every fourth from 1 · <code>scale([0, 3, 7], period: 9)</code></p>
 <h4>THE FORM</h4>
@@ -1031,6 +1034,8 @@ class Grid(QWidget):
                     gives += ", crossing " + crossed_names(res, m.project)
                 if res is not None and not res.error:
                     gives += meetings_text(res)
+                if m.project.take(t, s):
+                    gives += f", take {m.project.take(t, s) + 1}"
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
             names = [v.name for v in m.score.voices(t)]
@@ -1249,6 +1254,15 @@ class Grid(QWidget):
                     p.drawRoundedRect(QRectF(r.right() - wide - 14, r.bottom() - 19, wide + 10, 16), 4, 4)
                     p.setPen(QColor(TEXT))
                     p.drawText(QPointF(r.right() - wide - 9, r.bottom() - 7), words)
+                if proj.take(track, s):         # not the first take of its chance
+                    p.setFont(small)
+                    words = f"take {proj.take(track, s) + 1}"
+                    wide = p.fontMetrics().horizontalAdvance(words)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(0, 0, 0, 120))
+                    p.drawRoundedRect(QRectF(r.x() + 4, r.bottom() - 19, wide + 10, 16), 4, 4)
+                    p.setPen(QColor(TEXT))
+                    p.drawText(QPointF(r.x() + 9, r.bottom() - 7), words)
                 if trims.get(track.id) and s.id in firsts:
                     self.draw_trim(p, band, trims[track.id], float(firsts[s.id].start), proj.section_beats(s))
                 p.restore()
@@ -1815,6 +1829,8 @@ class Grid(QWidget):
                            min(m.cells.cur[1], max(h - 1, 0)) if inside else 0, say=True)
         elif k == Qt.Key_Space:
             m.toggle_play()
+        elif k == Qt.Key_R:
+            m.roll(-1 if e.modifiers() & Qt.ShiftModifier else 1)
         elif k == Qt.Key_M:
             m.toggle_flag("mute")
         elif k == Qt.Key_S:
@@ -1936,6 +1952,10 @@ class Grid(QWidget):
             a.setEnabled(m.clipboard is not None)
             a.triggered.connect(lambda: m.paste_cell(track, section))
             menu.addAction("Clear cell").triggered.connect(lambda: m.set_cell_code(track, section, ""))
+            menu.addAction("Roll again").triggered.connect(lambda: m.roll(1, track, section))
+            a = menu.addAction("Roll back")
+            a.setEnabled(m.project.take(track, section) > 0)
+            a.triggered.connect(lambda: m.roll(-1, track, section))
             menu.addAction("Bake cell").triggered.connect(lambda: m.bake("cell", track, section))
             menu.addSeparator()
         if kind in ("track", "mute", "solo", "cell"):
@@ -2633,6 +2653,8 @@ class Main(QMainWindow):
         act(m, "Solo or Unsolo the Track", lambda: self.toggle_flag("solo"), "Ctrl+Alt+S")
         act(m, "Fold or Unfold the Track's Voices", lambda: self.sel_track() and self.grid.fold(self.sel_track()), "Ctrl+Alt+V")
         m.addSeparator()
+        act(m, "Roll the Cell Again", lambda: self.roll(1), "Ctrl+R")
+        act(m, "Roll Back to the Take Before", lambda: self.roll(-1), "Ctrl+Shift+R")
         act(m, "Bake the Cell", lambda: self.bake("cell"), "Ctrl+B")
         act(m, "Bake the Track's Generated Cells", lambda: self.bake("track"), "Ctrl+Shift+B")
         act(m, "Bake the Form", lambda: self.bake("form"), "Ctrl+Alt+B")
@@ -3031,6 +3053,8 @@ class Main(QMainWindow):
                 text += ", crossing " + crossed_names(r, self.project)
             if not r.error:
                 text += meetings_text(r)
+            if self.project.take(t, s):
+                text += f". Take {self.project.take(t, s) + 1}"
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
             bars = self.score.length / self.project.beats_per_bar
@@ -3303,6 +3327,30 @@ class Main(QMainWindow):
             return self.announce(f"Not baked: {e}.", force=True)
         self.changed(structure=True)
         self.announce(said + ". Undo brings the code back.", force=True)
+
+    def roll(self, step=1, track=None, section=None):
+        """Another take of a cell's chance, or the one before. Every take can be had again; Bake keeps one as written notes."""
+        given = track is not None and section is not None       # from a cell's own menu
+        track, section = track or self.sel_track(), section or self.sel_section()
+        if not (given or self.selection[0] == "cell") or not track or not section:
+            return self.announce("Select a cell to roll again.", force=True)
+        old = self.project.take(track, section)
+        new = old + step
+        if new < 0:
+            return self.announce(f"{track.name}, {section.name} is on its first take.", force=True)
+
+        def heard():
+            r = self.score.result(track, section)
+            return r.error and str(r.error), [(e.beat, e.hold, e.pitch, sorted(e.controls.items())) for e in r.events]
+        before, steps = heard(), len(self.undo_stack)
+        self.checkpoint()
+        self.project.set_take(track, section, new)
+        if heard() == before and step > 0 and not old:   # nothing here is drawn by chance: leave it as it was
+            self.project.set_take(track, section, old)
+            del self.undo_stack[steps:]
+            return self.announce(f"Nothing in {track.name}, {section.name} is left to chance, so every take is the same.", force=True)
+        self.changed()
+        self.announce(f"{track.name}, {section.name}: take {new + 1}." + ("" if new else " The first."), force=True)
 
     def set_cell_code(self, track, section, code):
         self.checkpoint()

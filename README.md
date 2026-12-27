@@ -237,9 +237,10 @@ cloud(density: [0, 12], around: [0, 9], spread: [0, 3], beats: 8, grain: 1/4, lo
 - Any of the three can be a list giving its shape from start to end, evenly spaced: `[2, 8]` rises across the cloud, `[0, 9, 2]` swells and falls back, and longer lists draw any curve you like. So the cloud thickens, climbs or widens as it goes.
 - `beats:` is how long it lasts: one bar unless told.
 - `grain: 1/4` moves every note back onto a grid. Without it the notes fall freely in time.
-- `low:` and `high:` are walls: a pitch beyond one is thrown back inside.
+- `low:` and `high:` are walls: a pitch beyond one is thrown back inside. They can be shapes too, so the walls move: `low: [7, 0], high: [7, 14]` opens from one note into two octaves.
 - `shape:` is `\gauss` (the default), `\uniform` or `\cauchy`.
 - `from: [0, 2, 4]` keeps the cloud to those steps of the scale, in any octave: a cloud of chord notes. `around:` and `spread:` still say which register, and notes nearer the centre are likelier. `weights: [3, 1, 2]` makes some of them commoner than others.
+- `from: from(\pad)` follows another track: the cloud keeps to whichever notes the pad is sounding at that moment, in any octave, and through a silence to the notes last heard. Change the pad's chords and the cloud goes with them. A phrase works the same way, as in `from: chords` with `def chords = steps([[0, 2, 4], [3, 5, 7]], step: 4)`, and is gone round again if the cloud outlasts it.
 - `hold:` and any control of the instrument are read afresh for every note, so each can be drawn: `cloud(density: 8, amp: uniform(0.02, 0.1), pan: gauss(0, 0.4), hold: max(1/8, round(expo(1/2), 1/8)))`. A list is a shape across the cloud, as it is for density: `amp: [0, 0.1]` fades it in and `amp: [0, 0.1, 0]` fades it in and out.
 
 The form can pass a density to a section, so one cell is thin in the verse and thick in the chorus: `Verse(mass: 2) | Chorus(mass: 9)` with `cloud(density: mass)` in the cell.
@@ -259,11 +260,20 @@ It starts on its first state, or on `start:`. A state can be anything: a pitch, 
 a: play(chain([\Verse, \Chorus], [[1, 4], [4, 1]])) | if(n < 8, { jump(a) }, { @ })
 ```
 
+A chain can also learn its table from a tune. `chain(tune)` counts which note follows which in a phrase and goes on in the same manner for as long as it is read: only moves the tune makes, as often as it makes them. `chain(from(\lead))` learns from what another track plays. Chords and rests in the tune are passed over, and its last note leads back to its first.
+
+```text
+def tune = steps([0, 2, 4, 2, 0, 2, 4, 7], step: 1/2)
+note(chain(tune), step: 1/4)
+```
+
 Each `chain` in the code remembers its own place, so the same chain written twice is two chains; put it behind a `def` to read one chain from several cells of a board. Like a walk, it begins again when its cell does.
 
 **Sieves.** `sieve( )` builds a scale from classes `[every, from]`: `scale(sieve([3, 0], [4, 1]), root: C3)` is every third semitone from C together with every fourth from C sharp. The scale repeats where the classes line up again, which need not be an octave: `sieve(5, [7, 2])` repeats every 35 semitones, so each register has different notes. A list can be given its own repeat too: `scale([0, 3, 7, 10], period: 14)`. These are for unfamiliar scales; for music in a key, use the named ones.
 
 `examples/clouds.tesserae` uses these in a key: a rain of notes whose density the form sets for each playing, a melody that is a walk with a drawn rhythm, and a hat whose strokes are counted by `poisson`.
+
+**Roll again.** Chance is only useful if you can try it again. With a cell selected, **R** (Grid > Roll the Cell Again, Ctrl+R) gives that one cell the next take of its chance, and **Shift+R** goes back to the take before. The cell shows which take it is on, every take can be had again, and nothing else in the song changes. When one is right, **Bake the Cell** writes it out as plain notes. A cell that leaves nothing to chance says so and stays as it is. `take( )` in the code still works and combines with it.
 
 Chance repeats exactly, and each cell keeps its own draws when tracks or sections are added or moved. Change the project's seed for another take. The glyphs also work inside `{ }`, as in `if(n == 8, { @ })`.
 
@@ -435,6 +445,7 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 
 | | |
 |---|---|
+| Grid > Roll the Cell Again (Ctrl+R, or R in the arrangement) | The selected cell plays the next take of its chance; Roll Back (Ctrl+Shift+R, or Shift+R) returns to the one before. One undo step each. |
 | Grid > Bake the Cell (Ctrl+B) | The selected cell becomes the notes it plays, as one `play(phrase( ... ))` with each note's beat, pitch and settings. Works on any cell: one that plays its track's rule, one that reads other cells, or one whose chance you want to keep as it fell. Also in a cell's right-click menu. |
 | Grid > Bake the Track's Generated Cells (Ctrl+Shift+B) | Every cell on the selected track that plays the rule, reads other cells or crosses onto other tracks' boards. Cells written by hand are left alone. |
 | Grid > Bake the Form (Ctrl+Alt+B) | The form becomes the sections it played, in a row, with the values each was passed: loops, chance and `count` are played out. |

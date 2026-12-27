@@ -36,6 +36,7 @@ class Project:
     tracks: list = field(default_factory=list)
     sections: list = field(default_factory=list)
     cells: dict = field(default_factory=dict)  # (track id, section id) -> code
+    takes: dict = field(default_factory=dict)  # (track id, section id) -> which take of its chance, where not the first
     next_id: int = 1
 
     # -- construction -----------------------------------------------------
@@ -71,10 +72,12 @@ class Project:
     def remove_track(self, track):
         self.tracks.remove(track)
         self.cells = {k: v for k, v in self.cells.items() if k[0] != track.id}
+        self.takes = {k: v for k, v in self.takes.items() if k[0] != track.id}
 
     def remove_section(self, section):
         self.sections.remove(section)
         self.cells = {k: v for k, v in self.cells.items() if k[1] != section.id}
+        self.takes = {k: v for k, v in self.takes.items() if k[1] != section.id}
 
     def split_section(self, section, bar):
         """Divide a section at a bar line. The cells stay with the first part."""
@@ -93,6 +96,8 @@ class Project:
         for t in self.tracks:
             if (t.id, section.id) in self.cells:
                 self.cells[(t.id, new.id)] = self.cells[(t.id, section.id)]
+            if (t.id, section.id) in self.takes:
+                self.takes[(t.id, new.id)] = self.takes[(t.id, section.id)]
         return new
 
     # -- time --------------------------------------------------------------
@@ -125,10 +130,23 @@ class Project:
         else:
             self.cells.pop((track.id, section.id), None)
 
+    def take(self, track, section):
+        """Which take of its chance a cell plays: 0 is the first."""
+        return self.takes.get((track.id, section.id), 0)
+
+    def set_take(self, track, section, take):
+        if take > 0:
+            self.takes[(track.id, section.id)] = int(take)
+        else:
+            self.takes.pop((track.id, section.id), None)
+
     # -- files -------------------------------------------------------------
     def to_json(self):
         d = asdict(self)
         d["cells"] = [{"track": t, "section": s, "code": c} for (t, s), c in self.cells.items()]
+        takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
+        if takes:               # left out of a project that has none, so older files are written as they were
+            d["takes"] = takes
         d["version"] = VERSION
         return json.dumps(d, indent=2, ensure_ascii=False)
 
@@ -143,7 +161,8 @@ class Project:
         tracks = [Track(**t) for t in d.pop("tracks")]
         sections = [Section(**s) for s in d.pop("sections")]
         cells = {(c["track"], c["section"]): c["code"] for c in d.pop("cells")}
-        return cls(tracks=tracks, sections=sections, cells=cells, **d)
+        takes = {(c["track"], c["section"]): int(c["take"]) for c in d.pop("takes", [])}
+        return cls(tracks=tracks, sections=sections, cells=cells, takes=takes, **d)
 
     def save(self, path):
         Path(path).write_text(self.to_json(), encoding="utf8")

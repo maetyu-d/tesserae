@@ -313,7 +313,7 @@ class Stochastic(unittest.TestCase):
         self.assertTrue(520 < count < 680, count)
         self.assertTrue(59.5 < sum(e.pitch for e in r.events) / count < 60.5)
         self.assertTrue(all(0 <= e.beat < 100 for e in r.events) and r.events == sorted(r.events, key=lambda e: e.beat))
-        self.assertTrue(all(a.beat != b.beat for a, b in zip(r.events, r.events[1:])))      # free time: no two together
+        self.assertTrue(sum(e.beat * 4 != int(e.beat * 4) for e in r.events) > 0.9 * count)   # free time: on no grid you could hear
         self.assertEqual(self.pitches("cloud(density: 0, beats: 2) | note(60)"), [60])      # a silent cloud still takes its time
         r = self.run_cell("cloud(density: 6, around: 60) | note(72, step: 4)", length=8)
         self.assertEqual([(e.pitch, e.beat) for e in r.events if e.pitch == 72], [(72, 4)])   # one bar unless told
@@ -425,7 +425,60 @@ class Stochastic(unittest.TestCase):
                             ("note(chain([60, 62], [[1, 1], [0, 0]]), step: 1)", "nowhere to go from 62"),
                             ("note(chain([60, 62], [[1, 1], [1, 1]], start: 61))", "61 is not one"),
                             ("note(chain([60, 62], [[1, -1], [1, 1]]), step: 1)", "weights are zero or more"),
-                            ("note(chain([60]))", "'weights'"), ("chain = 3 | note(60)", "already means something")):
+                            ("note(chain([60]))", "or a tune to learn from"), ("chain = 3 | note(60)", "already means something")):
+            self.fails(code, words)
+
+    def test_a_clouds_walls_can_move(self):
+        r = self.run_cell("cloud(density: 10, around: 60, spread: 30, low: [60, 48], high: [60, 72], beats: 40)", length=40)
+        self.assertIsNone(r.error, str(r.error))
+        for e in r.events:                              # a wedge opening from one note
+            self.assertTrue(abs(e.pitch - 60) <= round(12 * e.beat / 40) + 0.5, (e.beat, e.pitch))
+        self.assertEqual({e.pitch for e in r.events if e.beat < 1}, {60})
+        late = {e.pitch for e in r.events if e.beat > 36}
+        self.assertTrue(min(late) < 52 and max(late) > 68)
+        rising = self.pitches("cloud(density: 10, around: 0, spread: 0, low: [50, 60, 50], beats: 30)", length=30)
+        self.assertTrue(max(rising) >= 59 and min(rising) >= 50)                            # a floor alone lifts what lies under it
+        self.fails("cloud(low: [0, 9], high: [5, 5])", "at or above its low")
+        self.fails("cloud(low: [])", "one number, or up to 64")
+
+    def test_a_cloud_follows_a_phrase(self):
+        minor = [("setup", "scale(\\minor, root: 48)"), ("track t", "")]
+        code = "def chords = steps([[0, 2, 4], [3, 5, 7]], step: 4)\ncloud(density: 8, around: 7, spread: 5, from: chords, beats: 16)"
+        r = run(minor + [("cell", code)], Context(length=16))
+        self.assertIsNone(r.error, str(r.error))
+        first, second = [e.pitch for e in r.events if e.beat % 8 < 4], [e.pitch for e in r.events if e.beat % 8 >= 4]
+        self.assertEqual(({p % 12 for p in first}, {p % 12 for p in second}), ({0, 3, 7}, {5, 8, 0}))   # C minor, then F minor; round again
+        self.assertTrue(len(set(first)) > 4 and 100 < len(r.events) < 160)                  # in several octaves, at its own density
+        gaps = "def chords = steps([[0, 2, 4], _, [3, 5, 7], _], step: 2, hold: 1)\ncloud(density: 8, around: 7, spread: 5, from: chords, beats: 8)"
+        r = run(minor + [("cell", gaps)], Context(length=8))
+        self.assertEqual({e.pitch % 12 for e in r.events if e.beat < 4}, {0, 3, 7})         # in a silence, the notes last heard
+        other = [("setup", "scale(\\major, root: 60)"), ("track t", "")]                   # the tune is in C; the cloud in its own scale
+        code = "def tune = steps([C4, E4, G4], step: 1)\nscale(\\minor, root: A2) | cloud(density: 9, around: 7, spread: 4, from: tune, beats: 12)"
+        r = run(other + [("cell", code)], Context(length=12))
+        self.assertIsNone(r.error, str(r.error))
+        self.assertTrue(all(e.pitch % 12 == (0, 4, 7)[int(e.beat) % 3] for e in r.events))  # whichever one note sounds then
+        silent = "def none = steps([_, _], step: 2)\ncloud(density: 8, around: 60, spread: 3, from: none, beats: 4)"
+        self.assertTrue(len(set(self.pitches(silent))) > 4)                                 # nothing to follow: it goes where it likes
+        self.fails("def tune = steps([0, 1], step: 1)\ncloud(from: tune, weights: [1, 1])", "goes with a list of steps")
+
+    def test_a_chain_learns_from_a_tune(self):
+        tune = "def tune = steps([60, 62, 64, 62, 60, 62, 64, 67], step: 1/2)\n"
+        line = self.pitches(tune + "note(chain(tune), step: 1/4)", length=100)
+        pairs = set(zip(line, line[1:]))
+        self.assertEqual(pairs, {(60, 62), (62, 64), (64, 62), (62, 60), (64, 67), (67, 60)})   # only what the tune does
+        self.assertEqual(line[0], 60)
+        after = lambda a, b: sum(1 for p in zip(line, line[1:]) if p == (a, b)) / sum(1 for p in line[:-1] if p == a)
+        self.assertTrue(0.52 < after(62, 64) < 0.8 and 0.35 < after(64, 67) < 0.65)          # as often as the tune does it
+        self.assertEqual(self.pitches("def tune = steps([60, 62, 64], step: 1)\nnote(chain(tune), step: 1)", length=7), [60, 62, 64, 60, 62, 64, 60])
+        self.assertEqual(self.pitches(tune + "note(chain(tune, start: 67), step: 1)", length=2), [67, 60])
+        r = run([("setup", "scale(\\minor, root: 48)"), ("cell", "def tune = steps([0, 2, 4], step: 1)\nnote(chain(tune.transpose(12)), step: 1)")],
+                Context(length=4))
+        self.assertEqual([e.pitch for e in r.events], [60, 63, 67, 60])
+        mixed = self.pitches("def tune = steps([60, [62, 65], _, 64], step: 1)\nnote(chain(tune), step: 1)")
+        self.assertEqual(mixed, [60, 64, 60, 64])                                           # chords and rests are passed over
+        for code, words in (("def tune = steps([_, _], step: 1)\nnote(chain(tune))", "a tune with notes in it"),
+                            ("def tune = steps([0, 1], step: 1)\nnote(chain(tune, [[1]]))", "counts its own weights"),
+                            ("note(chain([1, 2]))", "or a tune to learn from")):
             self.fails(code, words)
 
     def test_a_cloud_on_a_lattice_and_under_a_pace(self):
