@@ -586,3 +586,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
 | `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
 | `tests/test_space.py` | Pace, lattice, edges, crossing, the board view, the form map and the top bar |
+
+## Building the Mac app
+
+`./build_mac.sh 0.1.0` makes `dist/tesserae.app` and a zip of it for a release, for the processor of the Mac it runs on. It needs PyInstaller (`python3 -m pip install pyinstaller`). The app holds Python, Qt, the instruments and the examples; it does not hold SuperCollider, which is still needed for sound. It is signed ad hoc and not notarised, so on another Mac its first launch needs right-click → Open.
