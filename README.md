@@ -262,7 +262,9 @@ note(root + lift, step: 1/2)
 ```
 
 - A voice is the same code, cells and sound as its track, with those values passed in just as the form passes them. Where both pass the same name, the voice's value wins, and it can build on the form's: `voice(\high, lift: lift + 2)`. The values take hold from the `voice` line on, so put it above the lines that use them. Chance falls the same way in a voice as in its track, so the voices stay together unless a value sets them apart.
-- Voices sound on their track's channel, so its level, mute, solo and fades cover them. Their notes are drawn in the track's cells, and the track's header lists them after the instrument.
+- Voices sound on their track's channel, so its level, mute, solo and fades cover them.
+- Each voice has a row of its own under its track, marked `↳ high`, showing its notes in each section and outlining any mistake only it makes. The row is read-only: a voice has no code of its own, so clicking it selects the track's code or cell, and the arrow keys step over it. The rows appear and go as `voice` lines are edited.
+- The `▾` at the top right of the track's header (or `V`, or Grid > Fold or Unfold the Track's Voices, Ctrl+Alt+V) folds the voices away: their notes are then drawn inside the track's cells and the header lists them after the instrument. Folding is a view choice and is not saved.
 - A voice has a name of its own: `from(\high)` reads it, and the form's `only: \high` and `mute: \high` pick it out. Naming the track in `only:` or `mute:` covers its voices too.
 - `voice` belongs in a track's code, above any rule. A track can have eight.
 

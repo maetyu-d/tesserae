@@ -577,7 +577,56 @@ class Explorable(unittest.TestCase):
             w.set_access("reader", True)
             self.app.processEvents()
             names = [n[2] for n in tree(w.grid)]
+            # the arp's voice has a row of its own: read-only, and it leads back to the track
+            from tesserae.ui import ROW_H, VOICE_H, HEADER_H, HEADER_W, Z
+            from PySide6.QtCore import QPointF
+            arp, bass, loop = w.project.tracks[0], w.project.tracks[1], w.project.sections[0]
+            self.assertIn("Selected. arp, Loop: 54 notes, from the track's rule", names)
+            self.assertIn("Voice high of arp", names)
+            self.assertIn("high, voice of arp, Loop: 54 notes", names)
+            self.assertIn("Show arp's voices on rows of their own: high", names)
+            self.assertEqual(w.grid.track_y(bass), HEADER_H + ROW_H + VOICE_H)
+            self.assertEqual(w.grid.bottom(), HEADER_H + 6 * ROW_H + VOICE_H)
+            self.assertGreaterEqual(w.grid.minimumHeight(), int(w.grid.bottom() * Z))
+
+            def at(x, y):
+                return w.grid.locate(QPointF(x * Z, y * Z))[:3]
+            voice_y = HEADER_H + ROW_H + VOICE_H / 2
+            self.assertEqual(at(HEADER_W + 20, voice_y), ("cell", arp, loop))      # a click on the voice selects the track's cell
+            self.assertEqual(at(20, voice_y), ("track", arp, None))
+            self.assertEqual(at(20, voice_y + VOICE_H), ("track", bass, None))
+            self.assertEqual(at(HEADER_W - 12, HEADER_H + 12), ("fold", arp, None))
+            self.assertEqual(at(HEADER_W - 12, HEADER_H + ROW_H + VOICE_H + 12), ("track", bass, None))   # no voices, no fold
+            self.assertEqual(at(20, w.grid.bottom() + 10)[0], "add track")
+            w.select(("cell", arp.id, loop.id))
+            w.grid.setFocus()
+            QTest.keyClick(w.grid, Qt.Key_Down)                                  # the keys step over voice rows
+            self.assertEqual(w.selection, ("cell", bass.id, loop.id))
+            self.assertEqual(w.grid.centre().y(), int((w.grid.track_y(bass) + ROW_H / 2) * Z))
+            QTest.keyClick(w.grid, Qt.Key_Up)
+            QTest.keyClick(w.grid, Qt.Key_V)                                     # fold: the voice goes back inside the cells
+            self.assertEqual(w.grid.bottom(), HEADER_H + 6 * ROW_H)
+            names = [n[2] for n in tree(w.grid)]
+            self.assertNotIn("Voice high of arp", names)
             self.assertIn("Selected. arp, Loop: 54 notes, from the track's rule, and 54 from its voice high", names)
+            self.assertIn("inside its cells", w.said)
+            w.grid.grab()
+            w.grid.fold(arp)
+            self.assertEqual(w.grid.bottom(), HEADER_H + 6 * ROW_H + VOICE_H)
+            old = arp.code                                                       # rows follow the code as it is edited
+            arp.code = old.replace("voice(\\high, lift: lift + 2,", "voice(\\high, lift: lift + 2,") + ""
+            w.project.tracks[1].code = "voice(\\sub, lift: -7)\n" + bass.code
+            w.refresh()
+            self.assertEqual(w.grid.bottom(), HEADER_H + 6 * ROW_H + 2 * VOICE_H)
+            self.assertIn("sub, voice of bass, Loop: 11 notes", [n[2] for n in tree(w.grid)])
+            arp.code = old.replace("voice(\\high, lift: lift + 2,", "voice(\\high, lift: 900,")
+            w.refresh()
+            self.assertTrue(any(n.startswith("high, voice of arp, Loop: mistake.") for n in [n[2] for n in tree(w.grid)]))
+            w.grid.grab()
+            arp.code, w.project.tracks[1].code = old, bass.code.replace("voice(\\sub, lift: -7)\n", "")
+            w.refresh()
+            self.assertEqual(w.grid.bottom(), HEADER_H + 6 * ROW_H + VOICE_H)
+            names = [n[2] for n in tree(w.grid)]
             self.assertIn("kick, Break: 0 notes", names)
             self.assertIn("echo, Loop: 54 notes, from the track's rule, reading arp", names)
             w.select(("cell", w.project.tracks[4].id, w.project.sections[1].id))

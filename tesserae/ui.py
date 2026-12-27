@@ -21,6 +21,7 @@ from .model import Project
 from .score import FORM_BARS, Score
 
 HEADER_W, HEADER_H, ROW_H = 184, 62, 106
+VOICE_H = 56            # a voice's row under its track: read-only, so shorter
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LINE_H = 15            # a line of code in an arrangement cell
 SECTION_COLOURS = ["#5b8cff", "#c77dff", "#2ee6a6", "#ffb454", "#ff6b8b", "#a6e22e", "#40d9e6", "#ff9e64"]
@@ -805,6 +806,8 @@ class Grid(QWidget):
         self.main, self.scroll = main, scroll
         self.ppb = 74.0          # pixels per bar
         self.drag = None         # (section, start x, start bars) while resizing
+        self.folded = set()      # ids of tracks whose voices are drawn in the track's own cells, not on rows
+        self.tall = None         # the height last laid out, to notice voices coming and going
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.handles = Handles(self)
@@ -830,9 +833,44 @@ class Grid(QWidget):
             x += w
         return spans
 
+    def layout(self):
+        """Where each row is: ([(track, y, [(voice, y), ...])], the y below the last row)."""
+        y, rows = HEADER_H, []
+        for t in self.project.tracks:
+            top, y = y, y + ROW_H
+            voices = []
+            if t.id not in self.folded:
+                for v in self.main.score.voices(t):
+                    voices.append((v, y))
+                    y += VOICE_H
+            rows.append((t, top, voices))
+        return rows, y
+
+    def track_y(self, track):
+        return next((y for t, y, _ in self.layout()[0] if t is track), HEADER_H)
+
+    def bottom(self):
+        return self.layout()[1]
+
+    def fold(self, track):
+        """Show a track's voices on rows of their own, or back inside its cells."""
+        if not self.main.score.voices(track):
+            return
+        self.folded ^= {track.id}
+        self.resize_to_project()
+        self.main.fit()
+        self.main.announce(f"{track.name}'s voices are " + ("inside its cells" if track.id in self.folded else "on rows of their own"))
+
+    def check_height(self):
+        """Voices come and go as code is edited: keep the rows, and what screen readers reach, in step."""
+        if self.bottom() != self.tall:
+            self.resize_to_project()
+            self.main.fit()
+
     def resize_to_project(self):
         w = HEADER_W + sum(s.bars for s in self.project.sections) * self.ppb + 120
-        h = HEADER_H + len(self.project.tracks) * ROW_H + 70
+        self.tall = self.bottom()
+        h = self.tall + 70
         self.setMinimumSize(int(w * Z), int(h * Z))
         self.update()
         self.sync_access()
@@ -860,8 +898,8 @@ class Grid(QWidget):
                             QRectF(x, oy, w, HEADER_H), spoken(s.code, "Code before each cell in this section"), go("section", s.id)))
         top.append(item(("add section",), "button", "Add a section", QRectF(end + 8, oy, 100, HEADER_H), press=m.add_section))
         rows = [item(("sections",), "group", "Setup and sections", QRectF(0, oy, width, HEADER_H), kids=top)]
-        for i, t in enumerate(proj.tracks):
-            y = HEADER_H + i * ROW_H
+        rows_at, below = self.layout()
+        for i, (t, y, voice_rows) in enumerate(rows_at):
             kids = [item(("track", t.id), "button",
                          mark("track", t.id) + f"Track {t.name}, {i + 1} of {len(proj.tracks)}: sound {t.instrument}"
                          + (", muted" if t.mute else "") + (", solo" if t.solo else ""),
@@ -883,14 +921,30 @@ class Grid(QWidget):
                     gives = (f"mistake. {res.error}" if res.error
                              else f"{len(res.events)} note{'s' if len(res.events) != 1 else ''}, from the track's rule")
                 voices = m.score.voiced(t, s)
-                if voices[2] and not (res is not None and res.error):
+                if voices[2] and not voice_rows and not (res is not None and res.error):
                     gives += f", and {len(voices[0])} from its voice{'s' if len(voices[2]) != 1 else ''} {' and '.join(voices[2])}"
                 if res is not None and res.reads and not res.error:
                     gives += ", reading " + " and ".join("itself last time" if x == "last" else x for x in res.reads)
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
+            names = [v.name for v in m.score.voices(t)]
+            if names:
+                kids.insert(1, item(("fold", t.id), "tick", f"Show {t.name}'s voices on rows of their own: {' and '.join(names)}",
+                                    QRectF(ox + HEADER_W - 26, y + 5, 22, 22), on=t.id not in self.folded,
+                                    press=lambda t=t: self.fold(t)))
             rows.append(item(("row", t.id), "group", f"Track {t.name}", QRectF(0, y, width, ROW_H), kids=kids))
-        rows.append(item(("add track",), "button", "Add a track", QRectF(ox, HEADER_H + len(proj.tracks) * ROW_H, HEADER_W, 36),
+            for v, vy in voice_rows:        # read-only: pressing one goes to the track's code or cell, where it is written
+                kids = [item(("voice", v.id), "button", f"Voice {v.name} of {t.name}. Its code is the track's",
+                             QRectF(ox, vy, HEADER_W, VOICE_H), press=go("track", t.id))]
+                for s, x, w in spans:
+                    res = m.score.result(v, s)
+                    gives = (f"mistake. {res.error}" if res.error else
+                             f"{len(res.events)} note{'s' if len(res.events) != 1 else ''}" if res.events else "silent")
+                    kids.append(item(("voice cell", v.id, s.id), "button", f"{v.name}, voice of {t.name}, {s.name}: {gives}",
+                                     QRectF(x, vy, w, VOICE_H), "Read-only. Pressing this selects the track's cell.",
+                                     go("cell", t.id, s.id)))
+                rows.append(item(("voice row", v.id), "group", f"Voice {v.name} of {t.name}", QRectF(0, vy, width, VOICE_H), kids=kids))
+        rows.append(item(("add track",), "button", "Add a track", QRectF(ox, below, HEADER_W, 36),
                          press=lambda: m.pick_instrument(lambda name: m.add_track(name), self.mapToGlobal(self.centre()))))
         return rows
 
@@ -904,11 +958,13 @@ class Grid(QWidget):
         x, y = pos.x() / Z, pos.y() / Z
         in_left, in_top = x - ox < HEADER_W, y - oy < HEADER_H
         track = section = None
+        own_row, top = False, 0
         if not in_top:
-            i = int((y - HEADER_H) // ROW_H)
-            if 0 <= i < len(self.project.tracks):
-                track = self.project.tracks[i]
-            elif i == len(self.project.tracks) and in_left:
+            rows, below = self.layout()
+            for t, ty, voices in rows:         # a voice's row counts as its track: that is where its code is
+                if ty <= y < ty + ROW_H + len(voices) * VOICE_H:
+                    track, own_row, top = t, y < ty + ROW_H, ty
+            if track is None and below <= y < below + 36 and in_left:
                 return ("add track", None, None, None)
         end = HEADER_W
         if not in_left:
@@ -923,12 +979,13 @@ class Grid(QWidget):
         if in_left and in_top:
             return ("setup", None, None, None)
         if in_left and track:
-            i = self.project.tracks.index(track)
-            lx, ly = x - ox, y - HEADER_H - i * ROW_H
-            if ROW_H - 30 <= ly <= ROW_H - 6 and 12 <= lx < 36:
+            lx, ly = x - ox, y - top
+            if own_row and ROW_H - 30 <= ly <= ROW_H - 6 and 12 <= lx < 36:
                 return ("mute", track, None, None)
-            if ROW_H - 30 <= ly <= ROW_H - 6 and 40 <= lx < 64:
+            if own_row and ROW_H - 30 <= ly <= ROW_H - 6 and 40 <= lx < 64:
                 return ("solo", track, None, None)
+            if own_row and ly < 28 and lx >= HEADER_W - 28 and self.main.score.voices(track):
+                return ("fold", track, None, None)
             return ("track", track, None, None)
         if in_top and section:
             sx = next(a for s, a, w in self.section_spans() if s is section)
@@ -960,18 +1017,38 @@ class Grid(QWidget):
         for part in self.main.score.parts:
             firsts.setdefault(part.section.id, part)
         column = {s.id: (sx, w) for s, sx, w in spans}
-        for ti, track in enumerate(proj.tracks):
-            y = HEADER_H + ti * ROW_H
-            if y + ROW_H < oy or y > oy + view.height():
-                continue
+        rows_at, below = self.layout()
+        for ti, (track, y, voice_rows) in enumerate(rows_at):
             colour = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
             audible = proj.audible(track)
+            for voice, vy in voice_rows:        # a voice's own row: its notes and its mistakes, nothing to edit
+                if vy + VOICE_H < oy or vy > oy + view.height():
+                    continue
+                for s, sx, w in spans:
+                    if sx + w < ox or sx > ox + view.width():
+                        continue
+                    r = QRectF(sx + 1, vy + 1, w - 2, VOICE_H - 2)
+                    res = self.main.score.result(voice, s)
+                    fill = QColor(colour)
+                    fill.setAlpha(30 if audible else 15)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(fill)
+                    p.drawRoundedRect(r, 5, 5)
+                    self.draw_roll(p, r.adjusted(4, 4, -4, -4), res.events, proj.section_beats(s),
+                                   colour.lighter(135) if audible else QColor(DIM))
+                    if res.error:
+                        p.setBrush(Qt.NoBrush)
+                        p.setPen(QPen(QColor(BAD), 1.5))
+                        p.drawRoundedRect(r, 5, 5)
+                        badge(p, r.right() - 16, r.y() + 4)
+            if y + ROW_H < oy or y > oy + view.height():
+                continue
             for s, sx, w in spans:
                 if sx + w < ox or sx > ox + view.width():
                     continue
                 r = QRectF(sx + 1, y + 1, w - 2, ROW_H - 2)
                 res = self.main.score.result(track, s)
-                more = self.main.score.voiced(track, s)[0]          # its voices' notes share the cell
+                more = [] if voice_rows else self.main.score.voiced(track, s)[0]      # folded: its voices' notes share the cell
                 code = proj.cell(track, s)
                 chosen = sel == ("cell", track.id, s.id)
                 fill = QColor(colour)
@@ -1052,7 +1129,7 @@ class Grid(QWidget):
                         badge(p, r.right() - 16, r.y() + 4)
 
         # bar lines over the cells
-        bottom = HEADER_H + len(proj.tracks) * ROW_H
+        bottom = below
         for s, sx, w in spans:
             for b in range(1, s.bars):
                 p.setPen(QPen(QColor(255, 255, 255, 20), 1))
@@ -1146,8 +1223,7 @@ class Grid(QWidget):
 
         # track headers, pinned to the left
         p.fillRect(QRectF(ox, oy + HEADER_H, HEADER_W, view.height()), QColor(BG))
-        for ti, track in enumerate(proj.tracks):
-            y = HEADER_H + ti * ROW_H
+        for ti, (track, y, voice_rows) in enumerate(rows_at):
             r = QRectF(ox + 1, y + 1, HEADER_W - 3, ROW_H - 2)
             chosen = sel[0] == "track" and sel[1] == track.id
             p.setPen(QPen(QColor(ACCENT), 2) if chosen else Qt.NoPen)
@@ -1170,8 +1246,29 @@ class Grid(QWidget):
             p.setPen(QColor(DIM if known else BAD))
             p.drawText(QRectF(ox + 13, y + 28, HEADER_W - 22, 16), Qt.AlignLeft | Qt.AlignVCenter,
                        p.fontMetrics().elidedText(
-                           track.instrument + "".join(" + " + v.name for v in self.main.score.voices(track)),
+                           track.instrument + ("" if voice_rows else
+                                               "".join(" + " + v.name for v in self.main.score.voices(track))),
                            Qt.ElideRight, HEADER_W - 24))
+            if self.main.score.voices(track):       # fold or unfold its voices
+                p.setPen(QColor(TEXT))
+                p.setFont(bold)
+                p.drawText(QRectF(ox + HEADER_W - 26, y + 5, 20, 22), Qt.AlignCenter, "▾" if voice_rows else "▸")
+                p.setFont(small)
+            for voice, vy in voice_rows:
+                vr = QRectF(ox + 1, vy + 1, HEADER_W - 3, VOICE_H - 2)
+                wash = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
+                wash.setAlpha(22)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(PANEL))
+                p.drawRoundedRect(vr, 5, 5)
+                p.setBrush(wash)
+                p.drawRoundedRect(vr, 5, 5)
+                p.setPen(QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)]).lighter(125))
+                p.drawText(QRectF(ox + 22, vy + 6, HEADER_W - 32, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText("↳ " + voice.name, Qt.ElideRight, HEADER_W - 34))
+                p.setPen(QColor(DIM))
+                p.drawText(QRectF(ox + 22, vy + 27, HEADER_W - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(f"voice of {track.name}", Qt.ElideRight, HEADER_W - 34))
             p.save()
             p.setClipRect(r.adjusted(0, 0, -4, 0))
             self.draw_code(p, ox + 13, y + 60, track.code, code_font, char_w)
@@ -1192,7 +1289,7 @@ class Grid(QWidget):
             p.drawRoundedRect(QRectF(g.x(), g.y(), g.width() * min(track.gain, 1.5) / 1.5, 5), 2, 2)
         p.setPen(QColor(DIM))
         p.setFont(small)
-        p.drawText(QRectF(ox + 13, HEADER_H + len(proj.tracks) * ROW_H, HEADER_W, 36), Qt.AlignVCenter, "+ track")
+        p.drawText(QRectF(ox + 13, below, HEADER_W, 36), Qt.AlignVCenter, "+ track")
 
         # the corner: project setup
         p.fillRect(QRectF(ox, oy, HEADER_W, HEADER_H), QColor(BG))
@@ -1266,7 +1363,7 @@ class Grid(QWidget):
         spans = self.section_spans()
         ox, oy = self.offsets()
         x = spans[si][1] + spans[si][2] / 2 if si >= 0 else ox + HEADER_W / 2
-        y = HEADER_H + ti * ROW_H + ROW_H / 2 if ti >= 0 else oy + HEADER_H / 2
+        y = self.track_y(self.project.tracks[ti]) + ROW_H / 2 if ti >= 0 else oy + HEADER_H / 2
         return QPoint(int(x * Z), int(y * Z))
 
     def keyPressEvent(self, e):
@@ -1288,6 +1385,8 @@ class Grid(QWidget):
             m.toggle_flag("mute")
         elif k == Qt.Key_S:
             m.toggle_flag("solo")
+        elif k == Qt.Key_V and m.sel_track():
+            self.fold(m.sel_track())
         elif k == Qt.Key_F:
             m.select(("form",))
         elif k == Qt.Key_Menu or (k == Qt.Key_F10 and e.modifiers() & Qt.ShiftModifier):
@@ -1321,7 +1420,7 @@ class Grid(QWidget):
         kind, track, section, extra = self.locate(e.position())
         m = self.main
         if e.button() == Qt.RightButton:
-            return self.menu(kind, track, section, extra, e.globalPosition().toPoint())
+            return self.menu("track" if kind == "fold" else kind, track, section, extra, e.globalPosition().toPoint())
         if kind == "edge":
             m.checkpoint()
             self.drag = (section, e.position().x(), section.bars)
@@ -1329,6 +1428,8 @@ class Grid(QWidget):
             m.checkpoint()
             setattr(track, kind, not getattr(track, kind))
             m.changed()
+        elif kind == "fold":
+            self.fold(track)
         elif kind == "add track":
             m.pick_instrument(lambda name: m.add_track(name), e.globalPosition().toPoint())
         elif kind == "add section":
@@ -1977,6 +2078,7 @@ class Main(QMainWindow):
         m.addSeparator()
         act(m, "Mute or Unmute the Track", lambda: self.toggle_flag("mute"), "Ctrl+Alt+M")
         act(m, "Solo or Unsolo the Track", lambda: self.toggle_flag("solo"), "Ctrl+Alt+S")
+        act(m, "Fold or Unfold the Track's Voices", lambda: self.sel_track() and self.grid.fold(self.sel_track()), "Ctrl+Alt+V")
         m.addSeparator()
         act(m, "Bake the Cell", lambda: self.bake("cell"), "Ctrl+B")
         act(m, "Bake the Track's Generated Cells", lambda: self.bake("track"), "Ctrl+Shift+B")
@@ -1991,7 +2093,7 @@ class Main(QMainWindow):
         # names for screen readers: the painted panes describe themselves, and say what the keys do
         for widget, name, about in (
                 (self.grid, "Arrangement", "Tracks down, sections across. Arrow keys move between cells and their headers. "
-                                           "Return edits the code, Space plays, M mutes and S solos the track, F opens the form. "
+                                           "Return edits the code, Space plays, M mutes and S solos the track, V folds its voices, F opens the form. "
                                            "Each row is a group holding its header and cells; pressing one selects it."),
                 (self.cells, "Cell grid", "The selected cell's own grid. Arrow keys move, Return edits a cell, Delete clears it. "
                              "Each row is a group of cells; pressing one puts the cursor on it."),
@@ -2210,7 +2312,7 @@ class Main(QMainWindow):
             self.fitted = True
         total = sum(self.split.sizes())
         if self.fitted and total:
-            need = HEADER_H + len(self.project.tracks) * ROW_H + 58 + (self.ribbon.height() if self.ribbon.isVisible() else 0)
+            need = self.grid.bottom() + 58 + (self.ribbon.height() if self.ribbon.isVisible() else 0)
             top = max(150, min(need, int(total * 0.62)))
             self.split.setSizes([top, total - top])
 
@@ -2348,6 +2450,7 @@ class Main(QMainWindow):
         self.refresh()
 
     def refresh(self):
+        self.grid.check_height()
         k, t, s = self.selection[0], self.sel_track(), self.sel_section()
         text, colour = "", DIM
         if k == "cell" and t and s:
