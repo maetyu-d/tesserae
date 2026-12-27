@@ -597,6 +597,16 @@ class Stochastic(unittest.TestCase):
         r = self.run_cell("note(0, step: 1, glide: 1) | note(0, step: 1)", pitched=False, length=2)
         self.assertEqual([e.glide for e in r.events], [None, None])
         self.fails("note(0, glide: \\a)", "glide needs a number")
+        r = self.run_cell("scale(\\midi) | note(60, step: 1) | fork(\\down) | note(67, step: 1, glide: 1/2) | stop()\n"
+                          ". | . | note(72, step: 1, glide: 1/2) | stop()", length=4)
+        self.assertEqual(sorted((e.pitch, e.glide) for e in r.events if e.glide), [(67, (60, 0.5)), (72, (60, 0.5))])  # a fork remembers
+        tune = "def tune = phrase([0, 0], [1, 1], [2, 0], [3, 2], beats: 4)\n"
+        two = ("scale(ratios([1, 5/4, 3/2])) | k = chain(tune, learn: \\pitch) | note(k, step: 1) "
+               "| scale(ratios([1, 9/8, 4/3])) | j = chain(tune, learn: \\pitch) | note(j, step: 1)")
+        r = self.run_cell(tune + two, length=16)
+        self.assertIsNone(r.error, str(r.error))
+        for e in r.events:                                          # each chain keeps to the scale it learnt in
+            self.assertIn(round(e.pitch % 12, 2), (0, 3.86, 7.02) if e.beat % 2 == 0 else (0, 2.04, 4.98))
         r = self.run_cell("tempo(tempo * 2) | scale(\\midi) | note(60, step: 1) | note(67, step: 1, glide: 1/2) | stop()")
         self.assertEqual([(e.beat, e.hold, e.glide) for e in r.events][1][0::2], (0.5, (60, 0.25)))    # at the track's own tempo
         from tesserae import audio, instruments, lang

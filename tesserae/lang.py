@@ -1217,6 +1217,7 @@ class Machine:
         self.home = (self.grid, self.width, self.height, self.places, self.defs)
         self.away = {}          # other tracks' boards, read when a playhead first crosses to them
         self.tables = {}        # what chains have learnt from tunes, by the tune
+        self.scales = {}        # the scales with a period of their own that the cell has set
         self.handed = {}        # in the form: what each section hands to whichever is played after it
         self.out = Result()
         self.work = self.depth = 0
@@ -2168,13 +2169,11 @@ class Machine:
         elif isinstance(name, Tuning):
             if "period" in got:
                 raise Problem("a scale made by harmonics, ratios or equal has its own period; leave period: out")
-            steps = Steps(name)
-            steps.period = period
+            steps = self.steps(name, period)
         elif isinstance(name, list):
             steps = tuple(whole(s, "a scale") for s in flat(name))
             if period != 12:
-                steps = Steps(steps)
-                steps.period = period
+                steps = self.steps(steps, period)
         elif isinstance(name, Symbol) and name in SCALES:
             steps = SCALES[name]
         else:
@@ -2182,6 +2181,19 @@ class Machine:
         h.scale = (steps, root)
         return
         yield
+
+    def steps(self, steps, period):
+        """A scale with a period of its own. The same scale is always the same object, kept for as long as the cell runs:
+        what a chain has learnt is filed under it."""
+        key = (tuple(steps), period)
+        if key not in self.scales:
+            if len(self.scales) >= 256:
+                self.scales.clear()
+                self.tables.clear()
+            made = Steps(steps)
+            made.period = period
+            self.scales[key] = made
+        return self.scales[key]
 
     def was(self, h):
         """In the form: the section this playhead played last, as a name, or \\none before its first."""
@@ -2386,6 +2398,7 @@ class Machine:
         child.board, child.known, child.reaction = h.board, set(h.known), h.reaction
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
+        child.voiced = h.voiced
         child.drawn = set(h.drawn)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
