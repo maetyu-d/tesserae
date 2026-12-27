@@ -1,0 +1,148 @@
+{
+  "tempo": 108,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Wander: the form chooses each next section by weighted chance, leaning on where it has just been.\nscale(\\minor, root: D3)\n",
+  "form": "// One row of weights for each section the song may have just left: Still, Rise, Peak.\n// Still mostly rises; Rise goes either way; Peak mostly falls back. It opens on Still, and after twelve sections closes on one bar of it.\nw = [[1, 5, 0], [2, 1, 4], [4, 2, 1]] | Still | a: play(choose([\\Still, \\Rise, \\Peak], weights: w[(was == \\Rise) + 2 * (was == \\Peak)])) | if(n < 12, { jump(a) }, { > }) | Still(bars: 1) | @\n",
+  "tracks": [
+    {
+      "id": 5,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "set(amp: 0.3)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "// busier each time a section comes back\nset(amp: 0.06)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "pad",
+      "instrument": "apadMH",
+      "code": "// the harmony everything else follows: D minor at rest, B flat and C rising, D minor and B flat at the peak\nset(amp: 0.05)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// roots and fifths of the pad's chords. modRatio: 2 keeps the FM in tune with the note\nscale(\\minor, root: D2)\nset(amp: 0.2, modRatio: 2, modIndex: 90)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "lead",
+      "instrument": "FMRhodes1",
+      "code": "// an electric piano. Each section has a tune of its own over the pad's chords, with passing notes between the chord notes,\n// and something in it changes each time the section comes back\nset(amp: 0.4, hold: 1/2)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Still",
+      "bars": 2,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Rise",
+      "bars": 2,
+      "code": ""
+    },
+    {
+      "id": 4,
+      "name": "Peak",
+      "bars": 2,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 5,
+      "section": 1,
+      "code": "note(step: 2)\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "note(step: 1)\n"
+    },
+    {
+      "track": 5,
+      "section": 4,
+      "code": "note(step: 1) | note(step: 1) | note(step: 1) | note(step: 1/2) | note(step: 1/2)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "note(step: 1/2, chance: 55 + 10 * min(visit, 4))\n"
+    },
+    {
+      "track": 6,
+      "section": 4,
+      "code": "note(step: 1/4, chance: 70)\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "chord(0, voices: 3, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "chord(5, voices: 3, step: 4, hold: 4) | chord(6, voices: 3, step: 4, hold: 4)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "chord(0, voices: 4, step: 4, hold: 4) | chord(5, voices: 4, step: 4, hold: 4)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "note(0, step: 4, hold: 3) | note(seq(visit, 0, 4, 0, 7), step: 4, hold: 3)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "play(steps([-2, _, -2, 2, _, -2, _, 2], step: 1/2)) | play(steps([-1, _, -1, 3, _, -1, _, 3], step: 1/2))\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "play(steps([0, 0, 7, 0, 4, 0, 7, 4], step: 1/2)) | play(steps([-2, -2, 5, -2, 2, -2, 5, 2], step: 1/2))\n"
+    },
+    {
+      "track": 9,
+      "section": 1,
+      "code": "// a slow falling line; its last note is different each visit\nnote(11, step: 3, hold: 3) | note(12, step: 1/2) | note(11, step: 1/2) | note(9, step: 2, hold: 2) | note(8, step: 1, hold: 1) | note(seq(visit, 7, 11, 9, 4), step: 1, hold: 1)\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "// climbing off the beat, over B flat and then C; the second bar may stray a step\nplay(steps([_, 9, 10, 12, _, 11, 9, _], step: 1/2)) | play(steps([_, 10, 11, 13, _, 12, 10, 8], step: 1/2).wander(1, 25))\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "// running sixteenths; the second bar starts a beat later each visit\nset(hold: 1/4) | play(steps([14, _, 11, 12, 14, _, 16, 14, 12, 11, 9, _, 11, 12, 11, 9], step: 1/4)) | play(steps([12, _, 9, 10, 12, _, 14, 12, 10, 9, 7, _, 9, 10, 12, 14], step: 1/4).rotate(4 * visit))\n"
+    }
+  ],
+  "next_id": 10,
+  "version": 2
+}

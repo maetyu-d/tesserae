@@ -36,7 +36,7 @@
       "id": 7,
       "name": "ground",
       "instrument": "fmBass",
-      "code": "// One line, changed by chance: a few pitches wander in Scatter, and Gather deals them out again.\nscale([0, 2, 3, 7, 9], root: A1)\nset(amp: 0.22)\ntake(visit)\ndef line = steps([0, _, 2, 0, _, 3, _, 1], step: 1/2)\n",
+      "code": "// One line, changed by chance: a few pitches wander in Scatter, and Gather deals them out again.\nscale([0, 2, 3, 7, 9], root: A2)\n// modRatio: 2 keeps the FM in tune with the note\nset(amp: 0.2, modRatio: 2, modIndex: 90)\ntake(visit)\ndef line = steps([0, _, 2, 0, _, 3, _, 1], step: 1/2)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false

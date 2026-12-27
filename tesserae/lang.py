@@ -712,7 +712,7 @@ INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn",
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
 FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
-VALUES = {"met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
+VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
 RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "from", "last", "count"}
@@ -1462,6 +1462,12 @@ class Machine:
         return
         yield
 
+    def was(self, h):
+        """In the form: the section this playhead played last, as a name, or \\none before its first."""
+        if self.ctx.sections is None:
+            raise Problem("was is the section the form played last, so it belongs in the form")
+        return Symbol(self.out.plays[h.played][1] if h.played is not None else "none")
+
     def do_section(self, h, env, name, args, named):
         """In the form: play a section from here, for its length or for `bars`."""
         got, passed = self.take(h, env, args, named, ["bars", "only", "mute", "transpose"])
@@ -1702,6 +1708,18 @@ class Machine:
 
     # -- phrases ----------------------------------------------------------------------
     def do_play(self, h, env, args, named):
+        if self.ctx.sections is not None:       # in the form: the section a value names, so that it can be chosen
+            if not args:
+                raise Problem("play needs a section's name, as in play(\\Verse)")
+            name = self.value(args[0], h, env)
+            if isinstance(name, Symbol) and str(name) not in self.ctx.sections:
+                raise Problem(f"there is no section called {name}; there " + (
+                    "are " + ", ".join(self.ctx.sections) if self.ctx.sections else "are none yet"))
+            if not isinstance(name, Symbol):
+                raise Problem(f"play needs a section's name with a backslash, as in play(\\{next(iter(self.ctx.sections), 'Verse')}), "
+                              f"not {describe(name)}")
+            yield from self.do_section(h, env, str(name), args[1:], named)
+            return
         got, extra = self.take(h, env, args, named, ["phrase", "beats", "chance"], 1)
         phrase, odds = got["phrase"], number(got["chance"], "chance") if "chance" in got else None
         if not isinstance(phrase, Phrase):
@@ -1984,7 +2002,7 @@ class Machine:
     # The values the language gives by name: each from (the machine, the playhead, the context).
     GIVEN = {"t": lambda m, h, c: math.floor(h.time * 4), "beat": lambda m, h, c: h.time, "sectionBeat": lambda m, h, c: h.time,
              "n": lambda m, h, c: h.notes, "x": lambda m, h, c: h.x, "y": lambda m, h, c: h.y,
-             "tone": lambda m, h, c: m.tone(h), "met": lambda m, h, c: m.company(h),
+             "tone": lambda m, h, c: m.tone(h), "met": lambda m, h, c: m.company(h), "was": lambda m, h, c: m.was(h),
              "bar": lambda m, h, c: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda m, h, c: c.beats_per_bar,
              "section": lambda m, h, c: c.section, "track": lambda m, h, c: c.track, "tempo": lambda m, h, c: m.tempo_now,
              "visit": lambda m, h, c: c.visit, "sectionLength": lambda m, h, c: m.length,

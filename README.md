@@ -233,6 +233,19 @@ Intro | again: Verse | Verse(bars: 2, only: [\kick, \hat]) | Verse(transpose: 5)
 | `@` | Stop this playhead. The song ends when every playhead has stopped. A form that never stops is played for 256 bars. |
 | `fork(\down)`, `head 0 1` | More than one playhead: their sections sound together. |
 | `n` | How many sections this playhead has played, for `if` and `branch`; `chance(50)` and `choose` work too and repeat with the project's chance seed. |
+| `play(\Verse)`, `play(choose([\Verse, \Chorus], weights: [3, 1]))` | Play the section a value names, so it can be chosen or worked out. It takes what `Verse( )` takes: `play(\Verse, bars: 2, only: \kick)`. |
+| `was` | The section this playhead played last, as a name (`\none` before its first), for weights that depend on where the song has just been. |
+
+Weighted movement uses `choose` with weights. Inside a board, `turn(choose([\right, \down], weights: [3, 1]))` turns right three times in four, and `jump(choose([a, b], weights: [1, 3]))` goes to one of two named places. In the form, a table of weights with `was` gives a song that wanders with tendencies:
+
+```text
+// after Verse, mostly Chorus; after Chorus, mostly Verse; eight sections, then stop
+w = [[1, 4], [4, 1]] | a: play(choose([\Verse, \Chorus], weights: w[was == \Chorus])) | if(n < 8, { jump(a) }, { @ })
+```
+
+`w[was == \Chorus]` picks the table's second row after a Chorus and its first otherwise. The song is the same every time until the project's chance seed changes, and **Bake the Form** writes the order out as plain code.
+
+`examples/wander.tesserae` is a whole song made this way, with three sections and a row of weights for each: `w[(was == \Rise) + 2 * (was == \Peak)]` picks the row, since a comparison counts as 1 or 0.
 
 In a cell, `visit` is how many times the form has played that section before, so a cell can change each time round: `note(seq(visit, 0, 3, 5))`.
 

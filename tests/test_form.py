@@ -38,6 +38,32 @@ class Form(unittest.TestCase):
         self.assertEqual([(part.section.name, float(part.start)) for part in score.parts], [("A", 0), ("B", 4)])
         self.assertEqual((score.length, heard(score)), (12, "l60@0 d36@0 l62@4 d38@4 l62@8 d38@8"))
 
+    def test_a_section_can_be_chosen_by_value(self):
+        p, score = song("play(\\B) | play(\\A, bars: 2, transpose: 12) | @")
+        self.assertEqual([(q.section.name, float(q.start), float(q.beats)) for q in score.parts], [("B", 0, 8), ("A", 8, 8)])
+        self.assertEqual(score.parts[1].transpose, 12)
+        p, score = song("play(choose([\\A, \\B], weights: [1, 0])) | if(n >= 3, { @ })")
+        self.assertEqual([q.section.name for q in score.parts], ["A", "A", "A"])
+        for form, words in (("play(\\C) | @", "no section called C; there are A, B"), ("play(3) | @", "with a backslash"),
+                            ("play() | @", "needs a section's name")):
+            self.assertIn(words, str(song(form)[1].form_result.error), form)
+
+    def test_weights_can_depend_on_the_section_before(self):
+        # after A always B, after B always A; the first is A because nothing was played yet
+        table = "w = [[0, 1], [1, 0]] | a: play(choose([\\A, \\B], weights: w[was == \\B])) | if(n < 6, { jump(a) }, { @ })"
+        self.assertEqual("".join(q.section.name for q in song(table.replace("[[0, 1], [1, 0]]", "[[1, 0], [1, 0]]"))[1].parts), "AAAAAA")
+        p, score = song(table.replace("w[was == \\B]", "w[was != \\A]"))
+        self.assertEqual("".join(q.section.name for q in score.parts), "ABABAB")        # nothing played yet is not A, so the second row comes first
+        p, score = song("if(was == \\none, { A }, { B }) | if(n > 2, { @ })")
+        self.assertEqual("".join(q.section.name for q in score.parts), "ABB")
+        leaning = "w = [[1, 4], [4, 1]] | a: play(choose([\\A, \\B], weights: w[was == \\B])) | if(n < 40, { jump(a) }, { @ })"
+        names = "".join(q.section.name for q in song(leaning)[1].parts)
+        changes = sum(a != b for a, b in zip(names, names[1:]))
+        self.assertTrue(len(names) == 40 and 22 <= changes <= 38, (names, changes))     # mostly the other one next
+        self.assertEqual(names, "".join(q.section.name for q in song(leaning)[1].parts))    # and the same every time
+        p.set_cell(p.tracks[0], p.sections[0], "note(60 + (was == \\A))")
+        self.assertIn("belongs in the form", str(score.result(p.tracks[0], p.sections[0]).error))
+
     def test_order_repeats_and_visits(self):
         p, score = song("B | A | B | @")
         self.assertEqual([(part.section.name, float(part.start), part.visit) for part in score.parts],
@@ -91,6 +117,26 @@ class Form(unittest.TestCase):
         p.set_cell(p.tracks[0], p.sections[1], "gain(-12) | note(62, step: 4)")
         self.assertEqual(score.trims(p.tracks[0]), [(4.0, 4.0, 0.0, -12.0), (8.0, 8.0, -12.0, -12.0)])
         self.assertEqual(score.trim_state(p.tracks[0], 13), (-12.0, -12.0, 0.0))
+
+
+class Wander(unittest.TestCase):
+    """The example whose form chooses its next section by weighted chance."""
+    def setUp(self):
+        self.p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "wander.tesserae"))
+        self.score = Score(self.p, LIBRARY)
+
+    def test_it_wanders_and_ends(self):
+        self.assertIsNone(self.score.form_result.error)
+        names = [q.section.name for q in self.score.parts]
+        self.assertEqual((len(names), names[0], names[-1], float(self.score.parts[-1].beats)), (13, "Still", "Still", 4))
+        self.assertEqual(set(names), {"Still", "Rise", "Peak"})
+        for before, after in zip(names, names[1:-1]):
+            self.assertFalse(before == "Still" and after == "Peak", names)      # that weight is 0
+        self.assertEqual(names, [q.section.name for q in Score(self.p, LIBRARY).parts])
+        for q in self.score.parts:
+            for t in self.p.tracks:
+                r = self.score.result(t, q.section, q)
+                self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
 
 
 if __name__ == "__main__":

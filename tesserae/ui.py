@@ -131,6 +131,8 @@ fixed notes; <code>D3 + 7</code> is seven semitones up. <code>chord(0, voices: 4
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
 <p><code>Verse(bars: 2, only: [\\kick, \\hat], mute: \\arp, transpose: 5)</code> · <code>n</code> sections played so far ·
 two playheads layer their sections · <code>@</code> ends the song.</p>
+<p><code>play(choose([\\Verse, \\Chorus], weights: [3, 1]))</code> plays the section a value names ·
+<code>was</code> is the section played last, as in <code>weights: w[was == \\Chorus]</code>.</p>
 <p>In a cell, <code>visit</code> counts the times the form has played that section before.</p>
 <p><code>play(from(\\bass).transpose(12))</code> what the bass plays in this section · <code>play(last.rotate(1))</code> what this cell played the time before</p>
 <p>In a track's code, <code>voice(\\high, lift: 7)</code> plays the whole track again with those values.
@@ -1941,6 +1943,8 @@ class Ribbon(QWidget):
     overlap, wider where the tempo is slower, with the tempo drawn underneath."""
     LANE, CHIP, TEMPO, LABEL = 24, 60, 28, 50
     SECTION = re.compile(r"(?:[A-Za-z_]\w*\s*:\s*)?([A-Za-z_]\w*)")
+    PLAYED = re.compile(r"\s*(?:\w+\s*:\s*)?play\(\s*\\(\w+)")
+    DECIDES = re.compile(r"\s*(?:\w+\s*:\s*)?(?:if|branch|play)\b")
 
     def __init__(self, main):
         super().__init__()
@@ -2124,7 +2128,7 @@ class Ribbon(QWidget):
         for y, row in enumerate(self.board):
             for x, text in enumerate(row):
                 t = QRectF(x0 + x * tw, y0 + y * th, tw - 1.5, th - 1.5)
-                word = self.SECTION.match(text)
+                word = self.PLAYED.match(text) or self.SECTION.match(text)     # play(\\Verse) is Verse; play(choose(…)) decides
                 section = names.get(word.group(1)) if word else None
                 on = (x, y) in lit
                 fill = self.colour(section) if section else QColor(10, 11, 15, 110)
@@ -2148,7 +2152,7 @@ class Ribbon(QWidget):
                     p.drawEllipse(t.center(), 1.0, 1.0)
                 elif th >= 9 and tw >= 9:       # anything else: its glyph, or a mark for a cell that decides or sets
                     p.setPen(ink)
-                    mark = text if text in lang.GLYPHS or text in lang.TURNS else "?" if text.startswith(("if", "branch")) \
+                    mark = text if text in lang.GLYPHS or text in lang.TURNS else "?" if self.DECIDES.match(text) \
                         else "↷" if text.startswith("jump") else "⑂" if text.startswith("fork") else "="
                     p.drawText(t, Qt.AlignCenter, mark)
         for i, (x, y, d) in enumerate(self.starts):
