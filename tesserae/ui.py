@@ -65,9 +65,21 @@ def apply_look(theme, palette):
 
 
 def app_settings():
-    """The saved choices. TESSERA_SETTINGS names a file to use instead, which keeps tests off the real ones."""
-    path = os.environ.get("TESSERA_SETTINGS")
-    return QSettings(path, QSettings.IniFormat) if path else QSettings("tessera", "tessera")
+    """The saved choices. TESSERAE_SETTINGS names a file to use instead, which keeps tests off the real ones."""
+    path = os.environ.get("TESSERAE_SETTINGS")
+    if path:
+        return QSettings(path, QSettings.IniFormat)
+    return carry_over(QSettings("tessera", "tessera"), QSettings("tesserae", "tesserae"))
+
+
+def carry_over(old, new):
+    """Bring choices saved under the app's earlier name across, once."""
+    if not new.value("carried over", False, type=bool):
+        for key in ("cells", "reference", *(k for k in old.allKeys() if k.startswith("access/"))):
+            if old.contains(key) and not new.contains(key):
+                new.setValue(key, old.value(key))
+        new.setValue("carried over", True)
+    return new
 
 REFERENCE = """
 <style>code{color:#ffd9a0} h4{margin:10px 0 2px 0;color:#8b8e99} p{margin:2px 0}</style>
@@ -1870,7 +1882,7 @@ class Main(QMainWindow):
         act(m, "New", self.new, QKeySequence.New)
         act(m, "Open…", self.open_dialog, QKeySequence.Open)
         ex = m.addMenu("Examples")
-        for p in sorted(EXAMPLES.glob("*.tessera")):
+        for p in sorted(EXAMPLES.glob("*.tesserae")):
             act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
         m.addSeparator()
         act(m, "Save", self.save, QKeySequence.Save)
@@ -1972,7 +1984,7 @@ class Main(QMainWindow):
         tp.setPen(QPen(QColor("#101116"), side * 0.36, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         tp.drawPolyline([QPointF(side * 0.44, side * 1.04), QPointF(side * 0.84, side * 1.44), QPointF(side * 1.56, side * 0.56)])
         tp.end()
-        path = os.path.join(tempfile.gettempdir(), f"tessera-tick-{os.getpid()}.png")
+        path = os.path.join(tempfile.gettempdir(), f"tesserae-tick-{os.getpid()}.png")
         tick.save(path)
         app.setStyleSheet(
             f"QCheckBox::indicator {{ width:{side}px; height:{side}px; border:{max(1, round(1.5 * Z))}px solid {DIM}; "
@@ -2347,7 +2359,7 @@ class Main(QMainWindow):
         self.ribbon.arrange()
         self.sync_access()
         name = Path(self.path).stem if self.path else "Untitled"
-        self.setWindowTitle(f"{name}{' •' if self.project.to_json() != self.saved else ''} — tessera")
+        self.setWindowTitle(f"{name}{' •' if self.project.to_json() != self.saved else ''} — tesserae")
         self.grid.update()
 
     def code_typed(self):
@@ -2589,7 +2601,7 @@ class Main(QMainWindow):
     def confirm_discard(self):
         if self.project.to_json() == self.saved:
             return True
-        return QMessageBox.question(self, "tessera", "Discard the changes to this project?",
+        return QMessageBox.question(self, "tesserae", "Discard the changes to this project?",
                                     QMessageBox.Discard | QMessageBox.Cancel) == QMessageBox.Discard
 
     def adopt(self, project, path):
@@ -2611,7 +2623,7 @@ class Main(QMainWindow):
 
     def open_dialog(self):
         if self.confirm_discard():
-            path, _ = QFileDialog.getOpenFileName(self, "Open", "", "tessera projects (*.tessera)")
+            path, _ = QFileDialog.getOpenFileName(self, "Open", "", "tesserae projects (*.tesserae *.tessera)")
             if path:
                 self.open(path, ask=False)
 
@@ -2632,9 +2644,9 @@ class Main(QMainWindow):
         self.refresh()
 
     def save_as(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save As", self.path or "untitled.tessera", "tessera projects (*.tessera)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save As", self.path or "untitled.tesserae", "tesserae projects (*.tesserae)")
         if path:
-            self.path = path if path.endswith(".tessera") else path + ".tessera"
+            self.path = path if path.endswith((".tesserae", ".tessera")) else path + ".tesserae"
             self.save()
 
     def export(self):
@@ -2658,7 +2670,7 @@ class Main(QMainWindow):
             if self.server:
                 self.server.close()
             try:                           # the tick-box image made for this run
-                os.remove(os.path.join(tempfile.gettempdir(), f"tessera-tick-{os.getpid()}.png"))
+                os.remove(os.path.join(tempfile.gettempdir(), f"tesserae-tick-{os.getpid()}.png"))
             except OSError:
                 pass
             e.accept()
@@ -2748,7 +2760,7 @@ def dark(app):
 
 def launch(path=None):
     app = QApplication(sys.argv[:1])
-    app.setApplicationName("tessera")
+    app.setApplicationName("tesserae")
     dark(app)
     window = Main(path)
     window.show()

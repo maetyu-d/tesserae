@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tessera.lang import Context, layout, run, tidy, with_heads, with_rows  # noqa: E402
+from tesserae.lang import Context, layout, run, tidy, with_heads, with_rows  # noqa: E402
 
 
 MIDI = "scale(\\midi)"     # most tests write piano-key numbers

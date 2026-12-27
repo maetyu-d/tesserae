@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def main():
-    p = argparse.ArgumentParser(prog="tessera", description="A grid of code cells that plays through scsynth.")
+    p = argparse.ArgumentParser(prog="tesserae", description="A grid of code cells that plays through scsynth.")
     p.add_argument("project", nargs="?", type=Path)
     p.add_argument("--render", type=Path, metavar="WAV", help="write the project to a WAV file and exit")
     a = p.parse_args()

@@ -137,9 +137,9 @@ class Project:
         d = json.loads(text)
         version = d.pop("version", None)
         if version == 1:
-            raise ValueError("its cells are written in the earlier Python-style language, which tessera no longer runs")
+            raise ValueError("its cells are written in the earlier Python-style language, which tesserae no longer runs")
         if version != VERSION:
-            raise ValueError("not a tessera project this version can read")
+            raise ValueError("not a tesserae project this version can read")
         tracks = [Track(**t) for t in d.pop("tracks")]
         sections = [Section(**s) for s in d.pop("sections")]
         cells = {(c["track"], c["section"]): c["code"] for c in d.pop("cells")}

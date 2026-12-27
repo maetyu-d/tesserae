@@ -8,9 +8,9 @@ import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tessera import audio, instruments  # noqa: E402
-from tessera.model import Project  # noqa: E402
-from tessera.score import Score  # noqa: E402
+from tesserae import audio, instruments  # noqa: E402
+from tesserae.model import Project  # noqa: E402
+from tesserae.score import Score  # noqa: E402
 
 try:
     audio.scsynth_binary()

@@ -7,20 +7,20 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("TESSERA_SETTINGS", os.path.join(tempfile.mkdtemp(), "tessera.ini"))   # not the real ones
+os.environ.setdefault("TESSERAE_SETTINGS", os.path.join(tempfile.mkdtemp(), "tesserae.ini"))   # not the real ones
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 try:
-    from PySide6.QtCore import QEvent, Qt, QPoint
+    from PySide6.QtCore import QEvent, QSettings, Qt, QPoint
     from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QColor
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
-    from tessera import ui
-    from tessera.ui import Access, Main
+    from tesserae import ui
+    from tesserae.ui import Access, Main
     QT = True
 except ImportError:
     QT = False
 
-EXAMPLE = str(Path(__file__).resolve().parent.parent / "examples" / "first-light.tessera")
+EXAMPLE = str(Path(__file__).resolve().parent.parent / "examples" / "first-light.tesserae")
 
 
 def luminance(colour):
@@ -391,6 +391,19 @@ class Explorable(unittest.TestCase):
         self.assertFalse(w.acc["reader"] or w.reader_action.isChecked())
         self.assertEqual([k for k in w.grid.children() if isinstance(k, (ui.Handle, ui.Tick, ui.Group))], [])
 
+    def test_choices_from_the_earlier_name_carry_over_once(self):
+        folder = tempfile.mkdtemp()
+        old, new = (QSettings(os.path.join(folder, n), QSettings.IniFormat) for n in ("old.ini", "new.ini"))
+        old.setValue("access/scale", 1.5)
+        old.setValue("cells", "notes")
+        new.setValue("cells", "over")
+        ui.carry_over(old, new)
+        self.assertEqual(new.value("access/scale", 1.0, type=float), 1.5)
+        self.assertEqual(new.value("cells"), "over")                            # a newer choice is kept
+        new.remove("access/scale")
+        ui.carry_over(old, new)
+        self.assertFalse(new.contains("access/scale"))                          # and it is not brought back
+
     def test_a_new_window_starts_with_it_off(self):
         self.w.reset_access()
         self.w.settings.remove("access")                                        # as on a first run
@@ -524,7 +537,7 @@ class Explorable(unittest.TestCase):
         self.assertEqual(len([n for n in tree(c) if n[0] == 0]), ch + 2)
 
     def test_form_strip_is_a_list_of_parts(self):
-        w = Main(str(Path(EXAMPLE).parent / "form.tessera"), sound=False)
+        w = Main(str(Path(EXAMPLE).parent / "form.tesserae"), sound=False)
         try:
             w.resize(1280, 800)
             w.show()

@@ -1597,5 +1597,5 @@ def run(sources, ctx):
         return Result(error=CellError(str(e), *where()))
     except RecursionError:
         return Result(error=CellError("this is nested too deeply; a def that uses itself, or flows inside flows?", *where()))
-    except Exception as e:      # a fault in tessera itself should not take the window down
+    except Exception as e:      # a fault in tesserae itself should not take the window down
         return Result(error=CellError(f"this cannot be worked out ({type(e).__name__}: {e})", *where()))

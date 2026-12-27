@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tessera import instruments  # noqa: E402
-from tessera.model import Project  # noqa: E402
-from tessera.score import FORM_BARS, Score  # noqa: E402
+from tesserae import instruments  # noqa: E402
+from tesserae.model import Project  # noqa: E402
+from tesserae.score import FORM_BARS, Score  # noqa: E402
 
 LIBRARY = instruments.scan()
 

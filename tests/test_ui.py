@@ -5,13 +5,13 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("TESSERA_SETTINGS", os.path.join(__import__("tempfile").mkdtemp(), "tessera.ini"))   # not the real ones
+os.environ.setdefault("TESSERAE_SETTINGS", os.path.join(__import__("tempfile").mkdtemp(), "tesserae.ini"))   # not the real ones
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 try:
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
-    from tessera.ui import Main
+    from tesserae.ui import Main
     QT = True
 except ImportError:
     QT = False

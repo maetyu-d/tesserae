@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 DEFS = Path(__file__).resolve().parent / "defs"
-STRIP, LIMITER = "tesseraStrip", "tesseraLimiter"
+STRIP, LIMITER = "tesseraeStrip", "tesseraeLimiter"
 NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
 FIRST_BUS = 32

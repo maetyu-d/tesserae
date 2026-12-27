@@ -1,23 +1,23 @@
-# tessera
+# tesserae
 
 A grid of code cells that plays through SuperCollider. Tracks run down the side, sections of time run along the top, and each cell holds a few lines of code that write that track's notes for that stretch of time. Every track plays a compiled SynthDef through scsynth, as in boustro.
 
-"tessera" is a working name.
+Projects are saved as `.tesserae` files. Files from when it was called tessera (`.tessera`) still open.
 
 ## Run
 
 Needs Python 3.9+, PySide6 and SuperCollider (for `scsynth`).
 
 ```bash
-python3 -m tessera
+python3 -m tesserae
 ```
 
 ```bash
-python3 -m tessera examples/first-light.tessera
+python3 -m tesserae examples/first-light.tesserae
 ```
 
 ```bash
-python3 -m tessera examples/first-light.tessera --render song.wav
+python3 -m tesserae examples/first-light.tesserae --render song.wav
 ```
 
 ## Dividing the grid
@@ -199,14 +199,14 @@ The top-left corner, each section header and each track header hold code too. It
 
 `instruments/` holds 115 compiled SynthDefs copied from boustro: its tone, the acid bank, the SH-101 voices and SCLOrkSynths (GPL v3; licences are beside the files). **Grid → Import SynthDef…** copies a version 2 `.scsyndef` into `instruments/imported/`.
 
-tessera reads the controls from the file. A `freq` control makes the instrument pitched, a `gate` control is closed when the note's hold ends, and an `out` control lets the track's level, mute and solo apply. A SynthDef without `gate` must free itself.
+tesserae reads the controls from the file. A `freq` control makes the instrument pitched, a `gate` control is closed when the note's hold ends, and an `out` control lets the track's level, mute and solo apply. A SynthDef without `gate` must free itself.
 
 ## Layout
 
 | | |
 |---|---|
-| `tessera/model.py` | Project, tracks, sections, cells, JSON files |
-| `tessera/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
-| `tessera/score.py` | Cells to timed notes, cached per edit |
-| `tessera/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
-| `tessera/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
+| `tesserae/model.py` | Project, tracks, sections, cells, JSON files |
+| `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
+| `tesserae/score.py` | Cells to timed notes, cached per edit |
+| `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
+| `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
