@@ -278,6 +278,8 @@ note(step: chain(from(\kick), learn: \rhythm))               // a drum that foll
 
 `order:` is how many notes back the chain remembers, from 1 to 4. `chain(tune, order: 2)` chooses by the last two notes, so it keeps the tune's turns of phrase and sounds closer to it; a short tune leaves a high order little to choose between, and it plays the tune again. A learnt note moved up or down, `chain(tune, learn: \both) + 7`, keeps its time.
 
+`examples/hearsay.tesserae` is built on learnt chains: one tune is written, a second voice retells it with `order: 2`, and a third learns each telling from its own last one with `chain(last, or: tune, learn: \both)`, so the tune drifts as it is passed on. Its bass and hat take their rhythms from the kick.
+
 A chain with nothing to learn from rests: `chain(last)` on a section's first playing, or `chain(from(\lead))` where the lead is silent. `or:` names a tune to learn from instead, so `note(chain(last, or: tune), step: 1/4)` begins from `tune` and afterwards learns from what it played the time before, drifting further from the tune with each playing. A rest can be written as a pitch too: `note(_)` waits its step.
 
 Each `chain` in the code remembers its own place, so the same chain written twice is two chains; put it behind a `def` to read one chain from several cells of a board. Like a walk, it begins again when its cell does.

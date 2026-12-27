@@ -644,5 +644,38 @@ class CloudsExample(unittest.TestCase):
         self.assertTrue(counts[0] < counts[1] and counts[2] < counts[3] and counts[4] < counts[1], counts)
 
 
+class HearsayExample(unittest.TestCase):
+    """The example where one written tune is passed on by learnt chains."""
+    def test_every_line_is_learnt_from_the_tune(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "hearsay.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual("".join(q.section.name[0] for q in score.parts), "THRRRRT")
+        teller, hearer, rumour, _, bass, kick, hat = p.tracks
+        played = {}
+        for q in score.parts:
+            for t in p.tracks:
+                r = score.result(t, q.section, q)
+                self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
+                self.assertTrue(all(e.pitch is None or e.pitch % 12 in (2, 4, 5, 7, 9, 11, 0) for e in r.events), t.name)  # D dorian
+                played[t.name, q.section.name, q.visit] = r.events
+        moves = lambda events: {(a.pitch, b.pitch, round((b.beat - a.beat) * 4)) for a, b in zip(events, events[1:])}
+        tune = played["teller", "Told", 0]
+        self.assertEqual([e.pitch for e in tune[:10]], [69, 65, 67, 69, 74, 72, 69, 65, 67, 62])
+        self.assertTrue(moves([e for e in played["hearer", "Heard", 0]]) <= {(a + 12, b + 12, d) for a, b, d in moves(tune)})
+        tellings = [played["rumour", "Rumour", v] for v in range(4)]
+        self.assertTrue(moves(tellings[0]) <= moves(tune))
+        for before, after in zip(tellings, tellings[1:]):               # each telling makes only moves the one before made
+            self.assertTrue(moves(after) <= moves(before) | {(before[-1].pitch, before[0].pitch, 2)}, moves(after) - moves(before))
+        self.assertEqual(len({tuple((e.beat, e.pitch) for e in one) for one in tellings}), 4)       # and no two are the same
+        lengths = lambda events: {round((b.beat - a.beat) * 8) for a, b in zip(events, events[1:])}
+        self.assertEqual(lengths(played["kick", "Rumour", 0]), {4, 8})
+        self.assertEqual(lengths(played["bass", "Rumour", 0]), {4, 8})                              # the kick's lengths
+        self.assertEqual(lengths(played["hat", "Rumour", 0]), {2, 4})                               # and half of them
+
+
 if __name__ == "__main__":
     unittest.main()

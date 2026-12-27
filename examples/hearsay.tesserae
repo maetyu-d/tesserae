@@ -1,0 +1,156 @@
+{
+  "tempo": 104,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Hearsay: one tune is written. Every other line is learnt from it, or from another part.\nscale(\\dorian, root: D4)\n// the tune: each note is [beat, step of the scale] and sounds for up to a beat\ndef tune = phrase([0, 4], [1, 2], [3/2, 3], [2, 4], [3, 7], [4, 6], [9/2, 4], [5, 2], [11/2, 3], [6, 0], beats: 8, step: 1)\n",
+  "form": "// told once, heard once, then passed on four times, each telling learnt from the one before; then the tune again\nTold | Heard | Rumour | Rumour | Rumour | Rumour | Told | @\n",
+  "tracks": [
+    {
+      "id": 5,
+      "name": "teller",
+      "instrument": "FMRhodes1",
+      "code": "// the tune as written\nset(amp: 0.4)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "hearer",
+      "instrument": "kalimba",
+      "code": "set(amp: 0.1)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "rumour",
+      "instrument": "marimba1",
+      "code": "// each playing differs; select a cell and press R for another telling\nset(amp: 0.35)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "pad",
+      "instrument": "apadMH",
+      "code": "scale(\\dorian, root: D3)\nset(amp: 0.05)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\dorian, root: D2)\nset(amp: 0.14, modRatio: 2, modIndex: 90)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "set(amp: 0.25)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 11,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.045)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Told",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Heard",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 4,
+      "name": "Rumour",
+      "bars": 4,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 5,
+      "section": 1,
+      "code": "play(tune)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "// learnt from the tune, each note with its length, choosing by the last two notes:\n// it keeps the tune's turns of phrase, an octave up\nnote(chain(tune, learn: \\both, order: 2) + 7)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "// learnt from what this cell played the time before, and the first time from the tune:\n// only moves the last telling made can be made again, so it drifts and settles\nnote(chain(last, or: tune, learn: \\both))\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "chord(0, voices: 3, step: 8, hold: 8) | chord(3, voices: 3, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "chord(0, voices: 3, step: 8, hold: 8) | chord(3, voices: 3, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "chord(0, voices: 3, step: 8, hold: 8) | chord(3, voices: 3, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 9,
+      "section": 1,
+      "code": "note(0, step: 8, hold: 7) | note(3, step: 8, hold: 7)\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "note(0, step: 8, hold: 7) | note(3, step: 8, hold: 7)\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "// the chord's root, moving in the kick's manner: its lengths, in an order of its own\nnote(seq(bar, 0, 0, 3, 3), step: chain(from(\\kick), learn: \\rhythm), hold: 1/2)\n"
+    },
+    {
+      "track": 10,
+      "section": 3,
+      "code": "note(step: 1) | note(step: 1/2) | note(step: 1) | note(step: 1/2) | note(step: 1)\n"
+    },
+    {
+      "track": 10,
+      "section": 4,
+      "code": "note(step: 1) | note(step: 1/2) | note(step: 1) | note(step: 1/2) | note(step: 1)\n"
+    },
+    {
+      "track": 11,
+      "section": 4,
+      "code": "// the kick's lengths again, twice as fast\nnote(step: chain(from(\\kick), learn: \\rhythm) / 2)\n"
+    }
+  ],
+  "next_id": 12,
+  "version": 2
+}
