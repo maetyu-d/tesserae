@@ -859,6 +859,21 @@ class Window(unittest.TestCase):
         self.w.undo()
         self.assertEqual(self.p.cell(bells, drift), before)
 
+    def test_undo_keeps_what_the_form_passes(self):
+        self.w.close()
+        self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)
+        self.w.tick.stop()
+        self.w.show()
+        notes = lambda: [(e.beat, e.pitch) for e in self.w.score.result(self.w.project.tracks[1], self.w.project.sections[1]).events]
+        before = notes()                                        # the rain in Storm, as thick as the form says
+        self.w.select(("cell", self.w.project.tracks[1].id, self.w.project.sections[1].id))
+        self.w.roll(1)
+        self.w.undo()                                           # undo puts new sections in place of the old
+        p, score = self.w.project, self.w.score
+        self.assertTrue(all(any(q.section is s for s in p.sections) for q in score.parts))
+        self.assertIsNotNone(score.first(p.sections[1]))
+        self.assertEqual(notes(), before)
+
     def test_a_new_performance_on_every_play(self):
         self.w.close()
         self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)
@@ -921,8 +936,8 @@ class Window(unittest.TestCase):
         self.assertEqual(p.take(rain, mist), 2)
         for _ in range(2):
             self.w.undo()
-        self.assertEqual((p.takes, notes(rain, mist)), ({}, first))
         rain, kick, mist, storm = p.tracks[1], p.tracks[4], p.sections[0], p.sections[1]    # undo made them anew
+        self.assertEqual((p.takes, notes(rain, mist)), ({}, first))
         QTest.keyClick(g, Qt.Key_R, Qt.ShiftModifier)
         self.assertIn("first take", said[-1])
         self.w.select(("cell", kick.id, storm.id))                      # nothing left to chance: nothing changes, nothing to undo

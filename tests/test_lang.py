@@ -510,6 +510,56 @@ class Stochastic(unittest.TestCase):
         self.fails("note(within(1, 3))", "a count and a list")
         self.fails("proportion([3, 2], [\\A, \\B])", "belongs in the form")
 
+    def test_a_scale_of_harmonics(self):
+        import math
+        got = self.pitches("scale(harmonics(8), root: 48) | note(seq(beat, 0, 1, 2, 3, 4, 5, 6, 7, 8), step: 1)", length=9)
+        for k, pitch in zip(range(8, 17), got):                     # partials 8 to 15, then the octave
+            self.assertAlmostEqual(pitch, 48 + 12 * math.log2(k / 8), places=6)
+        got = self.pitches("scale(harmonics([2, 3, 4, 5, 7, 9]), root: 46) | note(seq(beat, 0, 1, 2, 3, 4, 5, 6), step: 1)", length=7)
+        for k, pitch in zip((2, 3, 4, 5, 7, 9), got):
+            self.assertAlmostEqual(pitch, 46 + 12 * math.log2(k / 2), places=6)
+        self.assertEqual(got[6], 46 + 36)                           # it comes round three octaves up
+        chord = self.pitches("scale(harmonics(4), root: 48) | chord(0, voices: 4, step: 4)")
+        self.assertEqual([round(p, 2) for p in chord], [48, 55.02, 60, 67.02])
+        self.assertIsNone(self.run_cell("scale(harmonics(8), root: 48) | cloud(density: 4, around: 4, spread: 2, from: [0, 2, 4])").error)
+        for code, words in (("scale(harmonics(0))", "between 1 and 32"), ("scale(harmonics([]))", "a partial to start from"),
+                            ("scale(harmonics([1, 200]))", "from 1 to 64"), ("scale(harmonics(8), period: 7)", "its own period")):
+            self.fails(code + " | note(0)", words)
+
+    def test_a_value_that_sways(self):
+        r = self.run_cell("scale(\\midi) | note(60, step: 1, pan: sway(8))", length=8, params={"pan"})
+        self.assertEqual([round(e.controls["pan"], 2) for e in r.events], [0, 0.71, 1, 0.71, 0, -0.71, -1, -0.71])
+        r = self.run_cell("scale(\\midi) | cloud(density: 3, around: 60, beats: 8, pan: sway(8, 1/4))", length=8, params={"pan"})
+        import math
+        for e in r.events:                                          # each note of a cloud at its own time
+            self.assertAlmostEqual(e.controls["pan"], math.sin(2 * math.pi * (e.beat / 8 + 0.25)), places=5)
+        self.fails("note(0, pan: sway(0))", "more than zero", params={"pan"})
+        r = self.run_cell("head 0 0\nhead 1 0 <\nscale(\\midi) | note(60, step: 1, pan: sway(4, 1/3)) | whenMet({ turn(\\back) })", params={"pan"})
+        self.assertIsNone(r.error, str(r.error))                    # with several playheads on the board as well
+
+    def test_a_scale_of_tempos(self):
+        self.assertEqual(self.pitches("scale(\\midi) | note(round(tempoStep(12, 60)), step: 4)"), [120])
+        self.assertEqual(self.pitches("scale(\\midi) | note(round(tempoStep(7, 60)), step: 4)"), [90])
+        self.assertEqual(self.pitches("scale(\\midi) | note(round(tempoStep(12) / tempo * 30), step: 4)"), [60])   # of the song's tempo
+        self.assertIsNone(self.run_cell("tempo(tempoStep(-5)) | note(0, step: 4)").error)
+        self.fails("note(tempoStep())", "how many steps up")
+        self.fails("k = 99999 | k = tempoStep(k) | note(0)", "up to 96 steps either way")       # not a runaway number
+
+    def test_a_phrase_stretched_and_expanded(self):
+        tune = "def tune = phrase([0, 60], [1, 62], [3/2, 67], [2, 60], beats: 4)\nscale(\\midi) | "
+        got = lambda code, **kw: [(e.beat, e.pitch) for e in self.run_cell(tune + code, **kw).events]
+        self.assertEqual(got("play(tune.stretch(1/2))", length=2), [(0, 60), (0.5, 62), (0.75, 67), (1, 60)])
+        self.assertEqual(got("play(tune.stretch(2))", length=8), [(0, 60), (2, 62), (3, 67), (4, 60)])
+        self.assertEqual(self.run_cell(tune + "play(tune.stretch(2))", length=8).events[0].hold, 0.5)
+        self.assertEqual([p for _, p in got("play(tune.expand(2))")], [60, 64, 74, 60])
+        self.assertEqual([p for _, p in got("play(tune.expand(-1))")], [60, 58, 53, 60])        # turned upside down
+        self.assertEqual([p for _, p in got("play(tune.expand(1/2))")], [60, 61, 64, 60])
+        self.assertEqual(got("play(tune.stretch(1/2).expand(2))", length=2), [(0, 60), (0.5, 64), (0.75, 74), (1, 60)])
+        self.fails(tune + "play(tune.stretch(0))", "from 1/64 to 64 times")
+        for code, words in (("note(times(\\A))", "belongs in the form"), ("after(\\A, x: 1)", "belongs in the form"),
+                            ("formula(tune, \\A)", "belongs in the form")):
+            self.fails(tune + code, words)
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -758,6 +808,33 @@ class BracketsExample(unittest.TestCase):
             self.assertEqual([(e.beat, e.pitch) for e in bass], [(0, 41), (8, 48), (12, 45)])  # where each group of bars begins
             heard.add(tuple(round(e.beat, 3) for e in long))
         self.assertEqual(len(heard), 3)                                                       # no two performances alike
+
+
+class OvertonesExample(unittest.TestCase):
+    """The example on a scale of harmonics whose form is a formula."""
+    def test_one_tune_and_one_series_make_it(self):
+        import math
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "overtones.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([(q.section.name, float(q.start)) for q in score.parts],
+                         [("Still", 0), ("Moving", 16), ("Still", 24), ("Moving", 32), ("Still", 48), ("Moving", 56)])
+        partials = {round(12 * math.log2(k / 8), 3) for k in range(8, 16)}
+        pans = set()
+        for q in score.parts:
+            for t in p.tracks:
+                r = score.result(t, q.section, q)
+                self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
+                for e in r.events:                                  # every pitch a partial of one A
+                    self.assertIn(round((e.pitch - 33) % 12, 3), partials, t.name)
+                    pans.add(round(e.controls.get("pan", 0), 2))
+        voice = p.tracks[1]
+        firsts = [score.result(voice, q.section, q).events[0].pitch for q in score.parts if q.section.name == "Still"]
+        self.assertEqual([round(x, 2) for x in firsts], [57, 60.86, 62.51])        # the tune's own notes, one to a section
+        self.assertTrue(len(pans) > 8 and min(pans) < -0.9 and max(pans) > 0.9)     # and the sound moves
 
 
 if __name__ == "__main__":

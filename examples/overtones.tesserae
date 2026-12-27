@@ -1,0 +1,103 @@
+{
+  "tempo": 72,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Overtones: every pitch is a partial of one low A, and one tune of six notes sets the whole song.\n// partials 8 to 15: eight notes to the octave, tuned as they sound and not as a piano has them\nscale(harmonics(8), root: A3)\n// the formula: [beat, step of the scale]\ndef tune = phrase([0, 0], [1, 4], [3/2, 2], [2, 5], [3, 3], [7/2, 1], beats: 4, step: 1)\n// the note of the tune a section stands for, when the form does not say\ncentre = 0\n",
+  "form": "// a section for each note of the tune, four bars for each of its beats: 4 2 2 4 2 2\nformula(tune, [\\Still, \\Moving], bars: 4) | @\n",
+  "tracks": [
+    {
+      "id": 4,
+      "name": "drone",
+      "instrument": "apadMH",
+      "code": "// the low A and its third partial, a pure fifth\nscale(harmonics(8), root: A2)\nset(amp: 0.07)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "voice",
+      "instrument": "FMRhodes1",
+      "code": "set(amp: 0.35)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "bells",
+      "instrument": "kalimba",
+      "code": "scale(harmonics(8), root: A4)\nset(amp: 0.07)\ntake(visit)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(harmonics(8), root: A1)\nset(amp: 0.18, modRatio: 2, modIndex: 90)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Still",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Moving",
+      "bars": 4,
+      "code": ""
+    }
+  ],
+  "cells": [
+    {
+      "track": 4,
+      "section": 1,
+      "code": "note([0, 4], step: 8, hold: 8)\n"
+    },
+    {
+      "track": 4,
+      "section": 3,
+      "code": "note([0, 4], step: 8, hold: 8)\n"
+    },
+    {
+      "track": 5,
+      "section": 1,
+      "code": "// this section's own note of the tune, held, then the tune at half its width\nnote(centre, step: 4, hold: 4) | play(tune.expand(1/2))\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "// the whole tune, twice as fast, swinging from side to side\nplay(tune.stretch(1/2), beats: 2, pan: sway(8))\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "// the tune upside down and twice as slow\nplay(tune.expand(-1).stretch(2), beats: 8, pan: sway(16, 1/4))\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "// a cloud round the section's note, each note placed where the swing has reached\ncloud(density: 2, around: centre + 4, spread: 3, beats: 8, low: 0, high: 12, pan: sway(4))\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "note(0, step: 8, hold: 6)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "note(0, step: 3, hold: 2) | note(0, step: 3, hold: 2) | note(4, step: 2, hold: 2)\n"
+    }
+  ],
+  "next_id": 8,
+  "version": 2
+}

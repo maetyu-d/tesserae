@@ -149,13 +149,18 @@ from 0 with every fourth from 1 · <code>scale([0, 3, 7], period: 9)</code></p>
 ends somewhere in the second, in beats from where the playhead stands; <code>step: 8</code> says when the playhead moves on,
 <code>grain: 1/2</code> keeps the times to a grid.</p>
 <p><code>group(bar, [3, 2, 4])</code> which group a count falls in · <code>within(bar, [3, 2, 4])</code> how far into it.</p>
+<p><code>scale(harmonics(8), root: C2)</code> the notes of a harmonic series: partials 8 to 15, or a list of them ·
+<code>pan: sway(8)</code> swings between -1 and 1 every 8 beats · <code>tempo(tempoStep(7))</code> seven of twelve steps towards
+double the tempo · <code>tune.stretch(2)</code> twice as long · <code>tune.expand(2)</code> every interval twice as wide.</p>
 <h4>THE FORM</h4>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
 <p><code>Verse(bars: 2, only: [\\kick, \\hat], mute: \\arp, transpose: 5)</code> · <code>n</code> sections played so far ·
 two playheads layer their sections · <code>@</code> ends the song.</p>
 <p><code>proportion([3, 2, 4], [\\A, \\B, \\C])</code> plays nine units of nine bars: three of A, two of B, four of C,
-each passed its number as <code>unit</code>. Transport ▸ A New Performance on Every Play draws the chance seed afresh each time.</p>
+each passed its number as <code>unit</code>. <code>formula(tune, [\\A, \\B])</code> plays a section for each note of a tune,
+as long in bars as the note is in beats, and passes it the note as <code>centre</code>. <code>times(\\A)</code> is how often A has played;
+<code>after(\\A, loud: 0.2)</code> hands a value to whichever section follows A. Transport ▸ A New Performance on Every Play draws the chance seed afresh each time.</p>
 <p><code>play(choose([\\Verse, \\Chorus], weights: [3, 1]))</code> plays the section a value names ·
 <code>was</code> is the section played last, as in <code>weights: w[was == \\Chorus]</code>.</p>
 <p>In a cell, <code>visit</code> counts the times the form has played that section before.</p>
@@ -208,7 +213,7 @@ def mono(size=12):
 
 def syntax_rules():
     """(pattern, colour, italic), later ones winning: shared by the editor and the arrangement's cells."""
-    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "deal", "from", "count"}))
+    names = "|".join(sorted(lang.INSTRUCTIONS | set(lang.FUNCTIONS) | {"cell", "here", "world", "steps", "phrase", "walk", "chain", "deal", "from", "count", "times", "tempoStep"}))
     given = "|".join(sorted((lang.VALUES | {"last"}) - {"here", "world"}))
     c = SYNTAX
     return ((r"\b(\d+(\.\d+)?|[A-G][sb]?\d)\b", c["number"], False), (rf"\b({names})\b(?=[(.])", c["call"], False),

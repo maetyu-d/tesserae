@@ -131,7 +131,8 @@ class Score:
 
     def run_form(self):
         p = self.project
-        key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars) for s in p.sections))
+        # The parts hold the sections themselves, so they are made again when undo has put new ones in their place.
+        key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars, id(s)) for s in p.sections))
         if self.form and self.form[0] == key and (self.form[3] is None or self.form[3] == self.stamp()):
             return self.form
         parts, res, beat = [], lang.Result(), Fraction(0)

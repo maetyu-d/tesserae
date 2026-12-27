@@ -166,6 +166,50 @@ class Proportion(unittest.TestCase):
         self.assertTrue(len(names) == 6 and all(a != b for a, b in zip(names, names[1:])), names)
 
 
+class Moments(unittest.TestCase):
+    def test_the_form_counts_how_often_a_section_has_played(self):
+        _, score = song("a: play(deal([\\A, \\B])) | if(times(was) < 3, { jump(a) }, { @ })")
+        self.assertIsNone(score.form_result.error)
+        names = [q.section.name for q in score.parts]
+        self.assertEqual(max(names.count("A"), names.count("B")), 3)        # it ends when one has come a third time
+        self.assertEqual(names.count(names[-1]), 3)
+        _, score = song("A | if(times(\\Q) > 0, { @ })")
+        self.assertIn("times needs a section's name", str(score.form_result.error))
+
+    def test_a_section_hands_values_to_the_next(self):
+        p, score = song("after(\\A, loud: 3) | A | B | B | A | A(loud: 9) | B | @")
+        p.setup += "\nloud = 0"
+        for section in p.sections:
+            p.set_cell(p.tracks[0], section, "note(60 + loud, step: 16)")
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        heard = [(q.section.name, score.result(p.tracks[0], q.section, q).events[0].pitch) for q in score.parts]
+        self.assertEqual(heard, [("A", 60), ("B", 63), ("B", 60), ("A", 60), ("A", 69), ("B", 63)])     # only the one straight after A
+        for code, words in (("after(\\Z, x: 1) | @", "a section's name"), ("after(\\A, bar: 1) | @", "already means something"),
+                            ("after(loud: 1) | @", "a section and the values")):
+            _, score = song(code)
+            self.assertIn(words, str(score.form_result.error), code)
+
+
+class Formula(unittest.TestCase):
+    def test_one_tune_sets_the_whole(self):
+        p, _ = song("formula(tune, [\\A, \\B]) | @")
+        p.setup += "\ndef tune = phrase([0, 60], [1, 62], [3/2, 67], [2, 60], beats: 4)\ncentre = 0\nunit = 0"
+        p.set_cell(p.tracks[0], p.sections[0], "note(centre, step: 16)")
+        p.set_cell(p.tracks[0], p.sections[1], "note(centre + unit, step: 16)")
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([(q.section.name, float(q.start)) for q in score.parts], [("A", 0), ("B", 4), ("A", 6), ("B", 8)])
+        self.assertEqual(float(score.length), 16)                   # a bar for each beat of the tune
+        self.assertEqual([score.result(p.tracks[0], q.section, q).events[0].pitch for q in score.parts], [60, 63, 67, 63])
+        p.form = "formula(tune, \\A, bars: 2) | @"
+        score = Score(p, instruments.scan())
+        self.assertEqual([(q.section.name, float(q.start)) for q in score.parts], [("A", 0), ("A", 8), ("A", 12), ("A", 16)])
+        for code, words in (("formula(3, \\A) | @", "a tune and the sections"), ("formula(tune, \\Z) | @", "there is no section")):
+            p.form = code
+            self.assertIn(words, str(Score(p, instruments.scan()).form_result.error), code)
+
+
 class Wander(unittest.TestCase):
     """The example whose form chooses its next section by weighted chance."""
     def setUp(self):

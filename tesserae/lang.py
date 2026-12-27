@@ -727,6 +727,7 @@ class Head:
         self.notes = self.steps = self.idle = 0
         self.muted = self.stopped = False
         self.deadline, self.flows = None, []
+        self.sounding = None    # the time of the one note being set, inside a cloud
         self.rng = Dice(f"{seed}/{ident}")
         self.drawn = set()      # the names whose values were left to chance
         self.slot = EMPTY
@@ -746,15 +747,15 @@ class Head:
 
 INSTRUCTIONS = {"note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
-                "cloud", "bracket", "proportion"}
+                "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
-RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count"}
+RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep"}
 
 
 def function(name, low, high=None):
@@ -852,6 +853,11 @@ class Sieve(list):
     period = 12
 
 
+class Tuning(list):
+    """Steps made by harmonics( ): the notes of a harmonic series, which fall between the keys of a piano."""
+    period = 12
+
+
 class Steps(tuple):
     """A scale's steps that repeat at some distance other than an octave."""
     period = 12
@@ -863,6 +869,35 @@ class Steps(tuple):
         return not self == other
 
     __hash__ = tuple.__hash__
+
+
+@function("harmonics", 1)
+def _harmonics(h, partials):
+    """A scale from the harmonic series of one low note, as in Stockhausen's Stimmung. harmonics(8) is the eighth to the
+    fifteenth partials, eight notes to the octave; harmonics([2, 3, 4, 5, 7, 9]) is those partials, counted from the first."""
+    if is_number(partials):
+        first = whole(partials, "harmonics")
+        if not 1 <= first <= 32:
+            raise Problem("harmonics(8) starts from a partial between 1 and 32")
+        partials = list(range(first, 2 * first))
+    if not isinstance(partials, list) or not partials:
+        raise Problem("harmonics needs a partial to start from or a list of them, as in harmonics(8) or harmonics([2, 3, 4, 5, 7, 9])")
+    partials = sorted({whole(k, "harmonics") for k in flat(partials)})
+    if partials[0] < 1 or partials[-1] > 64 or partials[-1] > 128 * partials[0]:
+        raise Problem("partials go from 1 to 64, within seven octaves")
+    scale = Tuning(12 * math.log2(k / partials[0]) for k in partials)
+    scale.period = 12 * (int(math.log2(partials[-1] / partials[0])) + 1)      # the octave above the highest of them
+    return scale
+
+
+@function("sway", 1, 2)
+def _sway(h, period, phase=0):
+    """A value that swings smoothly between -1 and 1 and comes round every `period` beats: for pan, or any control."""
+    period = float(number(period, "sway"))
+    if period <= 0:
+        raise Problem("sway comes round every so many beats, more than zero")
+    now = h.time if h.sounding is None else h.sounding
+    return math.sin(2 * math.pi * (float(now) / period + float(number(phase, "sway"))))
 
 
 def grouped(n, sizes, what):
@@ -1118,6 +1153,7 @@ class Machine:
         self.home = (self.grid, self.width, self.height, self.places, self.defs)
         self.away = {}          # other tracks' boards, read when a playhead first crosses to them
         self.tables = {}        # what chains have learnt from tunes, by the tune
+        self.handed = {}        # in the form: what each section hands to whichever is played after it
         self.out = Result()
         self.work = self.depth = 0
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
@@ -1962,12 +1998,13 @@ class Machine:
                     continue
                 seen.add((at, degree))
             mine = {}
+            h.sounding = h.time + at            # so that a control which moves with time is read at this note's own
             for k, node in each.items():        # this note's own hold and controls
                 h.rng.thrown = False            # whether this one setting is left to chance, apart from the cloud's own
                 mine[k] = level(shape_of(self.value(node, h, env), k), along)
                 if k == "hold":
                     mine[k] = self.span(h, mine[k], "hold")
-            h.rng.thrown = True
+            h.rng.thrown, h.sounding = True, None
             hold = max(Fraction(round(mine.pop("hold") * 480), 480), SHORTEST) if "hold" in mine else steady
             self.sound(h, h.time + at, degree, hold, hold, 1, mine)
             made += 1
@@ -2048,6 +2085,11 @@ class Machine:
             steps = CHROMATIC
         elif name == []:
             raise Problem("a scale needs at least one step, as in scale([0, 2, 7], root: C3)")
+        elif isinstance(name, Tuning):
+            if "period" in got:
+                raise Problem("a scale of harmonics has its own period; leave period: out")
+            steps = Steps(name)
+            steps.period = period
         elif isinstance(name, list):
             steps = tuple(whole(s, "a scale") for s in flat(name))
             if period != 12:
@@ -2071,9 +2113,7 @@ class Machine:
         """In the form: play a section from here, for its length or for `bars`."""
         got, passed = self.take(h, env, args, named, ["bars", "only", "mute", "transpose"])
         for key, v in passed.items():       # anything else is a value for the section's cells to read
-            if key in RESERVED or key in FUNCTIONS or key in self.defs or key in self.ctx.sections or note_name(key):
-                raise Problem(f"'{key}' already means something; pass the value under another name")
-            frozen(v, key)
+            self.passable(key, v)
         length = Fraction(self.ctx.sections[name])
         if "bars" in got:
             length = beats(got["bars"], "a section") * self.ctx.beats_per_bar
@@ -2091,10 +2131,70 @@ class Machine:
         if len(self.out.plays) >= MAX_PLAYS:
             raise Problem(f"the form plays more than {MAX_PLAYS} sections")
         length = min(length, self.length - h.time)
-        self.out.plays.append((h.time, name, length, only, mute, semitones, passed or {}))
+        before = self.out.plays[h.played][1] if h.played is not None else None
+        passed = {**self.handed.get(before, {}), **(passed or {})}     # what the one before hands on, unless said here
+        self.out.plays.append((h.time, name, length, only, mute, semitones, passed))
         h.played = len(self.out.plays) - 1
         h.notes += 1
         yield from self.pass_time(h, length)
+
+    def passable(self, key, v):
+        if key in RESERVED or key in FUNCTIONS or key in self.defs or key in self.ctx.sections or note_name(key):
+            raise Problem(f"'{key}' already means something; pass the value under another name")
+        frozen(v, key)
+
+    def do_after(self, h, env, args, named):
+        """In the form: what a section hands on. after(\\A, loud: 0.2) passes loud: 0.2 to whichever section is played
+        next after A, as each fragment of Stockhausen's Klavierstück XI says how the next is to be played."""
+        example = "after(\\Verse, loud: 0.2)"
+        if self.ctx.sections is None:
+            raise Problem(f"after( ) belongs in the form: it says what one section hands to the next, as in {example}")
+        if len(args) != 1:
+            raise Problem(f"after takes a section and the values it hands on, as in {example}")
+        name = self.value(args[0], h, env)
+        if not isinstance(name, Symbol) or str(name) not in self.ctx.sections:
+            raise Problem(f"after needs a section's name with a backslash, as in {example}, not {describe(name)}")
+        values = {k: self.value(node, h, env) for k, node in named.items()}
+        for key, v in values.items():
+            self.passable(key, v)
+        self.handed[str(name)] = values
+        return
+        yield
+
+    def do_formula(self, h, env, args, named):
+        """In the form: one tune sets the whole, as in Stockhausen's formula pieces. formula(tune, [\\A, \\B]) plays a section
+        for each note of the tune, as long in bars as the note is in beats, and passes it the note as `centre`
+        and its number as `unit`."""
+        example = "formula(tune, [\\A, \\B])"
+        if self.ctx.sections is None:
+            raise Problem(f"formula( ) belongs in the form: it plays a section for each note of a tune, as in {example}")
+        got = self.only(h, env, args, named, ["tune", "sections", "bars"], 2)
+        tune, names = got.get("tune"), got.get("sections")
+        names = [names] if isinstance(names, Symbol) else names
+        if not isinstance(tune, Phrase) or not isinstance(names, list) or not names:
+            raise Problem(f"formula needs a tune and the sections to play, as in {example}")
+        for name in names:
+            if not isinstance(name, Symbol) or str(name) not in self.ctx.sections:
+                raise Problem(f"formula plays sections named with a backslash, as in {example}; there is no section {describe(name)}")
+        for key in ("centre", "unit"):
+            if key in self.defs or key in self.ctx.sections:
+                raise Problem(f"formula passes each section '{key}', which already means something here")
+        single = []
+        for n in sorted(tune.notes, key=lambda n: n["beat"]):
+            d, lift = n["degree"], n.get("semitones", 0)
+            if isinstance(d, list) or not (isinstance(d, Pitch) or is_number(d)):
+                continue                            # chords are passed over: it follows the single notes
+            d = d if not lift else Pitch(d.value + lift) if isinstance(d, Pitch) else Pitch(self.midi(h, d) + lift)
+            if not single or n["beat"] > single[-1][0]:
+                single.append((n["beat"], d))
+        if not 1 <= len(single) <= 64:
+            raise Problem("a formula is a tune of 1 to 64 single notes")
+        scale = (beats(got["bars"], "bars") if "bars" in got else 1) * self.ctx.beats_per_bar    # bars for each beat of the tune
+        ends = [beat for beat, _ in single[1:]] + [max(Fraction(tune.length), single[-1][0] + SHORTEST)]
+        for unit, ((beat, d), end) in enumerate(zip(single, ends)):
+            if not earlier(h.time, self.length):
+                return
+            yield from self.play_section(h, str(names[unit % len(names)]), (end - beat) * scale, passed={"centre": d, "unit": unit})
 
     def do_proportion(self, h, env, args, named):
         """In the form: one series of numbers sets the lengths of the whole. proportion([3, 2, 4], [\\A, \\B, \\C]) plays
@@ -2475,6 +2575,28 @@ class Machine:
             by = Fraction(number(args[0], "rotate")).limit_denominator(1920)
             for n in notes:
                 n["beat"] = (n["beat"] + by) % phrase.length
+        elif name == "stretch" and len(args) == 1:
+            by = Fraction(number(args[0], "stretch")).limit_denominator(1920)
+            if not Fraction(1, 64) <= by <= 64:
+                raise Problem("stretch makes a phrase from 1/64 to 64 times as long")
+            for n in notes:
+                n["beat"], n["step"] = n["beat"] * by, n["step"] * by
+                n["hold"] = None if n["hold"] is None else n["hold"] * by
+            return Phrase(notes, phrase.length * by, phrase.column * by)
+        elif name == "expand" and len(args) == 1:
+            by = number(args[0], "expand")              # every interval from the first note, so many times as wide
+            first = next((n["degree"] for n in notes if isinstance(n["degree"], Pitch) or is_number(n["degree"])), None)
+
+            def wider(d):
+                if isinstance(d, list):
+                    return [wider(one) for one in d]
+                if isinstance(first, Pitch) and isinstance(d, Pitch):
+                    return Pitch(first.value + int(round((d.value - first.value) * by)))
+                if is_number(first) and is_number(d):
+                    return first + int(round((d - first) * by))
+                return d
+            for n in notes:
+                n["degree"] = wider(n["degree"])
         elif name == "keep" and len(args) == 1:
             odds = number(args[0], "keep")              # each note stays this often in a hundred
             notes = [n for n in notes if h.rng.random() * 100 < odds]
@@ -2492,8 +2614,8 @@ class Machine:
                 if h.rng.random() * 100 < odds:
                     n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
-            raise Problem("a phrase has transpose(12), mirror(), rotate(1), with([beat, pitch]), without(beat), "
-                          "and by chance keep(50), shuffle() and wander(2)")
+            raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), with([beat, pitch]), "
+                          "without(beat), and by chance keep(50), shuffle() and wander(2)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)
 
@@ -2704,6 +2826,23 @@ class Machine:
             return self.chain(node, h, env, args, named)
         if name == "deal":
             return self.deal(node, h, env, args, named)
+        if name == "times":
+            got = self.only(h, env, args, named, ["section"], 1)
+            if self.ctx.sections is None:
+                raise Problem("times is how often the form has played a section, so it belongs in the form")
+            if not isinstance(got["section"], Symbol) or str(got["section"]) not in self.ctx.sections:
+                raise Problem(f"times needs a section's name with a backslash, as in times(\\{next(iter(self.ctx.sections), 'Verse')}), "
+                              f"not {describe(got['section'])}")
+            return sum(1 for play in self.out.plays if play[1] == str(got["section"]))
+        if name == "tempoStep":
+            got = self.only(h, env, args, named, ["steps", "of"])
+            if "steps" not in got:
+                raise Problem("tempoStep needs how many steps up, as in tempo(tempoStep(7)); twelve steps double the tempo")
+            base = float(number(got["of"], "tempoStep")) if "of" in got else float(self.ctx.tempo)
+            steps = float(number(got["steps"], "tempoStep"))
+            if not -96 <= steps <= 96 or not 0 < base <= 100000:
+                raise Problem("tempoStep goes up to 96 steps either way, from a tempo above zero")
+            return base * 2 ** (steps / 12)
         if name == "choose" and named:
             got = self.only(h, env, args, named, ["items", "weights"], 1)
             items, weights = got["items"], got.get("weights")
@@ -2735,7 +2874,7 @@ class Machine:
 
     def unknown(self, name, h):
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
-            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count"}
+            | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)
         return Problem(f"nothing is called '{name}'" + (f"; did you mean {close[0]}?" if close else ""))
 

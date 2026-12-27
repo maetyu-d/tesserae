@@ -322,6 +322,32 @@ if(within(bar, series) == 0, { note(0, step: 4) }, { rest(4) })
 
 `examples/brackets.tesserae` uses all four: long tones in overlapping brackets, notes dealt from small packs, a form of 2 + 1 + 2 units whose bars the bass phrases by the same series, and a new performance on every play.
 
+### One thing makes the rest
+
+Five things after Stockhausen, whose pieces grow from one source: a tune, a series of overtones, a rule for what comes next.
+
+**Formula.** `formula(tune, [\\A, \\B])` in the form plays a section for each note of a tune, as long in bars as the note is in beats (`bars: 2` doubles that), and passes it the note as `centre` and its number as `unit`. The same tune can then be heard small inside the sections it shapes: `tune.stretch(1/4)` makes a phrase a quarter as long, and `tune.expand(2)` makes every interval from its first note twice as wide (`expand(-1)` turns it upside down).
+
+```text
+// setup
+def tune = phrase([0, 0], [1, 2], [3/2, 4], [2, 0], beats: 4)
+centre = 0
+// form
+formula(tune, [\\A, \\B]) | @
+// a cell: this section's own note, then the whole tune again, four times as fast
+note(centre, step: 1) | play(tune.stretch(1/4))
+```
+
+**Moments.** Sections chosen by `deal`, `choose` or `chain` are moments in any order. Two rules from Klavierstück XI go with them. `times(\\A)` is how often the form has played A, so `if(times(was) < 3, { jump(a) }, { @ })` ends the song when any section has come a third time. `after(\\A, loud: 0.2)` makes A hand `loud: 0.2` to whichever section is played next, so each moment says how the one after it is to be played; a value the form passes itself still wins.
+
+**A scale of harmonics.** `scale(harmonics(8), root: C2)` is the eighth to the fifteenth partials of one low note, eight to the octave, as they sound and not as a piano tunes them. `harmonics([2, 3, 4, 5, 7, 9])` takes the partials named, as in Stimmung, and comes round at the octave above the highest. Chords, clouds and brackets all work over it.
+
+**Sound that moves.** `sway(8)` swings smoothly between -1 and 1 and comes round every 8 beats: `pan: sway(8)` carries a part from side to side, and `sway(8, 1/4)` starts a quarter of the way round. In a cloud each note is placed at its own time. It moves any control, not only `pan`.
+
+**A scale of tempos.** `tempoStep(7)` is the song's tempo seven steps up a scale of twelve that doubles it, as pitches rise by semitones to the octave; `tempoStep(-5)` goes down, and `tempoStep(7, 60)` counts from 60. A track's `tempo(tempoStep(7))` against another's `tempo(tempoStep(4))` are tempos in the ratio of a minor third.
+
+`examples/overtones.tesserae` uses the first, third and fourth: every pitch is a partial of one low A, a tune of six notes sets the lengths of the sections and is heard inside them stretched, narrowed and upside down, and the voice and bells swing from side to side.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.
