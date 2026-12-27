@@ -1609,8 +1609,11 @@ class Machine:
         By pitch it follows the single notes; by rhythm, the time from each onset to the next; by both, each single
         note with the time to the next. With an order above one a state is a run of that many, so it remembers more."""
         notes = sorted(tune.notes, key=lambda n: n["beat"])
-        key = (kind, order, tune.length, id(h.scale[0]), h.scale[1], h.semitones,
-               tuple((n["beat"], frozen_or_none(n["degree"]), n["step"], n["hold"], n.get("semitones", 0)) for n in notes))
+        def plain(v):           # whole numbers stand for a fraction here: they are far quicker to tell apart
+            return (v.numerator, v.denominator) if type(v) is Fraction else v
+        key = (kind, order, plain(tune.length), id(h.scale[0]), h.scale[1], h.semitones,
+               tuple((plain(n["beat"]), plain(d) if type(d) in (int, Fraction) else frozen_or_none(d), plain(n["step"]),
+                      plain(n["hold"]), n.get("semitones", 0)) for n in notes for d in [n["degree"]]))
         if key in self.tables:
             return self.tables[key]
 
