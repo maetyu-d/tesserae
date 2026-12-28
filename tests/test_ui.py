@@ -253,6 +253,30 @@ class EffectRows(unittest.TestCase):
         w.editor.numbers.grab()
 
 
+    def test_rows_keep_up_as_tracks_and_sections_go(self):
+        w, p = self.w, self.w.project
+        by = {t.name: t for t in p.tracks}
+        for flow in (False, True):
+            w.show_flow.setChecked(flow)
+            w.flow_toggled()
+            w.remove_track(by["snare"])                    # one of the bus's tracks
+            self.assertEqual([t.name for t in w.grid.fx()[2]["drums"]], ["kick", "hat"])
+            w.grab()
+            w.undo()
+            self.assertEqual([t.name for t in w.grid.fx()[2]["drums"]], ["kick", "snare", "hat"])
+            by = {t.name: t for t in w.project.tracks}
+            w.remove_track(by["hat"])                      # the last of them, which the bus's row sits under
+            rows, _ = w.grid.layout()
+            self.assertEqual(w.grid.extra[1][0][1], next(y for t, y, _ in rows if t.name == "snare") + self.ui.ROW_H)
+            w.remove_section(next(s for s in w.project.sections if s.name == "Wear"))
+            self.assertNotIn("crush", w.grid.fx()[0]["bus", "drums"])
+            w.grab()
+            w.undo()
+            w.undo()
+            by = {t.name: t for t in w.project.tracks}
+        w.show_flow.setChecked(False)
+        w.flow_toggled()
+
     def test_the_signal_flow_view(self):
         from PySide6.QtCore import QPointF
         ui, w, p = self.ui, self.w, self.w.project

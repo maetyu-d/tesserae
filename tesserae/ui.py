@@ -1009,6 +1009,8 @@ class Grid(QWidget):
         """The effects to draw, worked out once per change: ({scope: its effects' names, in order}, {(scope, name):
         [(section id, from, to, settings)]} with from and to as fractions of the section, {bus: its tracks}).
         A scope is ("track", id), ("bus", name) or ("all",). Each section is shown as it first plays."""
+        if self.fx_memo is not None and self.fx_memo[3] != [id(t) for t in self.project.tracks]:
+            self.fx_memo = None             # the tracks themselves changed: nothing kept may name one that has gone
         if self.fx_memo is None:
             score, proj = self.main.score, self.project
             lanes, bars, buses = {}, {}, {}
@@ -1023,8 +1025,8 @@ class Grid(QWidget):
                     bars.setdefault((scope, name), []).extend((s.id, a / length, b / length, v) for a, b, v in run if length > 0)
                     if scope[0] == "bus":
                         buses.setdefault(scope[1], [])
-            self.fx_memo = (lanes, bars, buses)
-        return self.fx_memo
+            self.fx_memo = (lanes, bars, buses, [id(t) for t in proj.tracks])
+        return self.fx_memo[:3]
 
     def layout(self):
         """Where each row is: ([(track, y, [(voice, y), ...])], the y below the last row). It also notes in
@@ -1138,6 +1140,7 @@ class Grid(QWidget):
             self.main.fit()
 
     def resize_to_project(self):
+        self.fx_memo = None             # tracks and sections may have come or gone
         w = HEADER_W + sum(s.bars for s in self.project.sections) * self.ppb + 120
         self.tall = self.bottom()
         h = self.tall + 70
@@ -1681,7 +1684,9 @@ class Grid(QWidget):
         p.setFont(font)
         fm = p.fontMetrics()
         for scope, top, _ in self.lane_tops():
-            quiet = scope[0] == "track" and not any(t.id == scope[1] and self.project.audible(t) for t in self.project.tracks)
+            quiet = scope[0] == "track" and not any(        # a silent track's, or a sound with no out, which passes none
+                t.id == scope[1] and self.project.audible(t) and getattr(self.main.library.get(t.instrument), "routed", True)
+                for t in self.project.tracks)
             for i, name in enumerate(lanes.get(scope, ())):
                 y = top + i * LANE_H
                 if y + LANE_H < oy or y > oy + view.height():
