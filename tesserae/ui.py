@@ -189,6 +189,8 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
 Effects are drawn as bars, named and coloured by kind: under a track's cells, on a row for each bus under its tracks,
 and on a row for the whole song. Each section is shown as it first plays. Click a bar to go to the code that asks for it.
+In the code, a ring in the margin marks each line that asks for an effect, and fills while that effect is running.
+Under the title, the path says what the selection's sound passes through, in order.
 There are: bandpass, chorus, compress, crush, delay, drive, hall, highpass, lowpass, pan, phaser, ping, reverb, ring, shift, tremolo, width.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
@@ -464,6 +466,13 @@ class Numbers(QWidget):
                 break
             p.setPen(QColor(BAD if block.blockNumber() + 1 == ed.bad_line else TEXT if block.blockNumber() == here else FAINT))
             p.drawText(QRectF(0, r.top(), self.width() - 8, r.height()), Qt.AlignRight | Qt.AlignVCenter, str(block.blockNumber() + 1))
+            mark = ed.fx_marks.get(block.blockNumber())
+            if mark:            # this line asks for an effect: a ring in its colour, filled while it is running
+                colour = QColor(FX_COLOURS[FX_FAMILY.get(mark[0], "")])
+                p.setPen(QPen(colour if mark[1] else colour.darker(140), 1.4 * Z))
+                p.setBrush(colour.lighter(120) if mark[1] else Qt.NoBrush)
+                p.drawEllipse(QPointF(8 * Z, r.center().y()), 3.2 * Z, 3.2 * Z)
+                p.setBrush(Qt.NoBrush)
             block = block.next()
 
 
@@ -471,6 +480,7 @@ class CodeEdit(QPlainTextEdit):
     def __init__(self):
         super().__init__()
         self.bad_line = None
+        self.fx_marks = {}       # line -> (effect, whether it is running now), for the marks in the margin
         self.numbers = Numbers(self)
         self.updateRequest.connect(lambda *_: self.numbers.update())
         self.cursorPositionChanged.connect(self.numbers.update)
@@ -480,7 +490,7 @@ class CodeEdit(QPlainTextEdit):
 
     def rescale(self, wide_cursor=False):
         """Follow the interface's size and theme."""
-        self.gutter = int(34 * Z)
+        self.gutter = int(42 * Z)      # room for two digits and an effect's mark
         self.setFont(mono(13 * Z))
         self.viewport().setFont(mono(13 * Z))        # the placeholder is drawn in the viewport's font
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * 4)
@@ -2828,6 +2838,13 @@ class Main(QMainWindow):
         self.count = QLabel()             # what the code gives, when it works
         self.count.setFont(mono(11))
         self.count.setStyleSheet(f"color:{DIM}; padding:6px 4px 2px 2px")
+        self.route = QLabel()              # what the selection's sound passes through
+        self.route.setFont(mono(11))
+        self.route.setTextFormat(Qt.RichText)
+        self.route.setStyleSheet("padding:0px 2px 3px 2px")
+        self.route.setMinimumWidth(1)
+        self.route.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.route_said = ""
         head = QHBoxLayout()
         head.addWidget(self.title)
         head.addWidget(self.count, 1)                # the count gives way first; neither makes the window wider
@@ -2854,6 +2871,7 @@ class Main(QMainWindow):
         self.code_fitted = True
         self.code_split.splitterMoved.connect(lambda *_: setattr(self, "code_fitted", False))
         v.addLayout(head)
+        v.addWidget(self.route)
         self.strip = Strip(strip)
         v.addWidget(self.strip)
         v.addWidget(self.code_split, 1)
@@ -3032,7 +3050,7 @@ class Main(QMainWindow):
             if not isinstance(w, (Grid, Ribbon, CellGrid, Entry, Numbers, CodeEdit)) and not self.editor.isAncestorOf(w):
                 w.setFont(font)
         self.editor.rescale(self.acc["cursor"])
-        for label, size in ((self.title, 12), (self.status, 11), (self.count, 11), (self.where, 12)):
+        for label, size in ((self.title, 12), (self.status, 11), (self.count, 11), (self.where, 12), (self.route, 11)):
             label.setFont(mono(size * Z))
         self.title.setStyleSheet(f"color:{TEXT}; padding:6px 2px 2px 2px")
         self.count.setStyleSheet(f"color:{DIM}; padding:6px 4px 2px 2px")
@@ -3113,7 +3131,7 @@ class Main(QMainWindow):
         """The selection in words."""
         k, t, s, p = self.selection[0], self.sel_track(), self.sel_section(), self.project
         state = lambda t: (", muted" if t.mute else "") + (", solo" if t.solo else "")  # noqa: E731
-        result = self.status.text().replace("\n", " ")
+        result = self.status.text().replace("\n", " ") + (f" {self.route_said}." if self.route_said else "")
         if k == "cell" and t and s:
             return f"Cell: track {t.name}{state(t)}, section {s.name}, {p.section_beats(s)} beats. {result}"
         if k == "track" and t:
@@ -3408,6 +3426,11 @@ class Main(QMainWindow):
         if bad != self.cells.bad:
             self.cells.bad = bad
             self.cells.update()
+        html, self.route_said = self.signal_path()
+        self.route.setText(html)
+        self.route.setToolTip(self.route_said)
+        self.route.setVisible(bool(html))
+        self.show_effects(self.player.position if self.player and self.player.playing else None)
         self.status.setText(text)             # mistakes go under the code; anything else beside the title
         self.status.setStyleSheet(f"color:{colour}")
         self.status.setVisible(colour == BAD)
@@ -3468,6 +3491,69 @@ class Main(QMainWindow):
             c = self.editor.textCursor()
             c.select(QTextCursor.Document)
             c.insertText(neat)
+
+    FX_ASK = re.compile(r"\bfx\(\s*\\(\w+)(.*)")
+    FX_TO = re.compile(r"\bto:\s*\\(\w+)")
+
+    def show_effects(self, beat):
+        """Mark each line of the code that asks for an effect, and light the ones running at this beat."""
+        k, t, s = self.selection[0], self.sel_track(), self.sel_section()
+        marks = {}
+        for i, line in enumerate(self.editor.toPlainText().split("\n") if k != "form" else ()):
+            asks = self.FX_ASK.search(line.split("//")[0])
+            if asks:
+                to = self.FX_TO.search(asks.group(2))
+                scope = (("all",) if to.group(1) == "all" else ("bus", to.group(1))) if to else ("track", t.id) if t else None
+                marks[i] = (asks.group(1), self.effect_running(scope, asks.group(1), beat, s if k in ("cell", "section") else None))
+        if marks != self.editor.fx_marks:
+            self.editor.fx_marks = marks
+            self.editor.numbers.update()
+
+    def effect_running(self, scope, name, beat, section):
+        """Whether an effect is on at a beat of the song. scope None is any track's; a section given must be the
+        one playing, since its code or cell is what asks."""
+        if beat is None or section and not any(part.section is section for part in self.score.parts_at(beat)):
+            return False
+        return any(n == name and (scope == on or scope is None and on[0] == "track") and run[0][0] <= beat < run[-1][1]
+                   for on, n, run in self.score.effect_uses())
+
+    def signal_path(self):
+        """What the selection's sound passes through, in order, as (rich text, plain words). For a cell or a
+        section it is the effects in that section; for a track or the setup, those anywhere in the song."""
+        k, t, s = self.selection[0], self.sel_track(), self.sel_section()
+        if k == "form":
+            return "", ""
+        lanes, bars, buses = self.grid.fx()
+        here = s if k in ("cell", "section") else None
+
+        def names(scope):
+            return [n for n in lanes.get(scope, ()) if not here or any(sid == here.id for sid, *_ in bars[scope, n])]
+        stages = []                 # (what, its effects or None for a stage that has none to have, a note)
+        if t:
+            inst = self.library.get(t.instrument)
+            bus = self.score.bus_of(t)
+            if inst is not None and not inst.routed:
+                stages.append((t.name, None, "its sound has no out, so it passes no track or bus effects"))
+            else:
+                stages += [(t.name, names(("track", t.id)), ""), ("fader", None, "")]
+                stages += [(f"{bus} bus", names(("bus", bus)), "")] if bus else []
+        else:
+            stages.append(("each track", None, ""))
+            stages += [(f"{bus} bus", names(("bus", bus)), "from " + ", ".join(m.name for m in buses[bus]) if buses[bus] else "")
+                       for bus in buses]
+        stages += [("song", names(("all",)), ""), ("out", None, "")]
+        if not any(found for _, found, _ in stages) and not any(note for *_, note in stages) and not buses:
+            return "", ""           # nothing to show: no effects and no buses anywhere near
+        arrow = f" <span style='color:{FAINT}'>→</span> "
+        html = arrow.join(
+            f"<span style='color:{TEXT}'>{what}</span>"
+            + (f"<span style='color:{DIM}'>: </span>" + f"<span style='color:{DIM}'>, </span>".join(
+                f"<span style='color:{FX_COLOURS[FX_FAMILY.get(n, '')]}'>{n}</span>" for n in found) if found else "")
+            + (f" <span style='color:{DIM}'>({note})</span>" if note else "") for what, found, note in stages)
+        where = f"in {here.name}" if here else "anywhere in the song"
+        plain = ", then ".join(what + (": " + " and ".join(found) if found else "") + (f" ({note})" if note else "")
+                               for what, found, note in stages)
+        return f"<span style='color:{DIM}'>path</span>  {html} <span style='color:{DIM}'> · {where}</span>", f"Sound path {where}: {plain}"
 
     def show_playheads(self, beat):
         """Light the instructions sounding now, when the selected cell is the one playing."""
@@ -3914,6 +4000,7 @@ class Main(QMainWindow):
         self.style_transport()
         self.show_where(None)
         self.show_playheads(None)
+        self.show_effects(None)
         self.grid.update()
         self.ribbon.update()
 
@@ -3933,6 +4020,7 @@ class Main(QMainWindow):
                     self.grid.update()
                     self.ribbon.update()
                     self.show_playheads(beat)
+                    self.show_effects(beat)
             if self.server.failures:
                 self.statusBar().showMessage("scsynth: " + self.server.failures[-1], 6000)
                 del self.server.failures[:]

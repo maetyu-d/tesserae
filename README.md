@@ -517,6 +517,8 @@ Effects on one thing run in the order they were first asked for, and each thing 
 
 A bar that runs through several sections is drawn as one. Where its settings change there is a mark and the new values; a setting that sweeps is drawn as a shape along the bar. Click a bar and the code that asks for it is selected. The rows are read-only, and each section is drawn as it first plays, as its cells are.
 
+Below the grid, the line under the title is the path of the selected thing's sound, in order: `hat: highpass → fader → drums bus: compress, ping → song: reverb → out`. For a cell or a section it lists the effects in that section; for a track or the setup, those anywhere in the song. In the code, a ring in the margin marks each line that asks for an effect, in that effect's colour, and fills while the effect is running.
+
 **Your own.** Any compiled SynthDef in the `effects` folder that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. `effects/compile.scd` builds the ones above and shows the pattern.
 
 **What to know.** An instrument with no `out` control plays straight to the song and passes through no track or bus effects, only those on the whole song. Four of the instruments that ship are like this: `pluck`, `pulseRisset`, `sawSynth` and `waveguideFlute`. Bake leaves a cell that asks for an effect alone, since plain notes would lose it.

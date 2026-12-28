@@ -215,5 +215,43 @@ class EffectRows(unittest.TestCase):
         self.assertEqual(g.layout()[1], below - ui.LANE_H - 4)
 
 
+    def test_marks_in_the_code_and_the_path(self):
+        w, p = self.w, self.w.project
+        by = {t.name: t for t in p.tracks}
+        sec = {s.name: s for s in p.sections}
+        w.select(("section", sec["Dub"].id))
+        self.assertEqual(w.editor.fx_marks, {1: ("ping", False)})          # the second line asks; nothing is playing
+        self.assertEqual(w.route_said, "Sound path in Dub: each track, then drums bus: compress and ping (from kick, snare, hat), "
+                                       "then song: reverb, then out")
+        w.show_effects(50.0)                                               # Dub is playing
+        self.assertEqual(w.editor.fx_marks, {1: ("ping", True)})
+        w.show_effects(10.0)                                               # Plain is: the bus has no echo then
+        self.assertEqual(w.editor.fx_marks, {1: ("ping", False)})
+        w.select(("track", by["hat"].id))
+        self.assertEqual(w.editor.fx_marks, {3: ("highpass", False)})      # the comment that mentions no fx( is not marked
+        w.show_effects(10.0)
+        self.assertEqual(w.editor.fx_marks, {3: ("highpass", True)})       # on for the whole song
+        self.assertEqual(w.route_said, "Sound path anywhere in the song: hat: highpass, then fader, then drums bus: compress and ping "
+                                       "and crush, then song: reverb and lowpass, then out")
+        self.assertIn("drums bus", w.route.text())
+        w.select(("cell", by["lead"].id, sec["Dub"].id))
+        self.assertEqual(w.route_said, "Sound path in Dub: lead: delay, then fader, then song: reverb, then out")
+        self.assertIn(w.route_said, w.describe())
+        w.show_effects(96.0)                                               # the last Plain: this cell's code is not what is playing
+        self.assertEqual(set(w.editor.fx_marks.values()), {("delay", False)})
+        w.show_effects(70.0)
+        self.assertEqual(set(w.editor.fx_marks.values()), {("delay", True)})
+        w.select(("setup",))
+        w.show_effects(20.0)
+        self.assertEqual(sorted(w.editor.fx_marks.values()), [("compress", True), ("reverb", True)])
+        w.select(("form",))
+        self.assertEqual((w.editor.fx_marks, w.route.isVisible()), ({}, False))
+        by["bass"].instrument = "pluck"                                    # a sound with no out
+        w.changed()
+        w.select(("track", by["bass"].id))
+        self.assertIn("bass (its sound has no out, so it passes no track or bus effects), then song", w.route_said)
+        w.editor.numbers.grab()
+
+
 if __name__ == "__main__":
     unittest.main()
