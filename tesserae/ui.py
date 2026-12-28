@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QPointF, QRegularExpression, QSettings, QSizeF, Signal
-from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPalette, QPen, QPolygonF,
+from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF,
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
@@ -191,6 +191,8 @@ Effects are drawn as bars, named and coloured by kind: under a track's cells, on
 and on a row for the whole song. Each section is shown as it first plays. Click a bar to go to the code that asks for it.
 In the code, a ring in the margin marks each line that asks for an effect, and fills while that effect is running.
 Under the title, the path says what the selection's sound passes through, in order.
+View &gt; Signal Flow draws all of it in the arrangement's place: each track through its effects and fader, into its bus or the
+song, and out. Effects are lit while they run; click anything to go to its code.
 There are: bandpass, chorus, compress, crush, delay, drive, hall, highpass, lowpass, pan, phaser, ping, reverb, ring, shift, tremolo, width.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
@@ -2285,6 +2287,208 @@ class Grid(QWidget):
             menu.exec(where)
 
 
+class Flow(QWidget):
+    """The signal flow, whole: every track through its effects and fader, into its bus or the song, and out.
+    Effects are lit while they run; at rest, with a cell or section chosen, those of that section are."""
+    ROW, BOX_H, CHIP_H, TRACK_W = 52, 38, 22, 150
+
+    def __init__(self, main):
+        super().__init__()
+        self.main, self.beat, self.tall = main, None, 0
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.handles = Handles(self)
+
+    def plan(self):
+        """What is drawn: (boxes, wires, width, height). A box is a dict with kind "track", "fx", "fader", "bus",
+        "song" or "out" and its rect; a wire is (from point, to point, colour, whether it skips the effects)."""
+        m, proj = self.main, self.main.project
+        lanes, _, buses = m.grid.fx()
+        fm = QFontMetricsF(mono(10))
+        half = self.CHIP_H / 2
+
+        def chain(x, mid, scope):
+            chips = []
+            for name in lanes.get(scope, ()):
+                w = fm.horizontalAdvance(name) + 18
+                chips.append(dict(kind="fx", scope=scope, name=name, rect=QRectF(x, mid - half, w, self.CHIP_H)))
+                x += w + 8
+            return chips, x
+        boxes, wires, ends, y = [], [], {}, 16
+        for i, t in enumerate(proj.tracks):
+            mid, colour = y + self.ROW / 2, TRACK_COLOURS[i % len(TRACK_COLOURS)]
+            boxes.append(dict(kind="track", track=t, colour=colour, rect=QRectF(16, mid - self.BOX_H / 2, self.TRACK_W, self.BOX_H)))
+            inst = m.library.get(t.instrument)
+            direct = inst is not None and not inst.routed          # no out control: it plays straight to the song
+            x = 16 + self.TRACK_W + 16
+            if not direct:
+                chips, x = chain(x, mid, ("track", t.id))
+                boxes += chips + [dict(kind="fader", track=t, rect=QRectF(x, mid - half, 52, self.CHIP_H))]
+                wires.append((QPointF(16 + self.TRACK_W, mid), QPointF(x, mid), colour, False))
+                x += 52
+            ends[t.id] = (x, mid, colour, direct)
+            y += self.ROW
+        tracks_end = max([x for x, *_ in ends.values()] + [16 + self.TRACK_W])
+        col, bus_at, taken = tracks_end + 80, {}, []
+        for i, (name, members) in enumerate(buses.items()):
+            mids = [ends[t.id][1] for t in members]
+            mid = sum(mids) / len(mids) if mids else y + self.ROW / 2
+            while any(abs(mid - other) < self.ROW - 6 for other in taken):
+                mid += self.ROW
+            taken.append(mid)
+            y = max(y, mid + self.ROW / 2)
+            colour = BUS_COLOURS[i % len(BUS_COLOURS)]
+            boxes.append(dict(kind="bus", name=name, colour=colour, members=members, rect=QRectF(col, mid - self.BOX_H / 2, 112, self.BOX_H)))
+            chips, x = chain(col + 112 + 12, mid, ("bus", name))
+            boxes += chips
+            wires.append((QPointF(col + 112, mid), QPointF(x, mid), colour, False))
+            bus_at[name] = (x, mid, colour)
+        song_x = max([x for x, *_ in bus_at.values()] + [tracks_end]) + 80
+        song_mid = max(16 + self.ROW / 2, (16 + y) / 2)
+        boxes.append(dict(kind="song", rect=QRectF(song_x, song_mid - self.BOX_H / 2, 84, self.BOX_H)))
+        chips, x = chain(song_x + 84 + 12, song_mid, ("all",))
+        boxes += chips + [dict(kind="out", rect=QRectF(x + 28, song_mid - self.BOX_H / 2, 60, self.BOX_H))]
+        wires.append((QPointF(song_x + 84, song_mid), QPointF(x + 28, song_mid), TEXT, False))
+        for t in proj.tracks:
+            x0, mid, colour, direct = ends[t.id]
+            bus = "" if direct else m.score.bus_of(t)
+            to = QPointF(col, bus_at[bus][1]) if bus in bus_at else QPointF(song_x, song_mid)
+            wires.append((QPointF(x0, mid), to, colour, direct))
+        for x0, mid, colour in bus_at.values():
+            wires.append((QPointF(x0, mid), QPointF(song_x, song_mid), colour, False))
+        return boxes, wires, x + 28 + 60 + 24, max(y, song_mid + self.ROW / 2) + 16
+
+    def lit(self, scope, name):
+        """Whether to draw an effect as on: running now while playing; at rest, in the chosen section if there is one."""
+        m = self.main
+        if self.beat is not None:
+            return m.effect_running(scope, name, self.beat, None)
+        s = m.sel_section() if m.selection[0] in ("cell", "section") else None
+        return s is None or any(sid == s.id for sid, *_ in m.grid.fx()[1].get((scope, name), ()))
+
+    def refit(self):
+        _, _, w, h = self.plan()
+        self.tall = h
+        self.setMinimumSize(int(w * Z), int(h * Z))
+        self.resize(max(self.width(), int(w * Z)), max(self.height(), int(h * Z)))
+        self.update()
+        self.sync_access()
+
+    def sync_access(self):
+        if getattr(self.main, "ready", False):
+            self.handles.sync(self.access_items)
+
+    def words(self, box):
+        """A box as a screen reader should say it."""
+        m, kind = self.main, box["kind"]
+        if kind == "track":
+            t = box["track"]
+            return f"Track {t.name}, sound {t.instrument}" + ("" if m.project.audible(t) else ", silent")
+        if kind == "fader":
+            return f"{box['track'].name}'s fader, level {round(box['track'].gain * 100)} percent"
+        if kind == "fx":
+            return f"{box['name']} on {m.grid.fx_label(box['scope'])}" + (", on" if self.lit(box["scope"], box["name"]) else ", off")
+        if kind == "bus":
+            return f"Bus {box['name']}: " + (" and ".join(t.name for t in box["members"]) or "no tracks") + " play into it"
+        return "The whole song" if kind == "song" else "Out"
+
+    def press(self, box):
+        """Go to the code behind a box."""
+        m, kind = self.main, box["kind"]
+        if kind in ("track", "fader"):
+            m.select(("track", box["track"].id))
+        elif kind == "fx":
+            m.grid.pick_fx(box["scope"], box["name"], m.sel_section() if m.selection[0] in ("cell", "section") else None)
+        elif kind == "bus":
+            m.grid.pick_fx(("bus", box["name"]), None, None)
+        elif kind == "song":
+            m.select(("setup",))
+        self.setFocus()
+
+    def access_items(self):
+        return [item(("flow", i), "button", self.words(b), b["rect"],
+                     "Part of the signal flow. Pressing this selects the code behind it." if b["kind"] != "out" else "",
+                     (lambda b=b: self.press(b)) if b["kind"] != "out" else None)
+                for i, b in enumerate(self.plan()[0])]
+
+    def mousePressEvent(self, e):
+        at = QPointF(e.position().x() / Z, e.position().y() / Z)
+        hit = next((b for b in self.plan()[0] if b["rect"].contains(at)), None)
+        if hit and hit["kind"] != "out" and e.button() == Qt.LeftButton:
+            self.press(hit)
+
+    @painted
+    def paintEvent(self, _, p):
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(BG))
+        p.scale(Z, Z)
+        m = self.main
+        boxes, wires, _, _ = self.plan()
+        small, bold, chip = QFont(self.font()), QFont(self.font()), mono(10)
+        small.setPointSize(11)
+        bold.setPointSize(13)
+        bold.setBold(True)
+        p.setBrush(Qt.NoBrush)
+        for a, b, colour, direct in wires:
+            ink = QColor(colour)
+            ink.setAlpha(150)
+            p.setPen(QPen(ink, 1.6, Qt.DashLine if direct else Qt.SolidLine))      # dashed: it passes no effects on the way
+            path = QPainterPath(a)
+            bend = max(20.0, (b.x() - a.x()) / 2)
+            path.cubicTo(QPointF(a.x() + bend, a.y()), QPointF(b.x() - bend, b.y()), b)
+            p.drawPath(path)
+        sel = m.selection
+        for box in boxes:
+            r, kind = box["rect"], box["kind"]
+            if kind == "fx":
+                on = self.lit(box["scope"], box["name"])
+                colour = QColor(FX_COLOURS[FX_FAMILY.get(box["name"], "")])
+                fill, edge = QColor(colour), QColor(colour)
+                fill.setAlpha(120 if on else 0)
+                edge.setAlpha(230 if on else 110)
+                p.setPen(QPen(edge, 1.2, Qt.SolidLine if on else Qt.DotLine))       # off is dotted and hollow, not only fainter
+                p.setBrush(QColor(BG))
+                p.drawRoundedRect(r, 5, 5)
+                p.setBrush(fill)
+                p.drawRoundedRect(r, 5, 5)
+                p.setPen(QColor(TEXT if on else DIM))
+                p.setFont(chip)
+                p.drawText(r, Qt.AlignCenter, box["name"])
+                continue
+            if kind == "fader":
+                t = box["track"]
+                p.setPen(QPen(QColor(LINE), 1))
+                p.setBrush(QColor(BG))
+                p.drawRoundedRect(r, 5, 5)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(DIM))
+                p.drawRoundedRect(QRectF(r.x() + 6, r.bottom() - 6, (r.width() - 12) * min(t.gain, 1.5) / 1.5, 2.5), 1, 1)
+                p.setPen(QColor(DIM))
+                p.setFont(chip)
+                p.drawText(r.adjusted(0, 0, 0, -5), Qt.AlignCenter, "fader")
+                continue
+            hue = QColor(box.get("colour", TEXT))
+            chosen = (kind == "track" and sel[0] in ("track", "cell") and sel[1] == box["track"].id) or (kind == "song" and sel[0] == "setup")
+            p.setPen(QPen(QColor(ACCENT), 2) if chosen else Qt.NoPen)
+            p.setBrush(QColor(PANEL))
+            p.drawRoundedRect(r, 6, 6)
+            p.setPen(Qt.NoPen)
+            p.setBrush(hue)
+            p.drawRoundedRect(QRectF(r.x(), r.y(), 6, r.height()), 2, 2)
+            quiet = kind == "track" and not m.project.audible(box["track"])
+            p.setPen(QColor(DIM) if quiet else hue.lighter(125) if kind in ("track", "bus") else QColor(TEXT))
+            p.setFont(bold)
+            name = box["track"].name if kind == "track" else box.get("name", kind)
+            under = (box["track"].instrument + (" · muted" if quiet else "") if kind == "track" else "bus" if kind == "bus" else "")
+            fm = p.fontMetrics()
+            p.drawText(QRectF(r.x() + 13, r.y() + (2 if under else 0), r.width() - 18, 20 if under else r.height()),
+                       Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(name, Qt.ElideRight, int(r.width() - 18)))
+            if under:
+                p.setPen(QColor(DIM))
+                p.setFont(small)
+                p.drawText(QRectF(r.x() + 13, r.y() + 19, r.width() - 18, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(under, Qt.ElideRight, int(r.width() - 18)))
+
+
 class Ribbon(QWidget):
     """The form played out, in real time: each section as it comes, layered where playheads
     overlap, wider where the tempo is slower, with the tempo drawn underneath."""
@@ -2771,6 +2975,12 @@ class Main(QMainWindow):
         scroll.setWidgetResizable(True)
         self.grid = Grid(self, scroll)
         scroll.setWidget(self.grid)
+        self.flow = Flow(self)              # the signal flow, in the arrangement's place when asked for
+        self.flow_scroll = QScrollArea()
+        self.flow_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.flow_scroll.setWidget(self.flow)
+        self.flow_scroll.setStyleSheet(f"QScrollArea {{ background:{BG} }}")
+        self.flow_scroll.hide()
 
         # the inspector: one strip above the code, for the selected track, section or project
         self.dim_labels = []
@@ -2901,6 +3111,7 @@ class Main(QMainWindow):
         v.setSpacing(0)
         v.addWidget(self.ribbon)
         v.addWidget(scroll, 1)
+        v.addWidget(self.flow_scroll, 1)
         split.addWidget(top)
         split.addWidget(lower)
         split.setStretchFactor(1, 1)
@@ -2942,6 +3153,9 @@ class Main(QMainWindow):
         self.show_help = act(m, "Language Reference", self.reference_toggled, "Ctrl+/")
         self.show_help.setCheckable(True)
         self.show_help.setChecked(self.settings.value("reference", False, type=bool))
+        self.show_flow = act(m, "Signal Flow", self.flow_toggled, "Ctrl+Shift+F")
+        self.show_flow.setCheckable(True)
+        self.show_flow.setChecked(self.settings.value("flow", False, type=bool))
         m.addSeparator()
         sub = m.addMenu("Arrangement Cells Show")
         group = QActionGroup(self)
@@ -2961,6 +3175,7 @@ class Main(QMainWindow):
         act(m, "Smaller Text", lambda: self.step_scale(-1), "Ctrl+Alt+-")
         act(m, "Describe the Selection", lambda: self.announce(self.describe(), force=True), "Ctrl+I")
         self.reference_toggled()
+        self.flow_toggled(say=False)
         m = mb.addMenu("Go")
         act(m, "Setup", lambda: self.go("setup"), "Ctrl+1")
         act(m, "Form", lambda: self.go("form"), "Ctrl+2")
@@ -3207,6 +3422,18 @@ class Main(QMainWindow):
         self.help.setVisible(on)
         self.side_panel()
 
+    def flow_toggled(self, say=True):
+        """The signal flow takes the arrangement's place, or gives it back."""
+        on = self.show_flow.isChecked()
+        self.settings.setValue("flow", on)
+        self.grid.scroll.setVisible(not on)
+        self.flow_scroll.setVisible(on)
+        if on:
+            self.flow.refit()
+        self.fit()
+        if say:
+            self.announce("Signal flow: every track through its effects, into its bus or the song, and out" if on else "Arrangement")
+
     def side_panel(self):
         """The right-hand column: as wide as it needs, gone when there is nothing in it."""
         on, sound = self.show_help.isChecked(), self.sel_track() is not None
@@ -3223,7 +3450,7 @@ class Main(QMainWindow):
             self.fitted = True
         total = sum(self.split.sizes())
         if self.fitted and total:
-            need = self.grid.bottom() + 58 + (self.ribbon.height() if self.ribbon.isVisible() else 0)
+            need = (self.flow.tall if self.show_flow.isChecked() else self.grid.bottom()) + 58 + (self.ribbon.height() if self.ribbon.isVisible() else 0)
             top = max(150, min(need, int(total * 0.62)))
             self.split.setSizes([top, total - top])
 
@@ -3508,6 +3735,9 @@ class Main(QMainWindow):
         if marks != self.editor.fx_marks:
             self.editor.fx_marks = marks
             self.editor.numbers.update()
+        if self.flow_scroll.isVisible():        # the flow lights what is running too
+            self.flow.beat = beat
+            self.flow.refit()
 
     def effect_running(self, scope, name, beat, section):
         """Whether an effect is on at a beat of the song. scope None is any track's; a section given must be the

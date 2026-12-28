@@ -253,5 +253,66 @@ class EffectRows(unittest.TestCase):
         w.editor.numbers.grab()
 
 
+    def test_the_signal_flow_view(self):
+        from PySide6.QtCore import QPointF
+        ui, w, p = self.ui, self.w, self.w.project
+        by = {t.name: t for t in p.tracks}
+        sec = {s.name: s for s in p.sections}
+        self.assertTrue(w.grid.scroll.isVisible() and not w.flow_scroll.isVisible())      # off unless asked for
+        w.show_flow.setChecked(True)
+        w.flow_toggled()
+        self.assertTrue(w.flow_scroll.isVisible() and not w.grid.scroll.isVisible())
+        f = w.flow
+        boxes, wires, wide, tall = f.plan()
+        kinds = [b["kind"] for b in boxes]
+        self.assertEqual((kinds.count("track"), kinds.count("fader"), kinds.count("bus"), kinds.count("song"), kinds.count("out")),
+                         (6, 6, 1, 1, 1))
+        chips = [(w.grid.fx_label(b["scope"]), b["name"]) for b in boxes if b["kind"] == "fx"]
+        self.assertEqual(chips, [("hat", "highpass"), ("bass", "drive"), ("keys", "chorus"), ("lead", "delay"), ("lead", "ring"),
+                                 ("the drums bus", "compress"), ("the drums bus", "ping"), ("the drums bus", "crush"),
+                                 ("the whole song", "reverb"), ("the whole song", "lowpass")])
+        box = lambda kind, **want: next(b for b in boxes if b["kind"] == kind and all(b.get(k) == v for k, v in want.items()))
+        bus, song = box("bus")["rect"], box("song")["rect"]
+        ends = lambda t: [b for a, b, _, _ in wires if abs(a.y() - box("track", track=by[t])["rect"].center().y()) < 1][-1]
+        self.assertEqual(ends("kick"), QPointF(bus.x(), bus.center().y()))          # the drums go to their bus
+        self.assertEqual(ends("bass"), QPointF(song.x(), song.center().y()))        # the rest straight to the song
+        # left to right: a track's effects, its fader, the bus, the song, out
+        xs = [box("track", track=by["hat"])["rect"].x(), box("fx", name="highpass")["rect"].x(), box("fader", track=by["hat"])["rect"].x(),
+              bus.x(), box("fx", name="ping")["rect"].x(), song.x(), box("fx", name="reverb")["rect"].x(), box("out")["rect"].x()]
+        self.assertEqual(xs, sorted(xs))
+        # what is lit: everything at rest; a section's own when one is chosen; what is running while playing
+        w.select(("setup",))
+        self.assertTrue(all(f.lit(b["scope"], b["name"]) for b in boxes if b["kind"] == "fx"))
+        w.select(("section", sec["Dub"].id))
+        on = lambda: sorted(b["name"] for b in boxes if b["kind"] == "fx" and f.lit(b["scope"], b["name"]))
+        self.assertEqual(on(), ["chorus", "compress", "delay", "drive", "highpass", "ping", "reverb"])
+        w.show_effects(20.0)                                                        # Open is playing
+        self.assertEqual(on(), ["chorus", "compress", "delay", "highpass", "lowpass", "reverb"])
+        w.show_effects(None)
+        # presses go to the code
+        def press(b):
+            c = b["rect"].center()
+            QTest.mouseClick(f, Qt.LeftButton, Qt.NoModifier, (QPointF(c.x() * ui.Z, c.y() * ui.Z)).toPoint())
+            return w.selection
+        self.assertEqual(press(box("track", track=by["keys"])), ("track", by["keys"].id))
+        self.assertEqual(press(box("fx", name="chorus")), ("track", by["keys"].id))
+        self.assertEqual(press(box("fx", name="compress")), ("setup",))
+        self.assertEqual(press(box("bus")), ("track", by["kick"].id))
+        self.assertEqual(press(box("song")), ("setup",))
+        said = [i["name"] for i in f.access_items()]
+        self.assertIn("Bus drums: kick and snare and hat play into it", said)
+        self.assertIn("ping on the drums bus, on", said)
+        self.assertIn("hat's fader, level 80 percent", said)
+        by["bass"].instrument = "pluck"                                             # no out: straight to the song, no fader
+        w.changed()
+        boxes, wires, _, _ = f.plan()
+        self.assertEqual([b["kind"] for b in boxes].count("fader"), 5)
+        self.assertEqual(sum(1 for *_, direct in wires if direct), 1)
+        w.grab()
+        w.show_flow.setChecked(False)
+        w.flow_toggled()
+        self.assertTrue(w.grid.scroll.isVisible() and not w.flow_scroll.isVisible())
+
+
 if __name__ == "__main__":
     unittest.main()
