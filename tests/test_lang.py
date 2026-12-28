@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 from tesserae.lang import Context, layout, run, tidy, with_heads, with_rows  # noqa: E402
 
 

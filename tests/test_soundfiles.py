@@ -1,7 +1,6 @@
 """Sound files brought in from outside: read whatever their kind, named for their files, and played by replay( )."""
 
 import array
-import atexit
 import math
 import random
 import shutil
@@ -13,6 +12,7 @@ import unittest
 import wave
 from pathlib import Path
 
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 from tests.test_frozen import LIBRARY, SCSYNTH, scored, song
 from tesserae import audio, frozen, soundfiles
 from tesserae.importing import ImportProblem
@@ -26,10 +26,7 @@ CONVERTS = bool(shutil.which("afconvert") or shutil.which("ffmpeg"))
 
 
 def folder():
-    """Somewhere for files, gone once the tests are over: sounds are large."""
-    path = tempfile.mkdtemp(prefix="tesserae-test-")
-    atexit.register(shutil.rmtree, path, True)
-    return Path(path)
+    return Path(tempfile.mkdtemp())
 
 
 def tone(path, seconds=1.0, hertz=440.0, rate=48000, channels=2, level=0.5):

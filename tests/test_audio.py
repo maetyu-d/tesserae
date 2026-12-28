@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 from tesserae import audio, instruments  # noqa: E402
 from tesserae.model import Project  # noqa: E402
 from tesserae.score import Score  # noqa: E402

@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("TESSERAE_SETTINGS", os.path.join(tempfile.mkdtemp(), "tesserae.ini"))   # not the real ones
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 try:
     from PySide6.QtCore import QEvent, QSettings, Qt, QPoint
     from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QColor

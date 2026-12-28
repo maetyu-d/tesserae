@@ -11,6 +11,7 @@ import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from tesserae import audio, exporting, frozen, instruments  # noqa: E402

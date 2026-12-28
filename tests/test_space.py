@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("TESSERAE_SETTINGS", os.path.join(__import__("tempfile").mkdtemp(), "tesserae.ini"))   # not the real ones
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 from tesserae import instruments, lang  # noqa: E402
 from tesserae.lang import Context, run  # noqa: E402
 from tesserae.model import Project  # noqa: E402

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
 from tesserae import instruments  # noqa: E402
 from tesserae.model import Project  # noqa: E402
 from tesserae.score import FORM_BARS, Score  # noqa: E402
