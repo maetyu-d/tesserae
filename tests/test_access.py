@@ -213,9 +213,10 @@ class Accessibility(unittest.TestCase):
 
         class Quiet:
             failures = []
+            peak = ask_levels = drain = staticmethod(lambda *a: None)
 
             class mix:
-                missed = set()
+                missed, meters = set(), {}
         server = w.server
         w.player, w.server = Stub(), Quiet()
         w.set_access("motion", True)

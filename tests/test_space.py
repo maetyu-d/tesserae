@@ -899,8 +899,9 @@ class Window(unittest.TestCase):
             def pump(self): pass
         class Quiet:
             failures = []
+            peak = ask_levels = drain = staticmethod(lambda *a: None)
             class mix:
-                missed = {"loop"}
+                missed, meters = {"loop"}, {}
         said = []
         self.w.announce = lambda text, **kw: said.append((text, kw))
         self.w.player, self.w.server = Still(), Quiet()

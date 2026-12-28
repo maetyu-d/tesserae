@@ -1,13 +1,20 @@
 (
 // amp is the track's fader. The trim is the language's gain( ): a line in decibels
 // from trimFrom to trimTo over trimTime seconds, restarted by t_trim.
-SynthDef(\tesseraeStrip, { |in=16, out=0, amp=1, trimFrom=0, trimTo=0, trimTime=0, t_trim=0|
+// What leaves it is measured for the meters: its peak, the louder of left and right, falling about 24 dB a second, is
+// kept on the control bus `meter`.
+SynthDef(\tesseraeStrip, { |in=16, out=0, amp=1, trimFrom=0, trimTo=0, trimTime=0, t_trim=0, meter=16000|
     var phase = Sweep.kr(t_trim, 1 / trimTime.max(0.001)).clip(0, 1);
     var trim = (trimFrom + ((trimTo - trimFrom) * phase)).dbamp;
-    Out.ar(out, In.ar(in, 2) * Lag.kr(amp, 0.05) * Lag.kr(trim, 0.01))
+    var sig = In.ar(in, 2) * Lag.kr(amp, 0.05) * Lag.kr(trim, 0.01);
+    Out.kr(meter, A2K.kr(Amplitude.ar(sig[0].abs.max(sig[1].abs), 0, 0.85)));
+    Out.ar(out, sig)
 }).writeDefFile(thisProcess.nowExecutingPath.dirname);
-SynthDef(\tesseraeLimiter, { |out=0|
-    ReplaceOut.ar(out, Limiter.ar(In.ar(out, 2), 0.95, 0.01))
+// The song's left and right peaks as they reach the limiter, before it turns anything down, go to `meter` and the bus after.
+SynthDef(\tesseraeLimiter, { |out=0, meter=0|
+    var sig = In.ar(out, 2);
+    Out.kr(meter, A2K.kr(Amplitude.ar(sig, 0, 0.85)));
+    ReplaceOut.ar(out, Limiter.ar(sig, 0.95, 0.01))
 }).writeDefFile(thisProcess.nowExecutingPath.dirname);
 // Live sampling. The recorder sits after the strips and before the limiter, and writes the
 // song's own stereo mix into a buffer. A replay reads part of a buffer, from `from` to `to` of

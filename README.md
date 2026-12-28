@@ -180,6 +180,15 @@ The status line counts a cell's meetings, and the board view and the cell grid r
 
 `examples/13-collisions.tesserae` is built on this: four playheads cross a silent board and a note sounds only where two collide, a kick's two playheads strike in the middle and bounce apart, and the hat and bass use `chance:`, `take(visit)`, `wander` and `shuffle`.
 
+### Meters
+
+Levels are shown in two places, on one scale: a bar from −48 to +6 dB, filled to the level now, with a tick where it has been highest in the last second and a half.
+
+- **Beside each track's fader**, in its header: the coloured bar is the level the track is set to, with a handle to drag (double-click it to put the level back; the decibels show while it moves), and the thin pale line under it is what comes out, after `gain( )`, the fader, mute and solo. The bars start at the same place in every row, so tracks can be compared straight down the column. A bus has one too, after its effects. The shaded end of each bar is above 0 dB.
+- **At the right of the top bar**: the whole song, left over right, as it reaches the limiter. The shaded end of the bar is where the limiter starts to turn the song down, which dulls it and makes it pump; it turns red once the song has reached it. The number beside it is the highest level of late, and it reads `limiting 3.0 dB` while the limiter is working: lower the tracks until it stops.
+
+They are redrawn as often as the screen is, and the sound is measured afresh about a hundred times a second. The meters keep moving after Stop while echoes and reverbs die away. They show peaks, not loudness, so a drum reads higher than a pad that sounds as loud. Export WAV is limited in the same way as playing, but nothing is metered while it is written.
+
 ### The menus
 
 Each menu is named for what it works on, and the Track, Section and Cell menus hold everything that right-clicking one offers, so all of it can be reached from the keyboard. Items with nothing to act on are greyed out. On a Mac, Ctrl is ⌘, and **Help** searches every menu.
@@ -230,12 +239,12 @@ With **Loop section** on, everything outside the looped section is dimmed. The p
 | Track and section colours | **Colour-blind safe** swaps in colours that stay apart under the common kinds of colour blindness. |
 | Strong outline | A thick outline follows the keyboard focus between panes, boxes and buttons. |
 | Wide text cursor | Four times as wide, in the code. |
-| Reduce motion | While playing, playheads and lit cells move once a beat instead of continuously. |
+| Reduce motion | While playing, playheads and lit cells move once a beat instead of continuously, and the meters show the highest level of late, a few times a second, in place of a moving bar. |
 | Screen reader support | Off to begin with. Lets a screen reader explore what is drawn, and sends it announcements: see below. Also **View → Screen Reader Support** (Ctrl+Alt+R). |
 | Speak announcements aloud | Speaks what is selected, and mistakes and fixes, in the computer's voice. |
 | Sound a cue for a mistake | The system alert sounds when working code stops working. |
 
-Nothing rests on colour alone: a mistake has a `!` badge, a lit mute or solo button is ringed, the playing section in the form strip has a `▶`, and the selected cell has a heavier outline while the arrangement has the keyboard.
+Nothing rests on colour alone: a meter over its limit is past the shaded mark and says `limiting`, a mistake has a `!` badge, a lit mute or solo button is ringed, the playing section in the form strip has a `▶`, and the selected cell has a heavier outline while the arrangement has the keyboard.
 
 **Everything by keyboard.**
 
@@ -248,7 +257,7 @@ Nothing rests on colour alone: a mistake has a `!` badge, a lit mute or solo but
 | Ctrl+1 to Ctrl+5 | Setup, form, this track's code, this section's code, back to the cell. |
 | Ctrl+Alt+arrows | The neighbouring cell, from anywhere. |
 | Ctrl+Alt+M, Ctrl+Alt+S | Mute or solo the track, from anywhere. |
-| Ctrl+I | Describe the selection: its track, section, length and what its code gives. |
+| Ctrl+I | Describe the selection: its track, section, length and what its code gives, and how loud its track and the song are just now. |
 
 **Screen readers.** Everything to do with screen readers and speech is off until you turn it on. Menus, boxes and buttons are named for a screen reader either way. With **Screen reader support** on, everything drawn is also a real element a screen reader can move through, read and press, laid exactly over what it names:
 

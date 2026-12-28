@@ -5,15 +5,17 @@ import bisect
 import concurrent.futures
 import functools
 import json
+import math
 import os
 import random
 import tempfile
 import re
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QPointF, QRegularExpression, QSettings, QSizeF, Signal
-from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF,
+from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion,
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
@@ -21,10 +23,11 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QTextBrowser, QVBoxLayout, QWidget)
 
 from . import audio, bake, frozen, importing, instruments, lang, recovery
-from .model import Project
+from .model import Project, Track
 from .score import FORM_BARS, Score
 
 HEADER_W, HEADER_H, ROW_H = 184, 62, 106
+METER_X = 74            # where the faders and meters start in the headers: one column, so levels can be compared down it
 LANE_H, BUS_H = 20, 44  # one effect's bar; the least height of a bus's row, or the song's
 # Effects are coloured by what kind of thing they do, and always named as well.
 FX_FAMILY = {"reverb": "space", "hall": "space", "width": "space", "delay": "time", "ping": "time",
@@ -447,6 +450,67 @@ def crossed_names(res, project):
     order = [t.name for t in project.tracks]
     names = sorted({v[3] for v in res.visits}, key=lambda n: order.index(n) if n in order else len(order))
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+# -- meters ----------------------------------------------------------------------
+METER_LO, METER_HI = -48.0, 6.0     # the decibels a meter's bar runs between; 0 is full scale
+METER_HOLD = 1.5                    # seconds the highest level of late stays marked
+LIMIT_DB = 20 * math.log10(audio.LIMIT)
+
+
+def decibels(amp):
+    return 20 * math.log10(amp) if amp and amp > 1e-9 else -180.0
+
+
+def meter_place(db):
+    """Where a level falls along a meter's bar, from 0 to 1."""
+    return min(1.0, max(0.0, (db - METER_LO) / (METER_HI - METER_LO)))
+
+
+def minus(db, places=0):
+    return f"{db:.{places}f}".replace("-", "−")
+
+
+def fader_words(gain):
+    """A track's level in decibels, as the meters give theirs."""
+    return f"{minus(decibels(gain), 1)} dB" if gain > 0 else "silent"
+
+
+def meter_ends(level, wide, scale):
+    """Where a meter's fill and its tick end, in quarters of a screen pixel. They are drawn at just these places, so two
+    that agree look the same and need no redrawing."""
+    return tuple(round(wide * meter_place(db) * scale * 4) for db in level) if level else (0, 0)
+
+
+def draw_meter(p, r, level, mark=0.0, over=None):
+    """A level along a bar: filled to where it is now, with a tick where it has been highest of late. The end of the
+    bar past `mark` decibels is shaded, as the part to keep out of. level is (decibels now, the highest of late) or None.
+    over: the colour of what is past the mark, for a meter where being past it matters. It is used only once the level
+    has been there, so that it is not lit while all is well; the place says so too, so it is not colour alone."""
+    fine = p.worldTransform().m11() * p.device().devicePixelRatioF()
+    round_ = min(2.0, r.height() / 2)
+    wide, held = (end / fine / 4 for end in meter_ends(level, r.width(), fine))
+    at = r.x() + r.width() * meter_place(mark)
+    past = bool(over) and r.x() + max(wide, held) > at
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(LINE))
+    p.drawRoundedRect(r, round_, round_)
+    zone = QColor(over if past else DIM)
+    zone.setAlpha(105 if past else 80)
+    p.setBrush(zone)
+    p.drawRoundedRect(QRectF(at, r.y(), r.right() - at, r.height()), round_, round_)
+    if wide > 0.5:
+        fill = QColor(TEXT)
+        fill.setAlpha(205)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(r.x(), r.y(), wide, r.height()), round_, round_)
+        if over and r.x() + wide > at:
+            p.setBrush(QColor(over))
+            p.drawRect(QRectF(at, r.y(), r.x() + wide - at, r.height()))
+    if held > 0:
+        x, out = r.x() + held, 1 if r.height() < 4 else 0       # on a slim bar the tick stands a little proud
+        p.setPen(QPen(QColor(over if over and x > at else TEXT), 1.5))
+        p.drawLine(QPointF(x, r.y() - out), QPointF(x, r.bottom() + out))
 
 
 def painted(draw):
@@ -987,6 +1051,7 @@ class Grid(QWidget):
         self.main, self.scroll = main, scroll
         self.ppb = 74.0          # pixels per bar
         self.drag = None         # (section, start x, start bars) while resizing
+        self.level_drag = None   # (track, start x, its level then) while its fader's handle is held
         self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
         self.trim_memo = None    # each track's fades, until something changes
         self.fx_memo = None      # the effects to draw, likewise
@@ -1000,6 +1065,12 @@ class Grid(QWidget):
         self.tile_drag = None    # (track, section, column, row, whether a playhead's start, where to) while dragging
         self.tile_edit = None    # (track id, section id, column, row) while typing into a tile
         self.tile = None         # (track id, section id, column, row): the cursor, while the keys work inside a board
+        # Playing moves only the playhead, the lit tiles and the meters. All the rest is kept as a picture, so that a
+        # frame costs little and the meters can keep up with the screen: see frame().
+        self.still, self.still_of, self.still_lit = None, None, None    # the picture; what it was drawn for; its lit tiles
+        self.moving = False      # whether the next paint is for a frame, with nothing changed but what moves
+        self.heads, self.drawn = [], ([], {})       # the playheads to draw; those on screen now, and the meters
+        self.shown = None        # the beat they are at
         self.entry = TileEntry(self)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -1322,12 +1393,196 @@ class Grid(QWidget):
         return ("none", None, None, None)
 
     # -- painting --------------------------------------------------------------
+    def update(self, *_):
+        """Something has changed: everything is to be drawn afresh."""
+        self.still = None
+        super().update()
+
+    def beat(self):
+        """The beat to show, or None at rest. With reduced motion it moves once a beat."""
+        now = self.main.player.position if self.main.player else None
+        if now is None or not self.main.acc["motion"] or self.shown is None or int(now) != int(self.shown):
+            self.shown = now
+        return self.shown
+
+    def heads_at(self, beat):
+        """The playheads: (x, bar.beat within the section) for each section sounding at a beat."""
+        heads, fine = [], Z * self.devicePixelRatioF() * 4       # it glides by quarters of a screen pixel
+        if beat is not None:
+            column = {s.id: (sx, w) for s, sx, w in self.section_spans()}
+            for part in self.main.score.parts_at(beat):
+                if part.section.id in column:
+                    bpb, (sx, w) = self.project.bar_beats(part.section), column[part.section.id]
+                    local = float(beat - part.start)
+                    x = sx + (local / bpb * self.ppb) % max(w, 1)
+                    heads.append((round(x * fine) / fine, f"{int(local // bpb) + 1}.{int(local % bpb) + 1}"))
+        return heads
+
+    def lit_now(self, beat):
+        """In the board view, the tiles lit at a beat: they are part of the picture."""
+        if beat is None or self.main.cell_text != "board":
+            return None
+        lit = {}
+        for part in self.main.score.parts_at(beat):
+            for t in self.project.tracks:
+                met = set()
+                lit[t.id, part.section.id] = (self.lit_cells(t, part.section, beat, met), met)
+        return lit
+
+    def meters(self):
+        """Where each meter in the headers is: {its name: its place}."""
+        ox, _ = self.offsets()
+        wide = HEADER_W - METER_X - 16
+        rows, _ = self.layout()
+        return {**{("track", t.id): QRectF(ox + METER_X, y + ROW_H - 12, wide, 3) for t, y, _ in rows},
+                **{("bus", name): QRectF(ox + METER_X, y + 12, wide, 3) for name, y, _ in self.extra[1]}}
+
+    def fader(self, track, top):
+        """A track's fader in its header: (its groove, where its handle is along it)."""
+        ox, _ = self.offsets()
+        g = QRectF(ox + METER_X, top + ROW_H - 24, HEADER_W - METER_X - 16, 5)
+        return g, g.x() + g.width() * min(track.gain, 1.5) / 1.5
+
+    def on_handle(self, track, pos):
+        """Whether a point is on a track's fader handle. Only the handle is taken hold of, so that pressing the
+        header anywhere else selects the track and leaves its level alone."""
+        top = next((y for t, y, _ in self.layout()[0] if t is track), None)
+        if top is None:
+            return False
+        g, at = self.fader(track, top)
+        return self.offsets()[1] + HEADER_H <= pos.y() / Z and abs(pos.x() / Z - at) <= 7 and g.y() - 6 <= pos.y() / Z <= g.bottom() + 5
+
+    def fader_looks(self, track):
+        """What a track's fader shows: its level, and whether that is being changed, so is written beside it."""
+        return track.gain, self.main.level_run == track.id
+
+    def level_flag(self, track, top):
+        """Where a track's level is written while it is changed: above its handle, and inside the header."""
+        g, at = self.fader(track, top)
+        wide = QFontMetricsF(mono(10)).horizontalAdvance(fader_words(track.gain)) + 10
+        return QRectF(min(at - wide / 2, g.right() + 8 - wide), g.y() - 20, wide, 15)
+
+    def picture_of(self):
+        """What the picture depends on that can change without update( ) being called."""
+        ox, oy = self.offsets()
+        size = self.scroll.viewport().size()
+        return ox, oy, size.width(), size.height(), self.width(), self.height(), Z, self.devicePixelRatioF(), self.hasFocus()
+
+    def frame(self):
+        """Many times a second: draw what has moved since the last frame, and only that."""
+        if not self.isVisible():
+            return
+        beat = self.beat()
+        if self.still is None or self.still_of != self.picture_of() or self.still_lit != self.lit_now(beat):
+            return self.update()
+        self.heads = self.heads_at(beat)
+        was, had = self.drawn
+        region, fine = QRegion(), Z * self.devicePixelRatioF()
+
+        def redraw(r):
+            nonlocal region
+            region = region.united(QRect(int(r.x() * Z) - 2, int(r.y() * Z) - 2, int(r.width() * Z) + 5, int(r.height() * Z) + 5))
+        if self.heads != was:
+            _, oy = self.offsets()
+            for x, label in was + self.heads:
+                redraw(QRectF(x - 4, HEADER_H, 8, self.height() / Z))
+                redraw(QRectF(x - 2, oy + HEADER_H - 16, 14 + 9 * len(label), 15))
+        for key, r in self.meters().items():
+            if had.get(key) != meter_ends(self.main.level(key), r.width(), fine):
+                redraw(r)
+        for t, y, _ in self.layout()[0]:
+            looks = self.fader_looks(t)
+            if had.get(t.id) != looks:      # all of its row's end, as the handle and the figure over it both move
+                ox, _ = self.offsets()
+                redraw(QRectF(ox + 8, y + ROW_H - 48, HEADER_W - 12, 40))
+        if not region.isEmpty():
+            self.moving = True
+            super().update(region)
+
     @painted
     def paintEvent(self, _, p):
+        moving, self.moving = self.moving, False
+        of = self.picture_of()
+        if not moving or self.still is None or self.still_of != of:     # not asked for by frame(): anything may have changed
+            size, fine = self.scroll.viewport().size(), self.devicePixelRatioF()
+            self.still = QPixmap(max(1, round(size.width() * fine)), max(1, round(size.height() * fine)))
+            self.still.setDevicePixelRatio(fine)
+            self.still.fill(QColor(BG))
+            self.still_of, beat = of, self.beat()
+            self.still_lit, self.heads = self.lit_now(beat), self.heads_at(beat)
+            q = QPainter(self.still)
+            try:
+                q.translate(-self.scroll.horizontalScrollBar().value(), -self.scroll.verticalScrollBar().value())
+                self.draw_still(q, beat)
+            finally:
+                q.end()
+        p.drawPixmap(self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value(), self.still)
+        self.draw_moving(p)
+
+    def draw_moving(self, p):
+        """The playheads and the meters, over the picture of the rest."""
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(Z, Z)
+        ox, oy = self.offsets()
+        wide, high = self.width() / Z, self.height() / Z
+        _, bottom = self.layout()
+        p.save()
+        p.setClipRect(QRectF(ox + HEADER_W, oy + HEADER_H, wide, high), Qt.IntersectClip)      # under the headers
+        for px, _ in self.heads:
+            glow = QColor(ACCENT)
+            glow.setAlpha(50)
+            p.setPen(QPen(glow, 6))
+            p.drawLine(QPointF(px, HEADER_H), QPointF(px, bottom))
+            p.setPen(QPen(QColor(ACCENT), 2))
+            p.drawLine(QPointF(px, HEADER_H), QPointF(px, bottom))
+        p.restore()
+        p.save()
+        p.setClipRect(QRectF(ox + HEADER_W, oy, wide, HEADER_H), Qt.IntersectClip)
+        for px, label in self.heads:        # the playhead's flag: bar . beat
+            p.setFont(mono(10))
+            flag = QRectF(px - 1, oy + HEADER_H - 15, p.fontMetrics().horizontalAdvance(label) + 9, 13)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(ACCENT))
+            p.drawRoundedRect(flag, 2, 2)
+            p.setPen(QColor("#15161a"))
+            p.drawText(flag, Qt.AlignCenter, label)
+        p.restore()
+        p.setClipRect(QRectF(ox, oy + HEADER_H, HEADER_W, high), Qt.IntersectClip)
+        ends = {}
+        for key, r in self.meters().items():
+            level = self.main.level(key)
+            draw_meter(p, r, level)
+            ends[key] = meter_ends(level, r.width(), Z * self.devicePixelRatioF())
+        for ti, (t, y, _) in enumerate(self.layout()[0]):
+            self.draw_fader(p, t, y, QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)]))
+            ends[t.id] = self.fader_looks(t)
+        self.drawn = (list(self.heads), ends)
+
+    def draw_fader(self, p, track, y, hue):
+        """The level a track is set to, with a handle to drag. Its meter goes under it."""
+        g, at = self.fader(track, y)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(LINE))
+        p.drawRoundedRect(g, 2, 2)
+        p.setBrush(hue)
+        p.drawRoundedRect(QRectF(g.x(), g.y(), at - g.x(), 5), 2, 2)
+        p.setPen(QPen(QColor(PANEL), 1))
+        p.setBrush(QColor(TEXT))
+        p.drawRoundedRect(QRectF(at - 3, g.y() - 3.5, 6, 12), 2, 2)
+        if self.fader_looks(track)[1]:
+            flag = self.level_flag(track, y)
+            p.setPen(QPen(QColor(LINE), 1))
+            p.setBrush(QColor(BG))
+            p.drawRoundedRect(flag, 3, 3)
+            p.setPen(QColor(TEXT))
+            p.setFont(mono(10))
+            p.drawText(flag, Qt.AlignCenter, fader_words(track.gain))
+
+    def draw_still(self, p, now):
+        """Everything but the playheads, the meters and the faders. now: the beat sounding, or None."""
         p.setRenderHint(QPainter.Antialiasing)
         ox, oy = self.offsets()
         view = QSizeF(self.scroll.viewport().size()) / Z
-        p.fillRect(self.rect(), QColor(BG))
         p.scale(Z, Z)
         proj, sel = self.project, self.main.selection
         self.boards = {}
@@ -1347,7 +1602,6 @@ class Grid(QWidget):
             firsts.setdefault(part.section.id, part)
         column = {s.id: (sx, w) for s, sx, w in spans}
         rows_at, below = self.layout()
-        now = self.main.player.position if self.main.player else None        # the beat sounding, while playing
         for ti, (track, y, voice_rows) in enumerate(rows_at):
             colour = QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)])
             audible = proj.audible(track)
@@ -1518,24 +1772,6 @@ class Grid(QWidget):
             for x in (x0 + 1, x1 - 1):
                 p.drawLine(QPointF(x, HEADER_H), QPointF(x, bottom))
 
-        # playhead
-        beat = self.main.player.position if self.main.player else None
-        heads = []                       # (x, bar.beat within the section) for each section sounding now
-        if beat is not None:
-            for part in self.main.score.parts_at(beat):
-                bpb = proj.bar_beats(part.section)
-                if part.section.id in column:
-                    sx, w = column[part.section.id]
-                    local = float(beat - part.start)
-                    heads.append((sx + (local / bpb * self.ppb) % max(w, 1), f"{int(local // bpb) + 1}.{int(local % bpb) + 1}"))
-        for px, _ in heads:
-            glow = QColor(ACCENT)
-            glow.setAlpha(50)
-            p.setPen(QPen(glow, 6))
-            p.drawLine(QPointF(px, HEADER_H), QPointF(px, bottom))
-            p.setPen(QPen(QColor(ACCENT), 2))
-            p.drawLine(QPointF(px, HEADER_H), QPointF(px, bottom))
-
         # section headers, pinned to the top
         p.fillRect(QRectF(ox, oy, view.width(), HEADER_H), QColor(BG))
         bar_no = 1
@@ -1581,14 +1817,6 @@ class Grid(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(ACCENT))
             p.drawRoundedRect(QRectF(x0 + 2, oy + HEADER_H - 3, x1 - x0 - 4, 3), 1.5, 1.5)
-        for px, label in heads:   # the playhead's flag: bar . beat
-            p.setFont(tiny)
-            flag = QRectF(px - 1, oy + HEADER_H - 15, p.fontMetrics().horizontalAdvance(label) + 9, 13)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(ACCENT))
-            p.drawRoundedRect(flag, 2, 2)
-            p.setPen(QColor("#15161a"))
-            p.drawText(flag, Qt.AlignCenter, label)
 
         # track headers, pinned to the left
         p.fillRect(QRectF(ox, oy + HEADER_H, HEADER_W, view.height()), QColor(BG))
@@ -1650,12 +1878,6 @@ class Grid(QWidget):
                 p.drawRoundedRect(b, 4, 4)
                 p.setPen(QColor("#111" if on else DIM))
                 p.drawText(b, Qt.AlignCenter, label)
-            g = QRectF(ox + 74, y + ROW_H - 21, HEADER_W - 90, 5)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(LINE))
-            p.drawRoundedRect(g, 2, 2)
-            p.setBrush(hue)
-            p.drawRoundedRect(QRectF(g.x(), g.y(), g.width() * min(track.gain, 1.5) / 1.5, 5), 2, 2)
         self.draw_effect_headers(p, rows_at, ox, small, bold)
         p.setPen(QColor(DIM))
         p.setFont(small)
@@ -1769,7 +1991,7 @@ class Grid(QWidget):
             hue = QColor(BUS_COLOURS[i % len(BUS_COLOURS)])
             members = buses.get(name, [])
             self.effect_header(p, ox, y, h, hue, name, "bus of " + ", ".join(t.name for t in members) if members else "bus with no tracks",
-                               small, bold)
+                               small, bold, METER_X - 19)
             if members:                 # the bracket: down the edge of the headers, with a mark at each of its tracks
                 x = ox + HEADER_W - 7 - 6 * (i % 4)
                 p.setPen(QPen(hue, 2))
@@ -1783,7 +2005,7 @@ class Grid(QWidget):
             self.effect_header(p, ox, song[0], song[1], QColor(TEXT), "song", "everything together", small, bold)
 
     @staticmethod
-    def effect_header(p, ox, y, h, hue, name, about, small, bold):
+    def effect_header(p, ox, y, h, hue, name, about, small, bold, room=HEADER_W - 30):
         r = QRectF(ox + 1, y + 1, HEADER_W - 3, h - 2)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(PANEL))
@@ -1792,8 +2014,8 @@ class Grid(QWidget):
         p.drawRoundedRect(QRectF(ox + 1, y + 1, 6, h - 2), 2, 2)
         p.setPen(hue)
         p.setFont(bold)
-        p.drawText(QRectF(ox + 13, y + 4, HEADER_W - 28, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(name, Qt.ElideRight, HEADER_W - 30))
+        p.drawText(QRectF(ox + 13, y + 4, room + 2, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(name, Qt.ElideRight, room))
         p.setPen(QColor(DIM))
         p.setFont(small)
         p.drawText(QRectF(ox + 13, y + 22, HEADER_W - 28, 16), Qt.AlignLeft | Qt.AlignVCenter,
@@ -2250,6 +2472,12 @@ class Grid(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
                 self.update()
             return
+        if self.level_drag:
+            track, x0, was = self.level_drag
+            moved = (e.position().x() - x0) / Z / (HEADER_W - METER_X - 16) * 1.5
+            if self.main.sel_track() is track:      # the Level slider below is the same control: it moves with this one
+                self.main.gain.setValue(max(0, min(150, round((was + moved) * 100))))
+            return
         if self.drag:
             section, x0, bars0 = self.drag
             bars = max(1, int(round(bars0 + (e.position().x() - x0) / (self.ppb * Z))))
@@ -2257,13 +2485,16 @@ class Grid(QWidget):
                 section.bars = bars
                 self.main.changed(structure=True)
             return
-        kind = self.locate(e.position())[0]
+        kind, track = self.locate(e.position())[:2]
         hit = self.tile_at(e.position()) if kind == "cell" and self.boards else None
-        self.setCursor(Qt.SizeHorCursor if kind == "edge" else
+        self.setCursor(Qt.SizeHorCursor if kind == "edge" or kind == "track" and self.on_handle(track, e.position()) else
                        Qt.OpenHandCursor if hit and hit[4] else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
         self.drag = None
+        if self.level_drag:
+            self.level_drag = None
+            self.main.level_set()
         if self.tile_drag:
             (track, section, x, y, head, to), self.tile_drag = self.tile_drag, None
             self.setCursor(Qt.ArrowCursor)
@@ -2295,6 +2526,9 @@ class Grid(QWidget):
             m.select((kind,))
         elif kind == "track":
             m.select(("track", track.id))
+            if self.on_handle(track, e.position()):
+                self.level_drag = (track, e.position().x(), track.gain)
+                self.setCursor(Qt.SizeHorCursor)
         elif kind == "section":
             m.select(("section", section.id))
         elif kind == "fx":
@@ -2314,7 +2548,10 @@ class Grid(QWidget):
             self.tile_drag = None
             return self.begin_tile(*hit[:4])
         kind, track, section, _ = self.locate(e.position())
-        if kind == "track":
+        if kind == "track" and self.on_handle(track, e.position()):
+            self.main.gain.setValue(round(Track.gain * 100))        # back to the level a new track has
+            self.main.level_set()
+        elif kind == "track":
             self.main.rename(track, "Track name")
         elif kind == "section":
             self.main.rename(section, "Section name")
@@ -2846,6 +3083,53 @@ class Strip(QScrollArea):
         self.fit()
 
 
+class Output(QWidget):
+    """The song's level, in the top bar: left over right, as they reach the limiter, and what the limiter is doing."""
+    BAR = 132
+
+    def __init__(self, main):
+        super().__init__()
+        self.main, self.drawn = main, None
+        self.setAccessibleName("Output level")
+        self.setToolTip("The song's level as it reaches the limiter: left above, right below.\n"
+                        "Past the shaded mark, which turns red, the limiter turns it down, which dulls the sound and makes it pump.\n"
+                        "If it says limiting, lower the tracks' levels.")
+
+    def words(self, spoken=False):
+        """The highest level of late, and whether the limiter is working: for beside the bars, or to be read out."""
+        held = max((level[1] for level in (self.main.level("left"), self.main.level("right")) if level), default=-180.0)
+        if held > LIMIT_DB + 0.05:
+            return (f"limiting {held - LIMIT_DB:.1f} dB" if not spoken else
+                    f"the limiter is turning the song down by {held - LIMIT_DB:.1f} decibels"), True
+        if held <= METER_LO:
+            return ("" if not spoken else "the song is silent"), False
+        return (f"{minus(held, 1)} dB" if not spoken else f"the song peaks at {minus(held)} decibels"), False
+
+    def looks(self):
+        return self.words(), *(meter_ends(self.main.level(key), self.BAR, Z * self.devicePixelRatioF()) for key in ("left", "right"))
+
+    def frame(self):
+        if self.looks() != self.drawn:
+            self.update()
+
+    @painted
+    def paintEvent(self, _, p):
+        self.drawn = self.looks()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(Z, Z)
+        mid = self.height() / Z / 2
+        for key, y in (("left", mid - 6.5), ("right", mid + 1.5)):
+            draw_meter(p, QRectF(1, y, self.BAR, 5), self.main.level(key), LIMIT_DB, BAD)
+        p.setPen(QPen(QColor(LINE), 1))
+        for db in (-36, -24, -12):          # something to read it against
+            x = 1 + self.BAR * meter_place(db)
+            p.drawLine(QPointF(x, mid + 8.5), QPointF(x, mid + 11))
+        text, limiting = self.words()
+        p.setFont(mono(11))
+        p.setPen(QColor(BAD if limiting else TEXT))
+        p.drawText(QRectF(self.BAR + 10, 0, 200, self.height() / Z), Qt.AlignLeft | Qt.AlignVCenter, text)
+
+
 class FocusRing(QWidget):
     """A thick outline round whatever has the keyboard, drawn over the window."""
 
@@ -2965,6 +3249,9 @@ class Main(QMainWindow):
         self.workers = concurrent.futures.ThreadPoolExecutor(2)
         self.rendered.connect(self.take_in)
         self.server = self.player = None
+        self.level_run = None       # the id of the track whose level is being changed, until it comes to rest
+        self.level_said = 0.0       # when a screen reader was last given the song's level
+        self.levels, self.metered, self.meters_lit = {}, 0.0, False     # meter -> [decibels now, the highest of late, when]
         self.path = self.source = None      # the file it is saved in; the file it came from, which a lesson is not saved over
         self.recovery, self.unkept = recovery.Keeper(), False       # a copy of what is not saved; whether that has failed
         self.selection = ("setup",)
@@ -3017,8 +3304,12 @@ class Main(QMainWindow):
         self.tick = QTimer(self, interval=12)
         self.tick.timeout.connect(self.pump)
         self.tick.start()
+        self.frames = QTimer(self, interval=8, timerType=Qt.PreciseTimer)       # the playhead and the meters
+        self.frames.timeout.connect(self.next_frame)
+        self.frames.start()
         self.watch = QTimer(self, interval=90)        # keeps the focus outline on what has the keyboard
         self.watch.timeout.connect(lambda: self.ring.follow(QApplication.focusWidget()) if self.acc["focus"] else self.ring.hide())
+        self.watch.timeout.connect(self.keep_pace)
         self.watch.start()
         self.autosave = QTimer(self, interval=5000)
         self.autosave.timeout.connect(self.keep)
@@ -3074,6 +3365,8 @@ class Main(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
         self.told = set()       # recordings a replay was told are missing, since the song was last started
+        self.output = Output(self)          # the end of the chain, at the end of the bar
+        bar.addWidget(self.output)
         self.sound_label = QLabel()
         self.sound_label.setTextFormat(Qt.RichText)
         bar.addWidget(self.sound_label)
@@ -3116,6 +3409,8 @@ class Main(QMainWindow):
         self.gain = QSlider(Qt.Horizontal, minimum=0, maximum=150)
         self.gain.setFixedWidth(110)
         self.gain.valueChanged.connect(self.gain_changed)
+        self.gain.sliderReleased.connect(self.level_set)
+        self.gain.setToolTip("How loud the track is. Its fader in the arrangement is the same control: double-click that to put it back.")
         self.mute, self.solo = QCheckBox("Mute"), QCheckBox("Solo")
         self.mute.clicked.connect(lambda on: self.flag("mute", on))
         self.solo.clicked.connect(lambda on: self.flag("solo", on))
@@ -3251,6 +3546,8 @@ class Main(QMainWindow):
 
         self.debounce = QTimer(self, interval=220, singleShot=True)
         self.debounce.timeout.connect(self.refresh)
+        self.level_rest = QTimer(self, interval=600, singleShot=True)       # once a track's level has stopped moving
+        self.level_rest.timeout.connect(self.level_rested)
         self.idle = QTimer(self, interval=1200, singleShot=True)
         self.idle.timeout.connect(lambda: setattr(self, "typing", False))
 
@@ -3577,6 +3874,12 @@ class Main(QMainWindow):
         k, t, s, p = self.selection[0], self.sel_track(), self.sel_section(), self.project
         state = lambda t: (", muted" if t.mute else "") + (", solo" if t.solo else "")  # noqa: E731
         result = self.status.text().replace("\n", " ") + (f" {self.route_said}." if self.route_said else "")
+        heard = self.level(("track", t.id)) if t and k in ("cell", "track") else None
+        if heard and heard[1] > METER_LO:
+            result += f" Its track peaks at {minus(heard[1])} decibels."
+        if self.levels.get("left"):
+            said = self.output.words(spoken=True)[0]
+            result += f" {said[0].upper()}{said[1:]}."
         if k == "cell" and t and s:
             return f"Cell: track {t.name}{state(t)}, section {s.name}, {p.section_beats(s)} beats. {result}"
         if k == "track" and t:
@@ -3797,8 +4100,10 @@ class Main(QMainWindow):
             self.undo_stack.append(snap)
             del self.undo_stack[:-200]
         self.redo_stack.clear()
+        self.level_run = None
 
     def restore(self, snap):
+        self.level_run = None
         seed = self.project.seed
         self.project.__dict__.update(Project.from_json(snap).__dict__)
         self.use_synths()
@@ -4151,7 +4456,26 @@ class Main(QMainWindow):
     def gain_changed(self, value):
         t = self.sel_track()
         if t and not self.loading and abs(t.gain - value / 100) > 1e-6:
+            if self.level_run != t.id:      # all of one move is one step to undo
+                self.checkpoint()
+                self.level_run = t.id
             t.gain = value / 100
+            self.grid.frame()               # only the fader is drawn as it moves, so that the meters keep going;
+            self.level_rest.start()         # the rest of the window catches up once it stops
+            if self.flow_scroll.isVisible():
+                self.flow.update()          # the faders are in the signal flow too
+
+    def level_rested(self):
+        if self.gain.isSliderDown() or self.grid.level_drag:
+            self.level_rest.start()         # still held
+        else:
+            self.level_set()
+
+    def level_set(self):
+        """A track's level has been let go of, or left alone for a moment."""
+        self.level_rest.stop()
+        if self.level_run is not None:
+            self.level_run = None
             self.refresh()
 
     def flag(self, name, on):
@@ -4887,8 +5211,10 @@ class Main(QMainWindow):
     def closeEvent(self, e):
         if self.confirm_discard():
             self.tick.stop()               # nothing more is sent once the sound is shut
+            self.frames.stop()
             self.watch.stop()
             self.autosave.stop()
+            self.level_rest.stop()
             self.recovery.clear()
             self.rendering.clear()
             self.batches.clear()
@@ -4906,7 +5232,66 @@ class Main(QMainWindow):
             e.ignore()
 
     # -- sound -----------------------------------------------------------------
+    # -- meters ----------------------------------------------------------------
+    def level(self, key):
+        """A meter's (decibels now, the highest of late), or None where nothing has sounded. Keys are "left" and "right"
+        for the song, ("track", its id) and ("bus", its name)."""
+        got = self.levels.get(key)
+        if not got:
+            return None
+        return (got[1], got[1]) if self.acc["motion"] else (got[0], got[1])    # reduced motion: no bar that dances
+
+    def keep_pace(self):
+        """Frames come twice as often as the screen the window is on is redrawn, so that none of its redraws goes without a
+        fresh one. A frame in which nothing has moved draws nothing."""
+        hz = self.screen().refreshRate() if self.screen() else 60
+        wait = max(4, int(500 / hz)) if hz > 1 else 8
+        if self.frames.interval() != wait:
+            self.frames.setInterval(wait)
+
+    def next_frame(self):
+        self.read_levels()
+        if self.player and self.player.playing:
+            self.grid.frame()
+
+    def read_levels(self):
+        """At every frame: take in how loud the sound says everything is, and ask again. It works them out afresh for each
+        block of sound it plays, about a hundred times a second. At rest with nothing sounding it is asked less often."""
+        now, playing = time.monotonic(), bool(self.player and self.player.playing)
+        if not self.server or now - self.metered < (0.3 if self.acc["motion"] else 0.0 if playing or self.meters_lit else 0.1):
+            return
+        self.metered = now
+        srv = self.server
+        srv.drain()
+        song = srv.peak("song")
+        self.take_levels({**({"left": song[0], "right": song[1]} if song else {}),
+                          **{key: srv.peak(key) for key in srv.mix.meters}}, now)
+        srv.ask_levels()
+
+    def take_levels(self, peaks, now):
+        """peaks: meter -> amplitude, or None for one not heard from."""
+        lit = False
+        for key, amp in peaks.items():
+            if amp is None:
+                continue
+            db = decibels(amp)
+            level = self.levels.setdefault(key, [db, db, now])
+            if db >= level[1] or now - level[2] > METER_HOLD:
+                level[1], level[2] = db, now
+            level[0] = db
+            lit = lit or level[1] > METER_LO
+        if lit or self.meters_lit:      # once more after the last of it, to draw them empty
+            self.grid.frame()
+            self.output.frame()
+            if now - self.level_said > 1:
+                said = self.output.words(spoken=True)[0]
+                if said != self.output.accessibleDescription():
+                    self.level_said = now       # there to be asked for, and never read out unasked
+                    self.output.setAccessibleDescription(said)
+        self.meters_lit = lit
+
     def start_sound(self):
+        self.levels.clear()
         try:
             self.server = audio.Server()
             self.player = audio.Player(self.project, self.score, self.library, self.server)
@@ -4955,6 +5340,8 @@ class Main(QMainWindow):
             f"QPushButton:hover {{ color:{TEXT}; border-color:{DIM} }} "
             f"QPushButton:checked {{ color:#15161a; background:{ACCENT}; border-color:{ACCENT}; font-weight:600 }}")
         self.tempo_label.setStyleSheet(f"color:{DIM}")
+        room = QFontMetricsF(mono(11)).horizontalAdvance("limiting 88.8 dB")       # the most it says
+        self.output.setFixedSize(int((Output.BAR + 28 + room) * Z), tall)
         self.tempo.setFixedHeight(tall)
         self.tempo.setMinimumWidth(int(112 * Z))
 
@@ -5014,7 +5401,6 @@ class Main(QMainWindow):
                 if not self.acc["motion"] or int(beat) != self.drawn_beat:      # reduced motion: once a beat
                     self.drawn_beat = int(beat)
                     self.show_where(beat)
-                    self.grid.update()
                     self.ribbon.update()
                     self.show_playheads(beat)
                     self.show_effects(beat)

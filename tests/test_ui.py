@@ -396,6 +396,322 @@ class Course(unittest.TestCase):
             w.deleteLater()
 
 
+@unittest.skipUnless(QT, "PySide6 is not installed")
+class Meters(unittest.TestCase):
+    def setUp(self):
+        from tesserae import ui
+        self.ui = ui
+        QApplication.instance() or QApplication([])
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "09-rooms.tesserae"), sound=False)
+        self.w.resize(1400, 900)
+        self.w.show()
+        QApplication.processEvents()
+
+    def tearDown(self):
+        self.w.tick.stop()
+        self.w.frames.stop()
+        self.w.watch.stop()
+        self.w.autosave.stop()
+        self.w.saved = self.w.project.to_json()
+        self.w.close()
+        self.w.deleteLater()
+
+    @staticmethod
+    def amp(db):
+        return 10 ** (db / 20)
+
+    def test_what_is_kept_and_said(self):
+        w, t = self.w, self.w.project.tracks[0]
+        key = ("track", t.id)
+        self.assertIsNone(w.level(key))
+        self.assertEqual(w.output.words(), ("", False))
+        w.take_levels({key: self.amp(-6), "left": self.amp(-9), "right": self.amp(-12), ("bus", "x"): None}, 100.0)
+        self.assertAlmostEqual(w.level(key)[0], -6, places=3)
+        w.take_levels({key: self.amp(-20), "left": self.amp(-30), "right": self.amp(-30)}, 100.5)
+        now, held = w.level(key)
+        self.assertAlmostEqual(now, -20, places=3)
+        self.assertAlmostEqual(held, -6, places=3)              # the highest of late is kept a while
+        self.assertEqual(w.output.words(), ("−9.0 dB", False))
+        w.select(("track", t.id))
+        self.assertIn("Its track peaks at −6 decibels. The song peaks at −9 decibels.", w.describe())
+        w.take_levels({key: self.amp(-20)}, 102.1)
+        self.assertAlmostEqual(w.level(key)[1], -20, places=3)  # and then let go
+        w.take_levels({"left": self.amp(3), "right": 0.0}, 103.0)
+        text, limiting = w.output.words()
+        self.assertTrue(limiting)
+        self.assertEqual(text, "limiting 3.4 dB")               # the limit is a little under full scale
+        self.assertIn("turning the song down by 3.4 decibels", w.output.words(spoken=True)[0])
+        self.assertIn("turning the song down", w.output.accessibleDescription())
+        w.acc["motion"] = True                                  # reduced motion: the bar is the highest of late
+        w.take_levels({key: self.amp(-40)}, 103.2)
+        self.assertEqual(w.level(key), (w.level(key)[1], w.level(key)[1]))
+        self.assertAlmostEqual(w.level(key)[0], -20, places=3)
+        w.acc["motion"] = False
+        self.assertFalse(w.server)
+        w.read_levels()                                         # with no sound there is nothing to ask
+        w.start_sound = lambda: None
+
+    def test_how_they_are_drawn(self):
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtCore import QRectF
+
+        ui = self.ui
+
+        def lit(level, **more):         # how far along a bar 108 wide the pale fill reaches
+            image = QImage(120, 12, QImage.Format_RGB32)
+            image.fill(0)
+            p = QPainter(image)
+            ui.draw_meter(p, QRectF(6, 3, 108, 6), level, **more)
+            p.end()
+            pale = [x for x in range(120) if image.pixelColor(x, 6).lightness() > 150 and image.pixelColor(x, 6).saturation() < 60]
+            return (max(pale) - 5) if pale else 0
+        self.assertEqual(lit(None), 0)
+        self.assertEqual(lit((-48.0, -48.0)), 0)
+        self.assertAlmostEqual(lit((-21.0, -21.0)), 54, delta=2)        # half way along
+        self.assertAlmostEqual(lit((6.0, 6.0)), 108, delta=2)
+        self.assertAlmostEqual(lit((-180.0, -12.0)), 72, delta=2)       # nothing now, and the tick where it was
+        self.assertAlmostEqual(lit((3.0, 3.0), mark=self.ui.LIMIT_DB, over=self.ui.BAD), 95, delta=2)   # past the limit is not pale
+        w = self.w
+        self.assertLess(w.output.width(), 330)
+        self.assertEqual(w.output.height(), w.play_button.height())
+        before = w.grab().toImage()
+        w.take_levels({("track", t.id): self.amp(-6) for t in w.project.tracks}, 5.0)
+        QApplication.processEvents()
+        after, y = w.grab().toImage(), w.grid.mapTo(w, self.ui.QPoint(0, 0)).y()
+        rows = {t.id: top for t, top, _ in w.grid.layout()[0]}
+        self.assertEqual(set(rows), {key[1] for key in w.grid.meters() if key[0] == "track"})
+        for t in w.project.tracks[:3]:
+            bar = w.grid.meters()[("track", t.id)]
+            self.assertLess(bar.height(), 4)                    # slim, so it is not taken for the fader above it
+            self.assertGreater(bar.y(), w.grid.fader(t, rows[t.id])[0].bottom() + 4)
+            at = self.ui.QPoint(self.ui.METER_X + 20, y + int(bar.center().y()))
+            self.assertNotEqual(before.pixelColor(at), after.pixelColor(at), t.name)    # a bar has filled in its header
+            self.assertGreater(after.pixelColor(at).lightness(), 150)
+
+    def test_the_limit_is_red_only_once_reached(self):
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtCore import QRectF
+        ui = self.ui
+
+        def end(level):                 # the colour at the far end of the song's bar, past the limit
+            image = QImage(120, 12, QImage.Format_RGB32)
+            image.fill(0)
+            p = QPainter(image)
+            ui.draw_meter(p, QRectF(6, 3, 108, 6), level, ui.LIMIT_DB, ui.BAD)
+            p.end()
+            return image.pixelColor(111, 6)
+        for level in (None, (-9.6, -9.6), (-40.0, -1.0)):
+            self.assertLess(end(level).saturation(), 40, level)         # all is well: grey
+        for level in ((2.0, 2.0), (-40.0, 2.0)):                        # there now, or there of late: red
+            self.assertGreater(end(level).saturation(), 90, level)
+            self.assertGreater(end(level).red(), end(level).blue() + 40, level)
+        w = self.w
+        w.take_levels({"left": self.amp(-9.6), "right": self.amp(-12)}, 50.0)
+        QApplication.processEvents()
+        picture = w.output.grab().toImage()
+        fine = picture.devicePixelRatio()
+        red = [1 for x in range(int(w.output.BAR * fine)) for y in range(picture.height())
+               if picture.pixelColor(x, y).red() > picture.pixelColor(x, y).blue() + 60]
+        self.assertEqual(red, [])                                       # and nothing red in the top bar at −9.6 dB
+        text = [1 for x in range(int((w.output.BAR + 10) * fine), picture.width()) for y in range(picture.height())
+                if picture.pixelColor(x, y).lightness() > 200]
+        self.assertTrue(text)                                           # the figure is in the brightest text colour
+
+    def test_dragging_the_fader_by_its_handle(self):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QEvent
+        w, grid = self.w, self.w.grid
+        t, other = w.project.tracks[1], w.project.tracks[0]
+        w.select(("track", other.id))
+        top = next(y for track, y, _ in grid.layout()[0] if track is t)
+        groove, at = grid.fader(t, top)
+        was, others = t.gain, other.gain
+
+        def mouse(kind, x, y, held=Qt.LeftButton):
+            where = QPointF(x, y)
+            e = QMouseEvent(kind, where, grid.mapToGlobal(where), Qt.LeftButton if kind != QEvent.MouseMove else Qt.NoButton,
+                            held, Qt.NoModifier)
+            {QEvent.MouseButtonPress: grid.mousePressEvent, QEvent.MouseMove: grid.mouseMoveEvent,
+             QEvent.MouseButtonRelease: grid.mouseReleaseEvent}[kind](e)
+        y = groove.center().y()
+        mouse(QEvent.MouseButtonPress, groove.x() + 2 if at - groove.x() > 20 else groove.right() - 2, y)
+        mouse(QEvent.MouseMove, at + 30, y)
+        mouse(QEvent.MouseButtonRelease, at + 30, y, Qt.NoButton)
+        self.assertEqual(w.selection, ("track", t.id))                  # pressing the bar away from the handle selects,
+        self.assertEqual(t.gain, was)                                   # and leaves the level alone
+        self.assertTrue(grid.on_handle(t, QPointF(at, y)))
+        undo = len(w.undo_stack)
+        mouse(QEvent.MouseButtonPress, at, y)
+        mouse(QEvent.MouseMove, at - groove.width() / 3, y)             # a third of the bar is half of full level
+        self.assertAlmostEqual(t.gain, max(0.0, was - 0.5), places=2)
+        self.assertEqual(w.gain.value(), round(t.gain * 100))           # the Level slider below went with it
+        mouse(QEvent.MouseMove, at - 5000, y)
+        self.assertEqual(t.gain, 0.0)
+        mouse(QEvent.MouseMove, at + 5000, y)
+        self.assertEqual(t.gain, 1.5)
+        mouse(QEvent.MouseButtonRelease, at + 5000, y, Qt.NoButton)
+        self.assertIsNone(grid.level_drag)
+        self.assertIsNone(w.level_run)                                  # let go of, so the window has caught up
+        self.assertIn("•", w.windowTitle())
+        self.assertEqual(len(w.undo_stack), undo + 1)                   # the whole drag is one step
+        self.assertEqual(other.gain, others)
+        w.undo()
+        self.assertAlmostEqual(w.project.tracks[1].gain, was, places=6)
+        # a press on the handle that does not move it changes nothing, and is no step to undo
+        redo, undo = len(w.redo_stack), len(w.undo_stack)
+        mouse(QEvent.MouseButtonPress, at, y)
+        mouse(QEvent.MouseButtonRelease, at, y, Qt.NoButton)
+        self.assertEqual((len(w.redo_stack), len(w.undo_stack)), (redo, undo))
+        # double-clicking the handle puts the level back, and does not ask for a name
+        t = w.project.tracks[1]
+        w.gain.setValue(25)
+        w.level_set()
+        w.rename = lambda *_: self.fail("asked for a name")
+        handle = QPointF(grid.fader(t, top)[1], y)
+        grid.mouseDoubleClickEvent(QMouseEvent(QEvent.MouseButtonDblClick, handle, grid.mapToGlobal(handle), Qt.LeftButton,
+                                               Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(t.gain, 0.8)
+
+    def test_the_level_slider(self):
+        """Below, for the selected track: undone in one step, and drawn without all the rest being drawn again."""
+        w, t = self.w, self.w.project.tracks[0]
+        w.frames.stop()
+        w.select(("track", t.id))
+        QApplication.processEvents()
+        drawn, still, undo = [], w.grid.draw_still, len(w.undo_stack)
+        w.grid.draw_still = lambda *a: (drawn.append(1), still(*a))
+        w.gain.setSliderDown(True)
+        for value in range(79, 40, -1):
+            w.gain.setValue(value)
+            QApplication.processEvents()
+        self.assertEqual(drawn, [])
+        self.assertEqual(w.level_run, t.id)                 # its level is written over the fader meanwhile
+        shown = w.screen().grabWindow(w.winId()).toImage()
+        w.grid.update()
+        QApplication.processEvents()
+        self.assertTrue(shown == w.screen().grabWindow(w.winId()).toImage())        # and what is drawn is all there is to draw
+        w.level_rested()
+        self.assertEqual(w.level_run, t.id)                 # held still is not let go of
+        w.gain.setSliderDown(False)
+        w.level_set()
+        self.assertIsNone(w.level_run)
+        w.gain.setValue(60)                                 # another move is another step
+        w.level_set()
+        self.assertEqual(len(w.undo_stack), undo + 2)
+        w.undo()
+        self.assertAlmostEqual(w.project.tracks[0].gain, 0.41)
+        w.undo()
+        self.assertAlmostEqual(w.project.tracks[0].gain, 0.8)
+        self.assertEqual(w.gain.value(), 80)
+        self.assertEqual(self.ui.fader_words(1.0), "0.0 dB")
+        self.assertEqual(self.ui.fader_words(0.5), "−6.0 dB")
+        self.assertEqual(self.ui.fader_words(0.0), "silent")
+
+    def test_a_frame_draws_what_a_fresh_painting_would(self):
+        """Frames redraw only what moved, over a kept picture. What is then on screen must be exactly what drawing all of
+        it again gives: at each beat, scrolled, looped, with a cell changed, and in the board view."""
+        import random
+        import types
+        w = self.w
+        for timer in (w.tick, w.watch, w.frames, w.autosave):
+            timer.stop()
+        w.player = types.SimpleNamespace(position=0.0, playing=True, retime=lambda *_: None, stop=lambda: None, pump=lambda: None)
+        chance, fresh = random.Random(1), []
+        still = w.grid.draw_still
+        w.grid.draw_still = lambda *a: (fresh.append(1), still(*a))
+        screen = lambda: w.screen().grabWindow(w.winId()).toImage()         # noqa: E731 -- what is shown, not painted anew
+        t, s = w.project.tracks[1], w.project.sections[0]
+        QApplication.processEvents()
+        spared = 0
+        for step in range(36):
+            if step == 8:
+                w.grid.scroll.horizontalScrollBar().setValue(170)
+                w.grid.scroll.verticalScrollBar().setValue(60)
+            if step == 14:
+                w.loop_box.setChecked(True)
+            if step == 20:
+                w.project.set_cell(t, s, "note(0) | note(7)")
+                w.changed()
+            if step == 26:
+                w.cell_text = "board"
+                w.grid.update()
+            w.player.position = (w.player.position + chance.choice((0.02, 0.3, 1.1, 5))) % float(w.score.length)
+            now = 10.0 + step * 0.1
+            w.take_levels({**{("track", x.id): chance.random() for x in w.project.tracks}, ("bus", "drums"): chance.random(),
+                           "left": chance.random(), "right": chance.random() * 1.4}, now)
+            del fresh[:]
+            w.ribbon.update()                       # the form, above, is drawn by the slower tick
+            w.next_frame()
+            QApplication.processEvents()
+            spared += not fresh
+            shown = screen()
+            w.grid.update()
+            w.output.update()
+            QApplication.processEvents()
+            self.assertTrue(shown == screen(), f"step {step}")
+        self.assertGreater(spared, 18)              # and most frames were drawn from the picture
+        del fresh[:]
+        w.next_frame()
+        w.grid.frame()
+        QApplication.processEvents()
+        self.assertEqual(fresh, [])                 # nothing has moved, so nothing is drawn
+        w.player = None
+
+    def test_the_pace(self):
+        w = self.w
+        w.keep_pace()
+        hz = w.screen().refreshRate()
+        self.assertLessEqual(w.frames.interval() * 2, 1000 / hz)        # two chances at each redraw of the screen
+        w.screen = lambda: type("Fast", (), {"refreshRate": lambda self: 120.0})()
+        w.keep_pace()
+        self.assertEqual(w.frames.interval(), 4)
+        del w.screen
+        w.close()
+        self.assertFalse(w.frames.isActive())
+
+    def test_from_the_sound_to_the_window(self):
+        """The real server, with the faders 60 dB down so that nothing is heard."""
+        import time
+        from tesserae import audio
+        try:
+            audio.scsynth_binary()
+        except audio.AudioError:
+            self.skipTest("scsynth is not installed")
+        w, p = self.w, self.w.project
+        for t in p.tracks:
+            t.gain = 0.001
+        w.start_sound()
+        self.assertTrue(w.server, w.sound_label.text())
+
+        def run(seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                w.pump()
+                w.next_frame()
+                time.sleep(0.005)
+        try:
+            w.toggle_play()
+            run(1.5)
+            kick = w.level(("track", p.tracks[0].id))
+            self.assertTrue(-110 < kick[1] < -50, kick)             # it is heard from, far down
+            self.assertEqual(w.output.words(), ("", False))         # and too quiet to show
+            self.assertIn(("bus", "drums"), w.levels)
+            self.assertGreater(w.levels["left"][1], kick[1] - 12)
+            cost = time.perf_counter()
+            for _ in range(200):
+                w.metered = 0
+                w.read_levels()
+            self.assertLess((time.perf_counter() - cost) / 200, 0.002)     # asked 25 times a second, so it must be slight
+            w.toggle_play()
+            run(2.5)
+            self.assertLess(w.level(("track", p.tracks[0].id))[0], kick[1] - 20)    # still read after Stop, and falling
+        finally:
+            w.server.close()
+            w.server = w.player = None
+
+
+@unittest.skipUnless(QT, "PySide6 is not installed")
 class Menus(unittest.TestCase):
     """The menu bar: one menu for each thing worked on, nothing reachable by right-click alone, no key used twice."""
     @classmethod

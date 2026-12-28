@@ -19,6 +19,9 @@ TAPE = 1003           # the group the recorders run in: after everything else, b
 # effects, the bus strips, and the effects on the whole song.
 FXS, BUSFX, BUSSTRIPS, ALLFX = 1004, 1005, 1006, 1007
 WET = 1008            # cells rendered with their track's effects in them: after those effects, before the strips
+LIMIT = 0.95          # the limiter lets nothing past this
+# Control buses for the meters: the song's left and right as they reach the limiter, then one for each strip.
+METER_SONG, FIRST_METER = 0, 8
 FIRST_SHARED = 512    # the first bus that tracks share
 FX_TAIL = 8.0         # seconds an effect is left to ring after its code stops playing
 BUFFERS = 64          # recordings kept at once; the oldest is written over
@@ -121,6 +124,7 @@ class Mix:
         self.rate = 48000  # the server's frames a second, for the size of a recording
         self.takes = {}    # name -> [(buffer, seconds long, the clock time it is complete), ...], newest last
         self.taken = 0
+        self.meters = {}   # ("track", its id) or ("bus", its name) -> the control bus its strip's level is kept on
         self.sounds = {}   # name -> (buffer, seconds long): the project's own named sounds, for replay( )
         self.missed = set()     # names replayed before any recording of them was complete
         self.routes = {}   # track id -> the name of the bus it plays into, for tracks that share one
@@ -137,6 +141,11 @@ class Mix:
                 *(message("/g_new", group, 1, ROOT) for group in (SOURCES, FXS, WET, STRIPS, BUSFX, BUSSTRIPS, ALLFX, TAPE)),
                 message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0)]
 
+    def meter(self, key):
+        if key not in self.meters:
+            self.meters[key] = FIRST_METER + len(self.meters)
+        return self.meters[key]
+
     def ensure(self, track, level, msgs):
         if track.id not in self.tracks:
             bus = FIRST_BUS + 2 * len(self.tracks)
@@ -147,7 +156,8 @@ class Mix:
             out = self.share(name, msgs)[0] if name else 0
             msgs.append(message("/g_new", group, 1, SOURCES))
             msgs.append(message("/g_new", chain, 1, FXS))
-            msgs.append(message("/s_new", STRIP, strip, 1, STRIPS, "in", bus, "out", out, "amp", float(level)))
+            msgs.append(message("/s_new", STRIP, strip, 1, STRIPS, "in", bus, "out", out, "amp", float(level),
+                                "meter", self.meter(("track", track.id))))
         return self.tracks[track.id]
 
     def share(self, name, msgs):
@@ -157,7 +167,7 @@ class Mix:
             chain, strip = self.node(), self.node()
             self.shared[name] = (bus, chain, strip)
             msgs.append(message("/g_new", chain, 1, BUSFX))
-            msgs.append(message("/s_new", STRIP, strip, 1, BUSSTRIPS, "in", bus, "out", 0, "amp", 1.0))
+            msgs.append(message("/s_new", STRIP, strip, 1, BUSSTRIPS, "in", bus, "out", 0, "amp", 1.0, "meter", self.meter(("bus", name))))
         return self.shared[name]
 
     def reroute(self):
@@ -481,6 +491,7 @@ class Server:
         self.held = {}         # a rendered cell's file -> [its buffer, whether it is read in]
         self.streams = {}      # buffer -> what it is cued for: {"path", "frame", "ready", "until": the clock time it is done with}
         self.failures = []     # /fail replies, newest last
+        self.levels = []       # the meters as last heard: a peak for each control bus from the first
         deadline = time.monotonic() + 15
         while True:
             self.send(message("/status"))
@@ -522,12 +533,26 @@ class Server:
     def hear(self, address, args):
         if address == "/fail":
             self.failures.append(" ".join(str(a) for a in args))
+        elif address == "/c_setn" and args[:1] == [0]:
+            self.levels = [float(v) for v in args[2:]]
         elif address == "/done" and args[:1] == ["/b_allocRead"]:
             for held in self.held.values():
                 if held[0] == args[1]:
                     held[1] = True
         elif address == "/done" and args[:1] == ["/b_read"] and args[1] in self.streams:
             self.streams[args[1]]["ready"] = True
+
+    def ask_levels(self):
+        """Ask how loud everything is just now. The answer is in self.levels once it has been heard, by drain( )."""
+        self.send(message("/c_getn", 0, FIRST_METER + len(self.mix.meters)))
+
+    def peak(self, key):
+        """The peak just now of "song" (left and right, as they reach the limiter), ("track", its id) or ("bus", its name):
+        as amplitude, where 1 is full scale. None for one that has not sounded, or before anything has been heard."""
+        if key == "song":
+            return tuple(self.levels[METER_SONG:METER_SONG + 2]) if len(self.levels) >= 2 else None
+        bus = self.mix.meters.get(key)
+        return self.levels[bus] if bus is not None and bus < len(self.levels) else None
 
     def spare(self):
         """The number of a buffer nothing is using, or None."""

@@ -110,6 +110,58 @@ class Leaving(unittest.TestCase):
 
 
 @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
+class Meters(unittest.TestCase):
+    """What the sound says of its levels, on the real server, with the faders 60 dB down so that nothing is heard."""
+
+    def test_levels(self):
+        p = Project()
+        p.tempo = 120
+        s = p.add_section(bars=2)
+        a, b = p.add_track("boustroTone"), p.add_track("boustroTone")
+        p.set_cell(a, s, "note(0, step: 8, hold: 8, amp: 0.5)")
+        p.set_cell(b, s, "note(7, step: 8, hold: 8, amp: 0.25)")
+        b.code = "bus(\\b)"
+        a.gain = b.gain = 0.001
+        score = Score(p, LIBRARY)
+        server = audio.Server()
+        try:
+            player = audio.Player(p, score, LIBRARY, server)
+            self.assertIsNone(server.peak("song"))
+
+            def play(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    player.pump()
+                    server.drain()
+                    server.ask_levels()
+                    time.sleep(0.02)
+            level = lambda key: 20 * math.log10(max(server.peak(key), 1e-9))        # noqa: E731
+            self.assertIsNone(server.peak(("track", a.id)))     # it has not sounded
+            player.start(0.0)
+            play(0.8)
+            self.assertAlmostEqual(level(("track", a.id)), -66, delta=1)        # 0.5 at -60 dB
+            self.assertAlmostEqual(level(("track", b.id)), -72, delta=1)
+            self.assertAlmostEqual(level(("bus", "b")), -72, delta=1)           # all that is on it
+            left, right = server.peak("song")
+            self.assertAlmostEqual(left, right, delta=left / 10)
+            self.assertTrue(-66 < 20 * math.log10(left) < -61)                  # the two together
+            a.gain = 0.002
+            play(0.5)
+            self.assertAlmostEqual(level(("track", a.id)), -60, delta=1)
+            a.mute = True
+            play(1.5)
+            self.assertLess(level(("track", a.id)), -85)                        # falls about 24 dB a second
+            self.assertAlmostEqual(level(("track", b.id)), -72, delta=1)
+            player.stop()
+            play(1.0)
+            self.assertLess(level(("track", b.id)), -88)                        # and goes on being read after Stop
+            server.drain()
+            self.assertEqual(server.failures, [])
+        finally:
+            server.close()
+
+
+@unittest.skipUnless(SCSYNTH, "scsynth is not installed")
 class Gain(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -270,7 +322,11 @@ class Effects(unittest.TestCase):
         got = said(msgs)
         strip = next(a for name, a in got if name == "/s_new" and a[0] == audio.STRIP and a[3] == audio.STRIPS)
         self.assertEqual(strip[strip.index("out") + 1], audio.FIRST_SHARED)                 # the track plays into its bus
-        self.assertIn(("/s_new", [audio.STRIP, mix.shared["drums"][2], 1, audio.BUSSTRIPS, "in", audio.FIRST_SHARED, "out", 0, "amp", 1.0]), got)
+        self.assertIn(("/s_new", [audio.STRIP, mix.shared["drums"][2], 1, audio.BUSSTRIPS, "in", audio.FIRST_SHARED, "out", 0, "amp", 1.0,
+                                 "meter", mix.meters["bus", "drums"]]), got)
+        self.assertEqual(strip[strip.index("meter") + 1], mix.meters["track", track.id])   # each strip's level has a place of its own
+        self.assertEqual(len(set(mix.meters.values())), 2)
+        self.assertGreaterEqual(min(mix.meters.values()), audio.FIRST_METER)
         self.assertEqual(got[-1][1][:4] + got[-1][1][4:8], ["delay", node, 1, mix.chains[track.id], "in", audio.FIRST_BUS, "out", audio.FIRST_BUS])
         self.assertEqual({k: round(v, 4) for k, v in zip(*[iter(got[-1][1][8:])] * 2)}, {"time": 0.25, "mix": 0.2})     # half a beat, in seconds
         _, msgs = mix.effect(("bus", "drums"), fx["reverb"], {}, {}, None, 0.5)
