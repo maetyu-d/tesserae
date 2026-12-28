@@ -871,6 +871,28 @@ class Stochastic(unittest.TestCase):
                             ("replay(\\a, cutoff: 3)", "no setting 'cutoff'"), ("replay(\\a, amp: 9)", "as it was recorded")):
             self.fails(code, words)
 
+    def test_asking_for_effects(self):
+        FX = {"reverb": {"mix": 0.3, "room": 0.7}, "lowpass": {"mix": 1, "cutoff": 1200}, "delay": {"mix": 0.4, "time": 0.375}}
+        run = lambda code, **kw: self.run_cell(code, effects=FX, **kw)
+        self.assertEqual(run("fx(\\reverb, mix: 0.3) | note(60)", length=16).effects, [(0.0, None, "reverb", (("mix", 0.3),))])   # once, though the cell goes round
+        self.assertEqual(run("fx(\\lowpass, cutoff: 400) | note(60, step: 2) | fx(\\lowpass, cutoff: 2000) | note(60, step: 2)").effects,
+                         [(0.0, None, "lowpass", (("cutoff", 400.0),)), (2.0, None, "lowpass", (("cutoff", 2000.0),))])
+        self.assertEqual(run("fx(\\lowpass, cutoff: over([200, 4000]), to: \\drums) | note(60)").effects,
+                         [(0.0, "drums", "lowpass", (("cutoff", (200.0, 4000.0)),))])
+        self.assertEqual(run("fx(\\reverb, to: \\all) | fx(\\delay, beats: 3/4) | note(60)").effects,
+                         [(0.0, "all", "reverb", ()), (0.0, None, "delay", (("beats", 0.75),))])
+        r = run("", track="bus(\\drums)\nfx(\\reverb)")
+        self.assertEqual((r.error, r.bus, r.effects, r.events), (None, "drums", [(0.0, None, "reverb", ())], []))      # they prepare, as set does
+        r = run("fx(\\reverb) | note(60, step: 2)", track="tempo(60)", tempo=120)
+        self.assertEqual(r.effects[0][0], 0.0)
+        for code, words in (("fx(3)", "the name of an effect"), ("fx(\\flange)", "there is no effect 'flange' (there are: delay, lowpass, reverb)"),
+                            ("fx(\\reverb, size: 2)", "reverb has no control 'size' (it has: mix, room)"), ("fx(\\reverb, beats: 1)", "no control 'beats'"),
+                            ("fx(\\reverb, to: 3)", "the name of a bus"), ("fx(\\reverb, mix: \\a)", "mix needs a number"),
+                            ("bus(\\drums) | note(60)", "belongs in the track's code")):
+            r = run(code)
+            self.assertIn(words, str(r.error), code)
+        self.assertIn("\\all is the whole song already", str(run("note(60)", track="bus(\\all)").error))
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -1364,6 +1386,38 @@ class ResampleExample(unittest.TestCase):
         self.assertEqual((slow[0].sample[2:5], slow[0].hold), ((0.0, 0.5, 0.5), 8))
         self.assertEqual([e.sample[4] for e in slow[1:]], ["fit"] * 8)
         self.assertEqual([round(e.controls["amp"], 2) for e in slow[1:]][::7], [1, 0.2])
+
+
+class RoomsExample(unittest.TestCase):
+    """The example with effects on tracks, on a drum bus and on the whole song, for the song, a section and a cell."""
+    def test_what_the_sound_passes_through(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "rooms.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Plain", "Open", "Plain", "Dub", "Wear", "Plain"])
+        for q in score.parts:
+            for t in p.tracks:
+                self.assertIsNone(score.result(t, q.section, q).error, f"{t.name}, {q.section.name}")
+        by = {t.name: t for t in p.tracks}
+        self.assertEqual({t.name: score.bus_of(t) for t in p.tracks},
+                         {"kick": "drums", "snare": "drums", "hat": "drums", "bass": "", "keys": "", "lead": ""})
+        names = {t.id: t.name for t in p.tracks}
+        uses = {}
+        for scope, name, run in score.effect_uses():
+            uses.setdefault((names.get(scope[1], scope[1]) if len(scope) > 1 else "all", name), []).append(run)
+        whole = lambda key: (len(uses[key]), uses[key][0][0][0], uses[key][0][-1][1])
+        for key in (("drums", "compress"), ("all", "reverb"), ("hat", "highpass"), ("keys", "chorus"), ("lead", "delay")):
+            self.assertEqual(whole(key), (1, 0, score.length), key)             # one effect, running the whole song
+        self.assertEqual([v["mix"] for _, _, v in uses["all", "reverb"][0]], [0.08, 0.08, 0.45, 0.08, 0.08, 0.6])     # the form's wet
+        self.assertEqual([(key, whole(key)[1:]) for key in (("all", "lowpass"), ("drums", "ping"), ("bass", "drive"),
+                                                           ("drums", "crush"), ("lead", "ring"))],
+                         [(("all", "lowpass"), (16, 32)), (("drums", "ping"), (48, 80)), (("bass", "drive"), (48, 80)),
+                          (("drums", "crush"), (80, 96)), (("lead", "ring"), (80, 96))])    # a section's, and a cell's
+        self.assertEqual(uses["all", "lowpass"][0][0][2]["cutoff"], (250.0, 600.0, 9000.0))
+        self.assertEqual([(a, v["feedback"]) for a, _, v in uses["lead", "delay"][0] if 48 <= a < 80], [(48, 0.45), (64, 0.8)])
 
 
 if __name__ == "__main__":

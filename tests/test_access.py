@@ -213,6 +213,9 @@ class Accessibility(unittest.TestCase):
 
         class Quiet:
             failures = []
+
+            class mix:
+                missed = set()
         server = w.server
         w.player, w.server = Stub(), Quiet()
         w.set_access("motion", True)

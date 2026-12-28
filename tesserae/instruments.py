@@ -6,7 +6,9 @@ from pathlib import Path
 from . import synthdef
 
 LIBRARY = Path(__file__).resolve().parent.parent / "instruments"
+EFFECTS = LIBRARY.parent / "effects"
 ROUTING = {"out", "gate", "freq"}
+_effects = None
 PRIVATE = ("boustroTo_", "boustroTime_", "t_boustroRamp_", "i_boustroHold")  # boustro's own ramp ports
 
 
@@ -40,6 +42,19 @@ def load(path, group=None):
     path = Path(path)
     name, controls = synthdef.read(path)
     return Instrument(name, path.resolve(), group or path.parent.name, controls)
+
+
+def effects():
+    """The effect library: every SynthDef under effects/ that reads `in` and writes `out`. Scanned once."""
+    global _effects
+    if _effects is None:
+        _effects = {n: e for n, e in scan(EFFECTS).items() if "in" in e.controls and "out" in e.controls}
+    return _effects
+
+
+def effect_params(effect):
+    """An effect's controls a score may set: not its routing, nor the gate tesserae closes for it."""
+    return {k: v[0] for k, v in effect.controls.items() if k not in ("in", "out", "on")}
 
 
 def scan(folder=LIBRARY):

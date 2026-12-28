@@ -28,6 +28,7 @@ printf 'from tesserae.__main__ import main\nmain()\n' > "$work/launch.py"
 python3 -m PyInstaller --noconfirm --windowed --name tesserae \
     --paths "$root" --workpath "$work" --specpath "$work" --distpath "$out" \
     --add-data "$root/instruments:instruments" \
+    --add-data "$root/effects:effects" \
     --add-data "$root/examples:examples" \
     --add-data "$root/tesserae/defs:tesserae/defs" \
     --osx-bundle-identifier io.github.maetyu-d.tesserae \

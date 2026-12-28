@@ -13,7 +13,12 @@ DEFS = Path(__file__).resolve().parent / "defs"
 STRIP, LIMITER = "tesseraeStrip", "tesseraeLimiter"
 RECORD, REPLAY = "tesseraeRecord", "tesseraeReplay"
 OWN = (STRIP, LIMITER, RECORD, REPLAY)
-TAPE = 1003           # the group the recorders run in: after the strips, before the limiter
+TAPE = 1003           # the group the recorders run in: after everything else, before the limiter
+# Between the notes and the limiter, in this order: each track's effects, the track strips, each bus's
+# effects, the bus strips, and the effects on the whole song.
+FXS, BUSFX, BUSSTRIPS, ALLFX = 1004, 1005, 1006, 1007
+FIRST_SHARED = 512    # the first bus that tracks share
+FX_TAIL = 8.0         # seconds an effect is left to ring after its code stops playing
 BUFFERS = 64          # recordings kept at once; the oldest is written over
 LONGEST = 60.0        # seconds in one recording
 NTP = 2208988800
@@ -108,25 +113,89 @@ class Mix:
         self.takes = {}    # name -> [(buffer, seconds long, the clock time it is complete), ...], newest last
         self.taken = 0
         self.missed = set()     # names replayed before any recording of them was complete
+        self.routes = {}   # track id -> the name of the bus it plays into, for tracks that share one
+        self.sent_to = {}  # track id -> the bus name its strip was last pointed at
+        self.shared = {}   # bus name -> (bus, effects group, strip node)
+        self.chains = {}   # track id -> its effects group
 
     def node(self):
         self.next_node += 1
         return self.next_node
 
     def opening(self):
-        return [message("/g_new", ROOT, 0, 0), message("/g_new", SOURCES, 0, ROOT),
-                message("/g_new", STRIPS, 1, ROOT),
-                message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0),
-                message("/g_new", TAPE, 3, STRIPS)]
+        return [message("/g_new", ROOT, 0, 0),
+                *(message("/g_new", group, 1, ROOT) for group in (SOURCES, FXS, STRIPS, BUSFX, BUSSTRIPS, ALLFX, TAPE)),
+                message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0)]
 
     def ensure(self, track, level, msgs):
         if track.id not in self.tracks:
             bus = FIRST_BUS + 2 * len(self.tracks)
-            group, strip = self.node(), self.node()
+            group, strip, chain = self.node(), self.node(), self.node()
             self.tracks[track.id] = (bus, group, strip)
+            self.chains[track.id] = chain
+            name = self.sent_to[track.id] = self.routes.get(track.id, "")
+            out = self.share(name, msgs)[0] if name else 0
             msgs.append(message("/g_new", group, 1, SOURCES))
-            msgs.append(message("/s_new", STRIP, strip, 1, STRIPS, "in", bus, "out", 0, "amp", float(level)))
+            msgs.append(message("/g_new", chain, 1, FXS))
+            msgs.append(message("/s_new", STRIP, strip, 1, STRIPS, "in", bus, "out", out, "amp", float(level)))
         return self.tracks[track.id]
+
+    def share(self, name, msgs):
+        """The bus several tracks play into: (bus, its effects group, its strip)."""
+        if name not in self.shared:
+            bus = FIRST_SHARED + 2 * len(self.shared)
+            chain, strip = self.node(), self.node()
+            self.shared[name] = (bus, chain, strip)
+            msgs.append(message("/g_new", chain, 1, BUSFX))
+            msgs.append(message("/s_new", STRIP, strip, 1, BUSSTRIPS, "in", bus, "out", 0, "amp", 1.0))
+        return self.shared[name]
+
+    def reroute(self):
+        """Messages that point each strip at the bus its track now names."""
+        msgs = []
+        for track_id, (_, _, strip) in self.tracks.items():
+            name = self.routes.get(track_id, "")
+            if self.sent_to.get(track_id, "") != name:
+                self.sent_to[track_id] = name
+                msgs.append(message("/n_set", strip, "out", self.share(name, msgs)[0] if name else 0))
+        return msgs
+
+    def effect(self, scope, effect, values, tracks, level, seconds_a_beat):
+        """Start an effect where `scope` says: (its node, the messages). `tracks` is {id: track}."""
+        msgs = []
+        if scope[0] == "track":
+            bus = self.ensure(tracks[scope[1]], level(tracks[scope[1]]), msgs)[0]
+            group = self.chains[scope[1]]
+        elif scope[0] == "bus":
+            bus, group, _ = self.share(scope[1], msgs)
+        else:
+            bus, group = 0, ALLFX
+        node = self.node()
+        msgs.append(message("/s_new", effect.name, node, 1, group, "in", bus, "out", bus,
+                            *self.settings(effect, values, 0.0, seconds_a_beat)))
+        return node, msgs
+
+    @staticmethod
+    def settings(effect, values, place, seconds_a_beat):
+        """Control names and numbers for /s_new or /n_set. `place` is how far through its stretch the effect is,
+        from 0 to 1, for a control with a shape; beats: is a time: in beats."""
+        args = []
+        for k, v in values.items():
+            if isinstance(v, tuple):
+                at = min(max(place, 0.0), 1.0) * (len(v) - 1)
+                j = min(int(at), len(v) - 2) if len(v) > 1 else 0
+                v = v[j] + (v[j + 1] - v[j]) * (at - j) if len(v) > 1 else v[0]
+            if k == "beats" and "beats" not in effect.controls:
+                k, v = "time", v * seconds_a_beat
+            args += [k, float(v)]
+        return args
+
+    @staticmethod
+    def closing(effect, node):
+        """(messages when its code stops playing, messages once it has rung out or None)."""
+        if "on" in effect.controls:
+            return [message("/n_set", node, "on", 0)], [message("/n_free", node)]
+        return [message("/n_free", node)], None
 
     def level(self, track, level):
         if track.id in self.tracks:
@@ -226,12 +295,40 @@ def render(project, score, library, path, rate=48000):
     used = {t.instrument for t in project.tracks if t.instrument in library}
     first = definition_messages([*(DEFS / f"{n}.scsyndef" for n in OWN),
                                  *(library[n].path for n in sorted(used))]) + mix.opening()
+    loaded = set()
     timed = []
     for track in project.tracks:
         moves = score.trims(track)
         if moves:
             mix.ensure(track, strip_level(project, track), first)
             timed += [(m.seconds(start), mix.trim(track, a, b, m.seconds(end) - m.seconds(start))) for start, end, a, b in moves]
+    mix.routes = {t.id: score.bus_of(t) for t in project.tracks if score.bus_of(t)}
+    tracks = {t.id: t for t in project.tracks}
+    render.unknown = []
+    for scope, name, run in score.effect_uses():
+        effect = score.effects.get(name)
+        if effect is None or scope[0] == "track" and scope[1] not in tracks:
+            continue
+        if effect.name not in loaded:
+            loaded.add(effect.name)
+            first += definition_messages([effect.path])
+        start, end = run[0][0], run[-1][1]
+        spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
+        node, msgs = mix.effect(scope, effect, run[0][2], tracks, lambda t: strip_level(project, t), spb(start))
+        timed.append((m.seconds(start), msgs))
+        for a, b, values in run:
+            if a > start:
+                timed.append((m.seconds(a), [message("/n_set", node, *mix.settings(effect, values, 0.0, spb(a)))]))
+            moving = {k: v for k, v in values.items() if isinstance(v, tuple)}
+            if moving:                          # a control with a shape moves across its stretch, in small steps
+                steps = max(2, min(960, round((b - a) * 24)))
+                timed += [(m.seconds(a + (b - a) * i / steps),
+                           [message("/n_set", node, *mix.settings(effect, moving, i / steps, spb(a)))]) for i in range(1, steps + 1)]
+        if end < score.length - 1e-9:
+            off, free = mix.closing(effect, node)
+            timed.append((m.seconds(end), off))
+            if free:
+                timed.append((m.seconds(end) + FX_TAIL, free))
     for beat, track, event in score.between(0, score.length):
         if event.sample:
             when = m.seconds(beat)
@@ -349,7 +446,8 @@ class Server:
 
     def silence(self):
         self.send(message("/clearSched"))
-        self.send(message("/g_deepFree", SOURCES))
+        for group in (SOURCES, FXS, BUSFX, ALLFX):
+            self.send(message("/g_deepFree", group))
 
     def close(self):
         # This scsynth build can crash in its own /quit, so end the process directly.
@@ -369,6 +467,7 @@ class Player:
         self.loop = None       # (start beat, end beat) or None
         self.levels = {}
         self.joined, self.trimmed = None, set()
+        self.fx = {}           # (scope, effect name) -> (node, the settings last sent), for effects now running
 
     # Beats run on a line that never wraps; `where` folds it into the song. The clock
     # time of each stretch sent comes from the score's tempo map.
@@ -384,7 +483,50 @@ class Player:
 
     def stop(self):
         self.playing = False
+        self.fx = {}
         self.server.silence()
+
+    def send_effects(self, b, end, when, m):
+        """Keep the effects running that the score asks for over this stretch: start those that begin, move those
+        whose settings change, and close those whose code has stopped playing."""
+        mix, tracks = self.server.mix, {t.id: t for t in self.project.tracks}
+        mix.routes = {t.id: self.score.bus_of(t) for t in self.project.tracks if self.score.bus_of(t)}
+        moved = mix.reroute()
+        if moved:
+            self.server.send(bundle(when, moved))
+        base = m.seconds(b)
+        spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
+        clock = lambda beat: when + m.seconds(beat) - base
+        wanted = {}
+        for scope, name, run in self.score.effect_uses():
+            effect = self.score.effects.get(name)
+            if effect is None or scope[0] == "track" and scope[1] not in tracks:
+                continue
+            for a, z, values in run:
+                if a < end and z > b:                   # this stretch of it sounds somewhere in [b, end)
+                    wanted.setdefault((scope, name), []).append((effect, max(a, b), a, z, values))
+        for key in [k for k in self.fx if k not in wanted]:     # its code has stopped playing, or was edited away
+            node, _ = self.fx.pop(key)
+            off, free = mix.closing(self.score.effects[key[1]], node)
+            self.server.send(bundle(when, off))
+            if free:
+                self.server.send(bundle(when + FX_TAIL, free))
+        for key, stretches in wanted.items():
+            for effect, at, a, z, values in stretches:
+                now = mix.settings(effect, values, (at - a) / (z - a), spb(a))
+                if key not in self.fx:
+                    try:
+                        self.server.load(effect.path, effect.name)
+                    except AudioError:
+                        break
+                    node, msgs = mix.effect(key[0], effect, {}, tracks, lambda t: strip_level(self.project, t), spb(a))
+                    for t in tracks.values():
+                        self.levels.setdefault(t.id, strip_level(self.project, t))
+                    self.server.send(bundle(clock(at), msgs + [message("/n_set", node, *now)] if now else msgs))
+                    self.fx[key] = (node, now)
+                elif self.fx[key][1] != now:
+                    self.server.send(bundle(clock(at), [message("/n_set", self.fx[key][0], *now)]))
+                    self.fx[key] = (self.fx[key][0], now)
 
     def where(self, v):
         b = self.origin + v
@@ -464,6 +606,7 @@ class Player:
             base = m.seconds(b)
             end = min(limit, max(b + 1e-4, m.beat(base + target - self.t_sent)))
             self.send_trims(b, end, self.t_sent, m)
+            self.send_effects(b, end, self.t_sent, m)
             for beat, track, event in self.score.between(b, end):
                 if event.sample:        # the song's own sound, recorded or played back
                     when = self.t_sent + m.seconds(beat) - base

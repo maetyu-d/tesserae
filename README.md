@@ -470,6 +470,52 @@ The song can record its own sound while it plays and play that back, whole or in
 
 `examples/resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
 
+### Effects
+
+An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks for one; where you write it says what it works on and for how long.
+
+**On a track.** In a track's code, `fx( )` works on the whole track for the whole song. In a cell it works on that track for as long as that cell plays, and in a section's code on every track for that section. When the code that asked for it stops playing, nothing more is fed in, the track passes clean, and what is left in the effect (a reverb's tail, a delay's echoes) rings out.
+
+**On a bus of tracks.** `bus(\drums)` in a track's code sends the whole track into a bus of that name, along with every other track that says the same. `fx(\compress, to: \drums)` then works on them together, as one sound. Each track's own effects come first, then its fader, then the bus's effects.
+
+**On the whole song.** `fx(\reverb, to: \all)` works on everything, after the tracks and buses.
+
+`to:` works from anywhere: a cell can put an effect on a bus or on the whole song for as long as it plays. So the three ways an effect can last are the whole song (in a track's code or the setup), one section (in its code), or one cell.
+
+**Settings.** Each effect has its own controls, named as in `fx(\delay, feedback: 0.6)`; `mix:` is how much of the effect is heard, from 0 to 1.
+- **Changing.** Ask for the same effect again and it takes its new settings from that beat: `fx(\lowpass, cutoff: 400) | note(0, step: 2) | fx(\lowpass, cutoff: 2000) | note(0, step: 2)`.
+- **Moving.** `fx(\lowpass, cutoff: over([200, 4000]))` sweeps across the stretch the effect lasts, so a filter can open over a cell or a section.
+- **In beats.** An effect with a `time` control takes `beats:` instead: `fx(\delay, beats: 3/4)` is a dotted-eighth echo at whatever the tempo is there.
+- **Passed by the form.** Settings are ordinary values, so `Verse(wet: 0.6)` in the form and `fx(\reverb, mix: wet)` in the section's code give each playing its own amount.
+
+Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
+
+| Effect | What it does | Controls and where they start |
+| --- | --- | --- |
+| `\bandpass` | keeps a band | `mix` 1, `cutoff` 1000, `width` 1 |
+| `\chorus` | thickening | `mix` 0.5, `rate` 0.3, `depth` 0.004 |
+| `\compress` | evens out the level | `mix` 1, `thresh` 0.2, `ratio` 4, `attack` 0.005, `release` 0.15, `gain` 1 |
+| `\crush` | fewer bits and a lower sample rate | `mix` 1, `bits` 8, `rate` 8000 |
+| `\delay` | echoes | `mix` 0.4, `time` 0.375, `feedback` 0.45, `tone` 4000 |
+| `\drive` | distortion | `mix` 1, `gain` 4, `tone` 6000 |
+| `\hall` | a large, long space | `mix` 0.3, `time` 4, `damp` 0.5, `size` 1 |
+| `\highpass` | takes the bottom off | `mix` 1, `cutoff` 400, `res` 0.2 |
+| `\lowpass` | takes the top off | `mix` 1, `cutoff` 1200, `res` 0.2 |
+| `\pan` | moving from side to side | `mix` 1, `rate` 0.5, `depth` 1 |
+| `\phaser` | a sweeping phase | `mix` 0.6, `rate` 0.25, `depth` 0.7, `feedback` 0.3 |
+| `\ping` | echoes that cross from side to side | `mix` 0.4, `time` 0.375, `feedback` 0.5, `tone` 4000 |
+| `\reverb` | a room | `mix` 0.3, `room` 0.7, `damp` 0.4 |
+| `\ring` | ring modulation | `mix` 1, `freq` 220 |
+| `\shift` | pitch moved up or down | `mix` 1, `semitones` 12, `grain` 0.1 |
+| `\tremolo` | the level wavering | `mix` 1, `rate` 6, `depth` 0.6 |
+| `\width` | wider, or narrowed to mono at 0 | `mix` 1, `amount` 1.5 |
+
+**Your own.** Any compiled SynthDef in the `effects` folder that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. `effects/compile.scd` builds the ones above and shows the pattern.
+
+**What to know.** An instrument with no `out` control plays straight to the song and passes through no track or bus effects, only those on the whole song. Four of the instruments that ship are like this: `pluck`, `pulseRisset`, `sawSynth` and `waveguideFlute`. Bake leaves a cell that asks for an effect alone, since plain notes would lose it.
+
+`examples/rooms.tesserae` keeps one band playing and changes what its sound passes through: a compressor on a drum bus and a room on the whole song throughout, with the form setting how much room each section gets; a filter opening over one section; echoes and bit-crushing on the drum bus for a section each; and a driven bass and a ring-modulated lead for one cell each.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.

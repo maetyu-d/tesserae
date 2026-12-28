@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from fractions import Fraction
 
-from . import lang
+from . import instruments, lang
 
 FORM_BARS = 256        # a form that never stops is played this far
 
@@ -109,8 +109,12 @@ class TempoMap:
 
 
 class Score:
-    def __init__(self, project, library):
+    def __init__(self, project, library, effects=None):
         self.project, self.library = project, library
+        self.effects = instruments.effects() if effects is None else effects
+        self.fx_params = {n: instruments.effect_params(e) for n, e in self.effects.items()}
+        self.routed = {}           # track id -> (key, the bus its code sends it to)
+        self.plan = None           # (stamp, the effects in use over the song)
         self.cache = {}
         self.held = None           # the stamp, while one piece of work is under way
         self.reading = []        # the cells being worked out now, outermost first
@@ -202,6 +206,57 @@ class Score:
             hit = self.made[track.id] = (key, found)
         return hit[1]
 
+    def bus_of(self, track):
+        """The bus a track's code sends it to with bus( ), or "" for straight to the song."""
+        p = self.project
+        if "bus" not in track.code and "bus" not in p.setup:
+            return ""
+        key = (p.setup, track.code, track.name)
+        hit = self.routed.get(track.id)
+        if not hit or hit[0] != key:
+            ctx = lang.Context(length=1, beats_per_bar=p.beats_per_bar, tempo=p.tempo, seed=p.seed, track_name=track.name,
+                               effects=self.fx_params)
+            res = lang.run([("setup", p.setup), ("track " + track.name, track.code), ("cell", "")], ctx, header_only=True)
+            hit = self.routed[track.id] = (key, "" if res.error else res.bus)
+        return hit[1]
+
+    def effect_uses(self):
+        """Every effect over the song, as (scope, name, [(start, end, {control: value or shape}), ...]) with the
+        stretches in order and touching. scope is ("track", id), ("bus", name) or ("all",). An effect lasts while
+        the code that asks for it plays; where two parts in a row ask for the same one, it carries on."""
+        with self.steady():
+            stamp = self.stamp()
+            if self.plan and self.plan[0] == stamp:
+                return self.plan[1]
+            asked, order = {}, {}
+            for part in self.parts:
+                at, close = float(part.start), float(part.end)
+                for who in self.players():
+                    if not part.plays(who):
+                        continue
+                    track = getattr(who, "parent", who)
+                    wanted = self.result(who, part.section, part).effects
+                    for i, (beat, to, name, values) in enumerate(wanted):
+                        scope = ("track", track.id) if to is None else ("all",) if to == "all" else ("bus", to)
+                        later = next((b for b, t, n, _ in wanted[i + 1:] if t == to and n == name), None)
+                        start, end = at + beat, min(close, at + later) if later is not None else close
+                        if end > start:
+                            order.setdefault((scope, name), len(order))
+                            asked.setdefault((scope, name), []).append((start, end, dict(values)))
+            uses = []
+            for key in sorted(asked, key=order.get):
+                runs = []
+                for start, end, values in sorted(asked[key], key=lambda x: (x[0], x[1])):
+                    if runs and start < runs[-1][-1][1] - 1e-9:
+                        continue            # asked for twice over the same stretch, by several tracks: once is enough
+                    if runs and abs(start - runs[-1][-1][1]) < 1e-9:
+                        runs[-1].append((start, end, values))
+                    else:
+                        runs.append([(start, end, values)])
+                uses += [(key[0], key[1], run) for run in runs]
+            self.plan = (stamp, uses)
+            return uses
+
     def voiced(self, track, section, part=None):
         """What a track's voices add to a cell: (their notes, the first mistake among them, their names)."""
         events, error, names = [], None, []
@@ -289,8 +344,9 @@ class Score:
         p = self.project
         track = voice.parent if isinstance(voice, Voice) else voice     # a voice is its track with other values
         code = p.cell(track, section)
-        if not code.strip() and not lang.has_rule(track.code):
-            return lang.Result()
+        if not code.strip() and not lang.has_rule(track.code) and not any(
+                "fx" in text for text in (p.setup, section.code, track.code)):
+            return lang.Result()        # nothing to play, and no effect to keep going while it is silent
         inst = self.library.get(track.instrument)
         length = part.beats if part else p.section_beats(section)
         visit = part.visit if part else 0
@@ -317,7 +373,7 @@ class Score:
             ctx = lang.Context(length=length, beats_per_bar=p.bar_beats(section), tempo=tempo,
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
                                seed=p.seed, key=f"{track.id}/{section.id}" + (f"/take {p.take(track, section)}" if p.take(track, section) else ""), pitched=inst.pitched, gated=inst.gated, params=inst.params,
-                               given=dict(given), read=self.reader(voice, section, part), taken=others,
+                               effects=self.fx_params, given=dict(given), read=self.reader(voice, section, part), taken=others,
                                voice=voice.name if voice is not track else None, boards=boards, at=ti)
             self.reading.append(me)
             try:
@@ -326,7 +382,7 @@ class Score:
                 self.reading.pop()
         if res.error and hit and (hit[1].events or hit[1].gains):
             # Keep playing the last version that worked while this one is being fixed.
-            res.events, res.gains, res.stale = hit[1].events, hit[1].gains, True
+            res.events, res.gains, res.effects, res.stale = hit[1].events, hit[1].gains, hit[1].effects, True
         # A cell that reads others depends on the whole project, not only on its own code.
         self.cache[slot] = (key, res, self.stamp() if res.reads or res.hosts else None)
         if self.log is not None:

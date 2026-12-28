@@ -113,6 +113,9 @@ def cell(score, track, section):
             before.events, p.section_beats(section), rate)
         p.set_cell(track, section, code)
         after = score.result(track, section)
+    if not after.error and after.effects != before.effects:
+        p.set_cell(track, section, old)
+        raise Refused("this cell asks for an effect, which plain notes would lose; move the fx( ) line to the track's code first")
     if after.error or not same_notes(before.events, after.events):
         p.set_cell(track, section, old)
         raise Refused("this cell cannot be written out exactly" + (f" ({after.error.message})" if after.error else ""))

@@ -893,6 +893,30 @@ class Window(unittest.TestCase):
         self.w.undo()
         self.assertEqual((self.w.project.sections[0].beats, self.w.metre.value()), (0, 0))
 
+    def test_a_replay_with_nothing_recorded_is_said(self):
+        class Still:
+            playing, position = True, None
+            def pump(self): pass
+        class Quiet:
+            failures = []
+            class mix:
+                missed = {"loop"}
+        said = []
+        self.w.announce = lambda text, **kw: said.append((text, kw))
+        self.w.player, self.w.server = Still(), Quiet()
+        try:
+            self.w.pump()
+            self.w.pump()
+            self.assertEqual(len(said), 1)                      # once, not at every replay
+            self.assertIn("replay(\\loop) has nothing recorded yet", said[0][0])
+            self.assertEqual(said[0][1], {"force": True})
+            Quiet.mix.missed = {"loop", "room"}
+            self.w.pump()
+            self.assertIn("replay(\\room)", said[1][0])
+            self.assertNotIn("loop", said[1][0])
+        finally:
+            self.w.player = self.w.server = None
+
     def test_a_new_performance_on_every_play(self):
         self.w.close()
         self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)

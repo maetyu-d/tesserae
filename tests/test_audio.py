@@ -146,5 +146,116 @@ class Sampling(unittest.TestCase):
         self.assertLess(rms(1.2), 2)                                    # and silence between
 
 
+class Effects(unittest.TestCase):
+    """SynthDefs the sound passes through: on a track, on a bus of tracks, on the whole song, for a while or throughout."""
+    NOTE = "scale(\\midi) | set(amp: 0.2) | note(57, step: 1, hold: 1/4) | rest(7)"
+
+    def song(self, codes=("", ""), cells=None, bars=2, sections=1):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.blank()
+        for t in list(p.tracks):
+            p.remove_track(t)
+        p.tempo = 120
+        one, two = p.add_track("boustroTone", "one"), p.add_track("boustroTone", "two")
+        one.gain = two.gain = 1.0
+        one.code, two.code = codes
+        p.sections[0].bars = bars
+        for _ in range(sections - 1):
+            p.add_section(bars=bars)
+        for (ti, si), code in (cells or {(0, 0): self.NOTE}).items():
+            p.set_cell(p.tracks[ti], p.sections[si], code)
+        library = instruments.scan()
+        return p, Score(p, library), library
+
+    def heard(self, *a, **kw):
+        """The level of each half second, left and right."""
+        import math, struct, tempfile, wave
+        p, score, library = self.song(*a, **kw)
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                audio.render(p, score, library, Path(tmp) / "x.wav")
+            except audio.AudioError as e:
+                self.skipTest(str(e))
+            w = wave.open(str(Path(tmp) / "x.wav"))
+            rate, data = w.getframerate(), w.readframes(w.getnframes())
+        v = struct.unpack(f"<{len(data) // 2}h", data)
+        rms = lambda x: math.sqrt(sum(q * q for q in x) / max(len(x), 1))
+        return [(rms(v[0::2][int(rate * k / 2):int(rate * (k + 1) / 2)]), rms(v[1::2][int(rate * k / 2):int(rate * (k + 1) / 2)]))
+                for k in range(int(len(v) / 2 / rate * 2))]
+
+    def test_the_plan(self):
+        cells = {(0, 0): "scale(\\midi) | fx(\\lowpass, cutoff: 400) | note(57, step: 4) | fx(\\lowpass, cutoff: 900) | note(57, step: 4)",
+                 (0, 1): self.NOTE, (1, 0): self.NOTE, (1, 1): "fx(\\delay) | " + self.NOTE}
+        p, score, _ = self.song(("fx(\\reverb, mix: 0.2)", "bus(\\pair)\nfx(\\tremolo, to: \\pair)\nfx(\\compress, to: \\all)"), cells, sections=2)
+        one, two = p.tracks
+        self.assertEqual((score.bus_of(one), score.bus_of(two)), ("", "pair"))
+        uses = {(scope, name): run for scope, name, run in score.effect_uses()}
+        self.assertEqual(uses[("track", one.id), "reverb"], [(0, 8, {"mix": 0.2}), (8, 16, {"mix": 0.2})])    # carries on across the sections
+        self.assertEqual(uses[("track", one.id), "lowpass"], [(0, 4, {"cutoff": 400.0}), (4, 8, {"cutoff": 900.0})])   # one cell, changed half way
+        self.assertEqual(uses[("track", two.id), "delay"], [(8, 16, {})])
+        self.assertEqual([len(uses[k]) for k in ((("bus", "pair"), "tremolo"), (("all",), "compress"))], [2, 2])
+        self.assertEqual(list(uses)[0], (("track", one.id), "reverb"))          # in the order asked for
+        p.set_cell(one, p.sections[1], "")                                 # a silent cell keeps its track's effect going
+        self.assertEqual([x[:2] for x in next(run for scope, name, run in score.effect_uses() if name == "reverb")], [(0, 8), (8, 16)])
+        p.set_cell(one, p.sections[0], self.NOTE)
+        self.assertNotIn((("track", one.id), "lowpass"), {(s, n) for s, n, _ in score.effect_uses()})
+
+    def test_the_messages(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        fx, mix, p = instruments.effects(), audio.Mix(), Project.blank()
+        track = p.tracks[0]
+        mix.routes = {track.id: "drums"}
+        said = lambda msgs: [audio.decode(m) for m in msgs]
+        node, msgs = mix.effect(("track", track.id), fx["delay"], {"beats": 0.5, "mix": 0.2}, {track.id: track}, lambda t: 0.8, 0.5)
+        got = said(msgs)
+        strip = next(a for name, a in got if name == "/s_new" and a[0] == audio.STRIP and a[3] == audio.STRIPS)
+        self.assertEqual(strip[strip.index("out") + 1], audio.FIRST_SHARED)                 # the track plays into its bus
+        self.assertIn(("/s_new", [audio.STRIP, mix.shared["drums"][2], 1, audio.BUSSTRIPS, "in", audio.FIRST_SHARED, "out", 0, "amp", 1.0]), got)
+        self.assertEqual(got[-1][1][:4] + got[-1][1][4:8], ["delay", node, 1, mix.chains[track.id], "in", audio.FIRST_BUS, "out", audio.FIRST_BUS])
+        self.assertEqual({k: round(v, 4) for k, v in zip(*[iter(got[-1][1][8:])] * 2)}, {"time": 0.25, "mix": 0.2})     # half a beat, in seconds
+        _, msgs = mix.effect(("bus", "drums"), fx["reverb"], {}, {}, None, 0.5)
+        self.assertEqual(said(msgs)[-1][1][2:8], [1, mix.shared["drums"][1], "in", audio.FIRST_SHARED, "out", audio.FIRST_SHARED])
+        _, msgs = mix.effect(("all",), fx["compress"], {}, {}, None, 0.5)
+        self.assertEqual(said(msgs)[-1][1][2:8], [1, audio.ALLFX, "in", 0, "out", 0])
+        self.assertEqual(mix.settings(fx["lowpass"], {"cutoff": (200.0, 1000.0, 600.0)}, 0.25, 0.5), ["cutoff", 600.0])
+        off, free = mix.closing(fx["reverb"], 7)
+        self.assertEqual((said(off), said(free)), ([("/n_set", [7, "on", 0])], [("/n_free", [7])]))
+        mix.routes = {}
+        self.assertEqual(said(mix.reroute()), [("/n_set", [mix.tracks[track.id][2], "out", 0])])
+        self.assertEqual(mix.reroute(), [])
+
+    def test_effects_are_heard_where_they_are_asked_for(self):
+        dry = self.heard()
+        self.assertTrue(dry[0][0] > 2000 and dry[1][0] < 1)
+        echo = self.heard(("fx(\\delay, beats: 1, feedback: 0.5, mix: 0.5)", ""))
+        self.assertAlmostEqual(echo[0][0] / dry[0][0], 0.5, places=2)
+        self.assertAlmostEqual(echo[1][0] / dry[0][0], 0.5, places=2)       # the note again a beat later
+        self.assertAlmostEqual(echo[2][0] / dry[0][0], 0.25, places=2)      # and again, at half the level
+        ring = self.heard(cells={(0, 0): "fx(\\ring, freq: 300) | " + self.NOTE})
+        self.assertTrue(0.5 < ring[0][0] / dry[0][0] < 0.9 and ring[1][0] < 1)
+        # one track's effect leaves the other alone; a bus's effect works on both
+        both = {(0, 0): self.NOTE, (1, 0): "rest(1) | " + self.NOTE}
+        one = self.heard(("fx(\\drive, gain: 20)", ""), both)
+        self.assertNotAlmostEqual(one[0][0] / dry[0][0], 1, places=1)
+        self.assertAlmostEqual(one[1][0] / dry[0][0], 1, places=2)
+        bus = self.heard(("bus(\\b)", "bus(\\b)\nfx(\\drive, to: \\b, gain: 20)"), both)
+        self.assertAlmostEqual(bus[1][0] / one[0][0], 1, places=2)
+        wide = self.heard(("fx(\\width, to: \\all, amount: 0)\nfx(\\pan, to: \\all, rate: 0.25)", ""),
+                          {(0, 0): self.NOTE.replace("hold: 1/4", "hold: 4")})
+        self.assertGreater(wide[1][1] / max(wide[1][0], 1), 3)              # the whole song, moved to one side
+
+    def test_an_effect_stops_with_its_code_and_rings_out(self):
+        cells = {(0, 0): "fx(\\delay, beats: 1, feedback: 0.6, mix: 0.5) | " + self.NOTE, (0, 1): "rest(1) | " + self.NOTE}
+        got = [left for left, _ in self.heard(cells=cells, bars=1, sections=2)]
+        dry = self.heard()[0][0]
+        self.assertAlmostEqual(got[1] / dry, 0.5, places=2)                 # an echo in the first bar
+        self.assertGreater(got[4], dry * 0.02)                              # still ringing in the second
+        self.assertAlmostEqual(got[5] / dry, 1.0, places=1)                 # where the note is clean, and has no echo of its own
+        self.assertLess(got[7], dry * 0.03)
+
+
 if __name__ == "__main__":
     unittest.main()

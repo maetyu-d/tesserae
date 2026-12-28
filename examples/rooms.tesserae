@@ -1,0 +1,208 @@
+{
+  "tempo": 96,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Rooms: the same band all through; what changes is what its sound passes through.\n// An effect lasts as long as the code that asks for it plays. Here, in the setup, that is the whole song.\nscale(\\minor, root: D3)\ndef kicks = steps([0, _, _, _, _, _, 0, _, _, _, 0, _, _, _, _, _], step: 1/4)\ndef snares = steps([_, _, _, _, 0, _, _, _, _, _, _, _, 0, _, _, _], step: 1/4)\ndef line = steps([4, 2, 0, 2, 4, 7, 6, 4], step: 1/2)\n// the three drum tracks play into one bus (see their track code) and are squeezed together\nfx(\\compress, to: \\drums, thresh: 0.08, ratio: 4, gain: 1.4)\n// one room round the whole song. The form says how much of it each section gets\nwet = 0.08\nfx(\\reverb, to: \\all, mix: wet, room: 0.75)\n",
+  "form": "Plain | Open | Plain(wet: 0.45) | Dub | Wear | Plain(bars: 2, wet: 0.6) | @\n",
+  "tracks": [
+    {
+      "id": 6,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "// the whole track plays into the drum bus\nbus(\\drums)\nset(amp: 0.26)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "snare",
+      "instrument": "snareOto309",
+      "code": "// the whole track plays into the drum bus\nbus(\\drums)\nset(amp: 0.2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "// the whole track plays into the drum bus\nbus(\\drums)\n// this track only: thinned before it reaches the bus\nfx(\\highpass, cutoff: 5000)\nset(amp: 0.05)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\minor, root: D1)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.11)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "keys",
+      "instrument": "FMRhodes1",
+      "code": "// on this track for the whole song\nfx(\\chorus, mix: 0.5)\nset(amp: 0.45)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 11,
+      "name": "lead",
+      "instrument": "kalimba",
+      "code": "scale(\\minor, root: D4)\n// echoes a dotted eighth apart, at whatever the tempo is\nfx(\\delay, beats: 3/4, feedback: 0.45, mix: 0.3)\nset(amp: 0.13)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Plain",
+      "bars": 4,
+      "code": "// nothing more than the setup asks for\n"
+    },
+    {
+      "id": 3,
+      "name": "Open",
+      "bars": 4,
+      "code": "// a filter on the whole song, opening over these four bars\nfx(\\lowpass, to: \\all, cutoff: over([250, 600, 9000]), res: 0.35)\n"
+    },
+    {
+      "id": 4,
+      "name": "Dub",
+      "bars": 8,
+      "code": "// for this section the drum bus echoes from side to side, three quarters of a beat apart\nfx(\\ping, to: \\drums, beats: 3/4, feedback: 0.55, mix: 0.3)\n"
+    },
+    {
+      "id": 5,
+      "name": "Wear",
+      "bars": 4,
+      "code": "// the drums lose bits and sample rate as the section goes on\nfx(\\crush, to: \\drums, bits: over([12, 4]), rate: over([20000, 2500]))\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 6,
+      "section": 1,
+      "code": "play(kicks)\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "play(snares)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "note(0, step: 1/2, accent: [1, 0.5])\n"
+    },
+    {
+      "track": 9,
+      "section": 1,
+      "code": "note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 10,
+      "section": 1,
+      "code": "chord(0, voices: 4, step: 4, hold: 3) | chord(3, voices: 4, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "play(kicks)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "play(snares)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "note(0, step: 1/2, accent: [1, 0.5])\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 10,
+      "section": 3,
+      "code": "chord(0, voices: 4, step: 4, hold: 3) | chord(3, voices: 4, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 6,
+      "section": 4,
+      "code": "play(kicks)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "play(snares)\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "note(0, step: 1/2, accent: [1, 0.5])\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "// in this cell only: the bass driven hard, then back to clean when the cell ends\nfx(\\drive, gain: 12, tone: 1800) | note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 10,
+      "section": 4,
+      "code": "chord(0, voices: 4, step: 4, hold: 3) | chord(3, voices: 4, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 6,
+      "section": 5,
+      "code": "play(kicks)\n"
+    },
+    {
+      "track": 7,
+      "section": 5,
+      "code": "play(snares)\n"
+    },
+    {
+      "track": 8,
+      "section": 5,
+      "code": "note(0, step: 1/2, accent: [1, 0.5])\n"
+    },
+    {
+      "track": 9,
+      "section": 5,
+      "code": "note(0, step: 3/2, hold: 1) | note(0, step: 1, hold: 3/4) | note(4, step: 3/2, hold: 1) | note(3, step: 2, hold: 3/2) | note(6, step: 2, hold: 1)\n"
+    },
+    {
+      "track": 10,
+      "section": 5,
+      "code": "chord(0, voices: 4, step: 4, hold: 3) | chord(3, voices: 4, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 11,
+      "section": 1,
+      "code": "rest(8) | play(line, beats: 8)\n"
+    },
+    {
+      "track": 11,
+      "section": 4,
+      "code": "// the echo's feedback turned up half way through the cell\nplay(line, beats: 8) | rest(8) | fx(\\delay, beats: 3/4, feedback: 0.8, mix: 0.45) | play(line.first(3)) | rest(29/2)\n"
+    },
+    {
+      "track": 11,
+      "section": 5,
+      "code": "// a ring modulator for this cell, its pitch falling\nfx(\\ring, freq: over([900, 200]), mix: 0.6) | play(line)\n"
+    }
+  ],
+  "next_id": 12,
+  "version": 2
+}

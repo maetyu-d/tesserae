@@ -97,6 +97,9 @@ class Result:
     # Times a playhead found company on its cell: (beat, head, the board's track or None at home, column, row).
     meetings: list = field(default_factory=list)
     hosts: list = field(default_factory=list)   # tracks whose own playheads it looked for while on their boards
+    # Effects asked for: (beat, None for this track or the name of a bus or "all", the effect, ((control, value), ...)).
+    effects: list = field(default_factory=list)
+    bus: str = ""                               # the bus a track's code sends the whole track to
 
 
 @dataclass
@@ -114,6 +117,7 @@ class Context:
     pitched: bool = True
     gated: bool = True
     params: dict = None        # the instrument's controls, or None to accept any
+    effects: dict = None       # the effects there are: name -> {control: default}, or None to accept any
     visit: int = 0             # how many times the form has played this section before
     sections: dict = None      # for the form: the sections it can play, name -> beats
     given: dict = None         # values the form passed to this playing of the section
@@ -756,12 +760,12 @@ class Head:
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
-INSTRUCTIONS = {"record", "replay", "accent", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+INSTRUCTIONS = {"fx", "bus", "record", "replay", "accent", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent", "record"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent", "record", "fx", "bus"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
@@ -1336,6 +1340,7 @@ class Machine:
             # A phrase another playhead had already begun may run past an end that the new tempo brought nearer.
             self.out.events = [e for e in self.out.events if e.beat < self.out.beats]
             self.out.gains = [(at / float(rate), to, length / float(rate)) for at, to, length in self.out.gains]
+            self.out.effects = [(at / float(rate), to, name, values) for at, to, name, values in self.out.effects]
             self.out.trace = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.trace]
             self.out.visits = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.visits]
             self.out.meetings = [(a / float(rate), *rest) for a, *rest in self.out.meetings]
@@ -2240,6 +2245,53 @@ class Machine:
         """Whether a space setting is being made for the form by shared code: the setup covers every cell,
         but the form keeps its own time and edges unless its own code says otherwise."""
         return self.ctx.sections is not None and self.where[0] != "form"
+
+    # -- effects: SynthDefs the sound passes through ------------------------------
+    def do_fx(self, h, env, args, named):
+        """fx(\\reverb, mix: 0.3): from here the track's sound passes through an effect, for as long as this code plays.
+        In a track's code that is the whole track; in a cell, that cell. to: \\drums puts it on a bus instead, and
+        to: \\all on the whole song. Asked for again, an effect takes its new settings from that beat."""
+        got, extra = self.take(h, env, args, named, ["name", "to"], 1)
+        if self.ctx.sections is not None:
+            raise Problem("fx works on sound, so it belongs in a cell, a track or a section, and not in the form")
+        name, known = got["name"], self.ctx.effects
+        if not isinstance(name, Symbol):
+            raise Problem("fx needs the name of an effect, as in fx(\\reverb, mix: 0.3)")
+        if known is not None and name not in known:
+            raise Problem(f"there is no effect '{name}' (there are: {', '.join(sorted(known)) or 'none'})")
+        to = got.get("to")
+        if to is not None and not isinstance(to, Symbol):
+            raise Problem("to: is the name of a bus, as in fx(\\reverb, to: \\drums), or \\all for the whole song")
+        own = None if known is None else known[name]
+        values = []
+        for k, v in extra.items():
+            if own is not None and k not in own and not (k == "beats" and "time" in own):
+                raise Problem(f"{name} has no control '{k}' (it has: {', '.join(sorted(own)) or 'none'})")
+            if isinstance(v, Over):
+                values.append((k, tuple(v)))
+            else:
+                values.append((k, float(number(v, k))))
+        values = tuple(sorted(values))
+        target = str(to) if to is not None else None
+        latest = next((e for e in reversed(self.out.effects) if e[1] == target and e[2] == str(name)), None)
+        if latest is None or latest[3] != values:      # a cell that goes round asks again and again: once is enough
+            if len(self.out.effects) >= 64:
+                raise Problem("more than 64 effect settings in one cell")
+            self.out.effects.append((float(h.time), target, str(name), values))
+        return
+        yield
+
+    def do_bus(self, h, env, args, named):
+        """bus(\\drums) in a track's code: the whole track plays into the bus named, with every other track that says
+        the same. fx(\\compress, to: \\drums) then works on them together."""
+        got = self.only(h, env, args, named, ["name"], 1)
+        if not isinstance(got["name"], Symbol) or got["name"] == "all":
+            raise Problem("bus needs a name for the bus, as in bus(\\drums); \\all is the whole song already")
+        if self.ctx.sections is None and h.slot.source.split(" ")[0] not in ("track", "setup"):
+            raise Problem("bus says where a whole track plays, so it belongs in the track's code")
+        self.out.bus = str(got["name"])
+        return
+        yield
 
     # -- live sampling: the song records its own sound and plays it back --------
     def take_name(self, v, what):
@@ -3551,7 +3603,7 @@ def shown(v):
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose", "accent"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose", "accent", "fx", "bus"))
 
 
 def split_rule(prog, label):

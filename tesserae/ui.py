@@ -175,6 +175,10 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <p><code>record(\\loop, beats: 4)</code> keeps four beats of everything the song sounds · <code>replay(\\loop)</code> plays it back ·
 <code>speed: 2</code> an octave up, <code>-1</code> backwards, <code>\\fit</code> to fill its step · <code>slice: 3, slices: 16</code> or
 <code>start: 1/4, end: 1/2</code> a part of it · <code>replay(\\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)</code> its slices in another order.</p>
+<p><code>fx(\\reverb, mix: 0.3)</code> an effect on this track: for the song in a track's code, for a section in its code, for a cell in the cell ·
+<code>bus(\\drums)</code> in a track's code plays it into a bus · <code>fx(\\compress, to: \\drums)</code> on the bus ·
+<code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
+There are: bandpass, chorus, compress, crush, delay, drive, hall, highpass, lowpass, pan, phaser, ping, reverb, ring, shift, tremolo, width.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
 <code>beatsPerBar</code> then count in that metre.</p>
@@ -2484,6 +2488,7 @@ class Main(QMainWindow):
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
+        self.told = set()       # recordings a replay was told are missing, since the song was last started
         self.sound_label = QLabel()
         self.sound_label.setTextFormat(Qt.RichText)
         bar.addWidget(self.sound_label)
@@ -3433,7 +3438,7 @@ class Main(QMainWindow):
 
         def heard():
             r = self.score.result(track, section)
-            return r.error and str(r.error), [(e.beat, e.hold, e.pitch, sorted(e.controls.items()), e.glide, e.moves, e.sample) for e in r.events]
+            return r.error and str(r.error), [(e.beat, e.hold, e.pitch, sorted(e.controls.items()), e.glide, e.moves, e.sample) for e in r.events], r.effects
         before, steps = heard(), len(self.undo_stack)
         if before[0] and step > 0:
             return self.announce(f"{track.name}, {section.name} has a mistake; mend it before rolling again.", force=True)
@@ -3627,6 +3632,9 @@ class Main(QMainWindow):
     def toggle_play(self):
         if self.player and self.player.playing:
             return self.stop()
+        self.told = set()
+        if self.server:
+            self.server.mix.missed.clear()
         if not self.player or not self.server.alive():
             if self.server:
                 self.server.close()
@@ -3668,6 +3676,11 @@ class Main(QMainWindow):
             if self.server.failures:
                 self.statusBar().showMessage("scsynth: " + self.server.failures[-1], 6000)
                 del self.server.failures[:]
+            missed = sorted(self.server.mix.missed - self.told)
+            if missed:              # said once for each name, each time the song is started
+                self.told |= set(missed)
+                names = " and ".join("replay(\\" + n + ")" for n in missed)
+                self.announce(f"{names} has nothing recorded yet, so it is silent. Play from the cell that records it.", force=True)
         if was and not pl.playing:
             self.stop()
 
