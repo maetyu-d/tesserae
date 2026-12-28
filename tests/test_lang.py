@@ -787,6 +787,46 @@ class Stochastic(unittest.TestCase):
         self.fails(tune + "play(tune.cut(4, [9]))", "slices 0 to 3")
         self.fails(tune + "play(tune.stutter(8, 2))", "plays slice 3 four times")
 
+    def test_pitch_that_moves_off_its_note(self):
+        r = self.run_cell("note(60, step: 4, bend: over([0, -0.3, 0]))")
+        self.assertEqual((r.events[0].pitch, r.events[0].moves), (60, (("bend", (0.0, -0.3, 0.0)),)))
+        r = self.run_cell("note(60, step: 2, bend: 0.25) | note(60, step: 2, bend: drift(1) / 4)")
+        self.assertEqual(r.events[0].pitch, 60.25)                          # a number is a fixed detuning
+        self.assertTrue(59.75 <= r.events[1].pitch <= 60.25 and r.events[1].pitch != 60)
+        r = self.run_cell("note(60, step: 2, bend: wow(0.2, 3))")
+        (name, a), (_, b) = r.events[0].moves[0], r.events[1].moves[0]
+        self.assertEqual(name, "bend")
+        self.assertTrue(max(a) <= 0.2 and min(b) >= -0.2 and max(a) > 0.15)
+        self.assertAlmostEqual(a[-1], b[0], places=6)                       # one wave across the notes, as on a tape
+        r = self.run_cell("note(0, step: 4, cutoff: wow(400, 2, 1200))", params={"cutoff"})
+        shape = r.events[0].moves[0][1]
+        self.assertEqual((r.events[0].controls["cutoff"], round(min(shape)), round(max(shape))), (1200, 801, 1599))
+        self.fails("note(0, wibble: wow(1, 2))", "no control 'wibble'", params={"amp"})
+        self.fails("note(0, bend: wow(1, 0))", "more than zero")
+        self.fails("note(0, bend: \\a)", "bend needs a number")
+        from tesserae import audio, instruments, lang
+        from tesserae.model import Project
+        mix, inst = audio.Mix(), next(i for i in instruments.scan().values() if i.pitched)
+        hertz = lambda pitch: 440.0 * 2 ** ((pitch - 69) / 12)
+        on, _ = mix.note(Project.blank().tracks[0], inst, lang.Event(0.0, 2.0, 69, {}, (57, 1.0), (("bend", (0.0, 1.0)),)), 1.0, 0)
+        heard = [audio.decode(m[0])[1][-1] for _, m in mix.bends]
+        self.assertEqual(len(heard), 64)
+        self.assertAlmostEqual(heard[31], hertz(69 + 0.5), places=2)        # the glide done, and half the bend on top of it
+        self.assertAlmostEqual(heard[-1], hertz(70), places=2)
+        self.assertIn(hertz(57), [round(v, 6) for v in audio.decode(on[-1])[1] if isinstance(v, float)] or [hertz(57)])
+
+    def test_time_that_bends(self):
+        tune = "def tune = steps([60, 61, 62, 63, 64, 65, 66, 67], step: 1/2)\n"
+        got = lambda code, **kw: [(round(e.beat, 3), e.pitch) for e in self.run_cell(tune + code, **kw).events]
+        self.assertEqual([b for b, _ in got("play(tune.warp([0, 0.7, 1]))")], [0, 0.7, 1.4, 2.1, 2.8, 3.1, 3.4, 3.7])
+        self.assertEqual([b for b, _ in got("play(tune.warp(curve([0, 1, 4])))")], [0, 0.25, 0.5, 0.75, 1, 1.75, 2.5, 3.25])
+        self.assertEqual(got("play(tune.warp([0, 1]))"), got("play(tune)"))                 # a straight line changes nothing
+        self.fails(tune + "play(tune.warp([0, 1, 0.5]))", "not run backwards")
+        self.fails(tune + "play(tune.warp(3))", "along the way")
+        uneven = self.run_cell("play(steps([60, 62, _, 65, 67], step: [3/8, 3/8, 1/4]))", length=1.75)
+        self.assertEqual([(e.beat, e.pitch, e.hold) for e in uneven.events], [(0, 60, 0.375), (0.375, 62, 0.375), (1, 65, 0.375), (1.375, 67, 0.375)])
+        self.fails("play(steps([0], step: []))", "a list of them to go round")
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -1188,6 +1228,36 @@ class FeelExample(unittest.TestCase):
         lead = [e.pitch for e in score.result(by["lead"], score.parts[2].section, score.parts[2]).events]
         self.assertEqual(lead[:8], [62, 65, 69, 69, 69, 69, 65, 69])                # one slice caught and repeated
         self.assertEqual(sorted(lead[8:16]), sorted([62, 65, 69, 74, 72, 69, 65, 69]))
+
+
+class TapeExample(unittest.TestCase):
+    """The example with wavering pitch, a tune through bent time, uneven steps and a section in seven."""
+    def test_wow_warp_and_seven(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "tape.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([(q.section.name, float(q.start), float(q.beats)) for q in score.parts],
+                         [("Reel", 0, 16), ("Bent", 16, 32), ("Seven", 48, 28), ("Bent", 76, 16)])
+        by = {t.name: t for t in p.tracks}
+        got = lambda name, i: score.result(by[name], score.parts[i].section, score.parts[i])
+        for i, q in enumerate(score.parts):
+            for t in p.tracks:
+                self.assertIsNone(got(t.name, i).error, f"{t.name}, {q.section.name}")
+        pad = got("pad", 0).events
+        self.assertTrue(all(e.moves and e.moves[0][0] == "bend" and max(map(abs, e.moves[0][1])) <= 0.25 for e in pad))
+        self.assertEqual(len({e.moves for e in pad[:3]}), 1)                        # a chord's notes waver as one
+        self.assertEqual(got("lead", 0).events[0].moves, (("bend", (-0.5, 0.0, 0.0, 0.0)),))
+        shape = got("bass", 0).events[0].moves[0]
+        self.assertEqual((shape[0], round(min(shape[1])), round(max(shape[1]))), ("modIndex", 40, 140))
+        lead = [round(e.beat, 3) for e in got("lead", 1).events]
+        self.assertEqual(lead[8:16], [12, 12.7, 13.4, 14.1, 14.8, 15.1, 15.4, 15.7])   # spread, then crowded
+        self.assertEqual([round(e.beat, 3) for e in got("pluck", 1).events][:7], [0, 0.75, 1.5, 2, 2.75, 3.5, 4])
+        self.assertEqual([e.beat for e in got("kick", 2).events][:6], [0, 2, 4, 7, 9, 11])     # two, two and three
+        self.assertEqual([e.beat for e in got("pad", 2).events][::3], [0, 7, 14, 21])
+        self.assertEqual(score.where(48 + 7)[0] - score.where(48)[0], 1)            # a bar of seven on the counter
 
 
 if __name__ == "__main__":

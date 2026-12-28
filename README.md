@@ -27,6 +27,8 @@ A new project is one track, one four-bar section and so one empty cell.
 - **By instrument:** click **+ track** and choose a SynthDef, or right-click a track.
 - **By time:** right-click a section header on a bar line and choose **Split at bar line**, drag a header's right edge to change its length, or click **+ section**.
 
+- **By metre:** a section keeps the song's beats per bar unless you give it its own. Select the section and set **Beats** beside its bars: a section of 4 bars in 7 is 28 beats long. In its cells `bar` and `beatsPerBar` count in that metre, in the form `Verse(bars: 2)` means two of its own bars, and the bar counter at the top counts each section in its own metre.
+
 Click a cell to edit its code. The cell redraws as you type and, while playing, the change is heard from the next notes on. A cell with an error gets a red outline and keeps playing its last working version.
 
 Play and stop with Cmd-Return, or the button at the top left, which becomes Stop while the song plays. Play starts from the selected section; **Loop section** repeats it. The box between them shows the bar, the beat and the tempo there; at rest it shows where Play would start.
@@ -415,6 +417,18 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 Notes moved by any of these stay inside their cell and on a grid of 1,920 to the beat.
 
 `examples/feel.tesserae` plays one bar of drums three ways: straight; then swung, with the snare a little late, the hats loose and a rushing roll every fourth bar; then cut into eight slices and replayed in another order. The form sets how far each section swings.
+
+### Wavering pitch and bending time
+
+**Bend.** `bend:` moves a note off its pitch, in semitones. A number is a fixed detuning (`bend: drift(8) / 5` leaves every note a little out, differently each time); `bend: over([0, -0.3, 0])` dips and returns while the note sounds; and it adds to a `glide`.
+
+**Wow.** `bend: wow(0.2, 3)` wavers the pitch a fifth of a semitone either way every three beats. The wave runs on through the song and not from the start of each note, so a whole part drifts together like a worn tape, which is much of the sound of Boards of Canada. `wow` works on any control round a centre: `cutoff: wow(400, 2, 1200)` swings between 800 and 1600 every two beats, and `amp: wow(0.05, 1/4, 0.15)` is a tremolo.
+
+**Time that bends.** `tune.warp([0, 0.7, 1])` plays a phrase through bent time: the numbers say how far it has got at even points along the way, so here it is 70 hundredths through by half time, and the early notes spread while the late ones crowd. It stays the same length. `tune.warp(curve([0, 1, 4]))` rushes at first and then drags. Autechre and Mark Fell work this way: the pattern keeps its tempo and its bar, and only the inside moves.
+
+**Uneven steps.** `steps([0, 2, 4, 7], step: [3/8, 3/8, 1/4])` gives each step its own length, going round the list, for patterns that sit on no even grid.
+
+`examples/tape.tesserae` puts a pad and a lead on one wavering reel, plays the same tune as written and then through time bent two ways, runs a plucked figure in steps of three, three and two, and has a section in seven.
 
 ## The form
 

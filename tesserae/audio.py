@@ -139,13 +139,25 @@ class Mix:
         self.bends = []         # [(beats after the start, messages)]: a glide is the note's pitch moved in small steps
         if inst.pitched and event.pitch is not None:
             hertz = lambda pitch: 440.0 * 2 ** ((pitch - 69) / 12)
-            if event.glide:
-                source, over = event.glide
-                steps = max(2, min(480, round(over * 32)))
-                self.bends = [(over * i / steps, [message("/n_set", node, "freq", hertz(source + (event.pitch - source) * i / steps))])
+            off = next((points for control, points in event.moves or () if control == "bend"), None)
+            source, over = event.glide or (event.pitch, 0)
+
+            def sounding(after):                    # the pitch so far into the note: its glide, and its bend on top
+                base = source + (event.pitch - source) * min(after / over, 1) if over else event.pitch
+                if off:
+                    place = min(after / event.hold, 1) * (len(off) - 1) if event.hold else 0
+                    j = min(int(place), len(off) - 2)
+                    base += off[j] + (off[j + 1] - off[j]) * (place - j)
+                return min(max(base, 0), 127)
+            span = event.hold if off else over
+            if span:
+                steps = max(2, min(480, round(span * 32)))
+                self.bends = [(span * i / steps, [message("/n_set", node, "freq", hertz(sounding(span * i / steps)))])
                               for i in range(1, steps + 1)]
-            args += ["freq", hertz(event.glide[0] if event.glide else event.pitch)]
+            args += ["freq", hertz(sounding(0))]
         for control, points in event.moves or ():      # a control that moves while the note sounds, in small steps
+            if control == "bend":
+                continue
             steps = max(2, min(480, round(event.hold * 24)))
             last = len(points) - 1
             for i in range(1, steps + 1):

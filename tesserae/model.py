@@ -24,6 +24,7 @@ class Section:
     name: str
     bars: int = 4
     code: str = ""
+    beats: int = 0             # beats to the bar in this section; 0 is the song's own
 
 
 @dataclass
@@ -86,14 +87,14 @@ class Project:
             raise ValueError("split inside the section, on a bar line")
         i = self.sections.index(section)
         new = self.add_section(section.name + "′", section.bars - bar, i + 1)
-        new.code = section.code
+        new.code, new.beats = section.code, section.beats
         section.bars = bar
         return new
 
     def duplicate_section(self, section):
         i = self.sections.index(section)
         new = self.add_section(section.name + " copy", section.bars, i + 1)
-        new.code = section.code
+        new.code, new.beats = section.code, section.beats
         for t in self.tracks:
             if (t.id, section.id) in self.cells:
                 self.cells[(t.id, new.id)] = self.cells[(t.id, section.id)]
@@ -102,8 +103,12 @@ class Project:
         return new
 
     # -- time --------------------------------------------------------------
+    def bar_beats(self, section):
+        """Beats to the bar in a section: its own metre if it has one, else the song's."""
+        return section.beats or self.beats_per_bar
+
     def section_beats(self, section):
-        return section.bars * self.beats_per_bar
+        return section.bars * self.bar_beats(section)
 
     def section_start(self, section):
         beat = 0
@@ -145,6 +150,9 @@ class Project:
     def to_json(self):
         d = asdict(self)
         d["cells"] = [{"track": t, "section": s, "code": c} for (t, s), c in self.cells.items()]
+        for s in d["sections"]:     # a section in the song's own metre is written as it always was
+            if not s["beats"]:
+                del s["beats"]
         takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
         if takes:               # left out of a project that has none, so older files are written as they were
             d["takes"] = takes

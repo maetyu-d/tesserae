@@ -874,6 +874,25 @@ class Window(unittest.TestCase):
         self.assertIsNotNone(score.first(p.sections[1]))
         self.assertEqual(notes(), before)
 
+    def test_a_section_metre_from_the_editor(self):
+        p = self.w.project
+        s = p.sections[0]
+        self.w.select(("cell", p.tracks[0].id, s.id))
+        self.assertEqual((self.w.metre.value(), self.w.metre.text()), (0, "song's"))
+        before = self.w.score.length
+        self.w.metre.setValue(3)
+        self.assertEqual((s.beats, p.section_beats(s)), (3, 3 * s.bars))
+        plays = sum(1 for q in self.w.score.parts if q.section is s and q.beats == p.section_beats(s))
+        self.assertEqual(self.w.score.length, before - plays * s.bars * (p.beats_per_bar - 3))
+        self.w.select(("section", s.id))
+        self.assertIn("of 3 beats", self.w.describe())
+        self.assertEqual(self.w.metre.value(), 3)
+        self.w.show_where(float(p.section_beats(s)))
+        self.assertTrue(self.w.where.text().strip().startswith(f"{s.bars + 1} . 1"))
+        self.w.grid.grab()
+        self.w.undo()
+        self.assertEqual((self.w.project.sections[0].beats, self.w.metre.value()), (0, 0))
+
     def test_a_new_performance_on_every_play(self):
         self.w.close()
         self.w = ui.Main(str(Path(EXAMPLE).parent / "clouds.tesserae"), sound=False)

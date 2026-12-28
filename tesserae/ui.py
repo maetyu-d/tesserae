@@ -167,7 +167,12 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <code>loose(1/32)</code> chance moves each note a little · <code>note(0, hits: 8, step: 2, rush: 4)</code> a roll that ends four times as fast ·
 <code>tune.cut(8, [0, 0, 3, 2, 7, 7, _, 1])</code> slices replayed in another order · <code>tune.cut(8)</code> by chance ·
 <code>tune.stutter(8, 3, 4)</code> one slice four times.</p>
+<p><code>bend: 0.2</code> a note that much sharp, in semitones · <code>bend: over([0, -0.3, 0])</code> the pitch moves while it sounds ·
+<code>bend: wow(0.2, 3)</code> wavers every 3 beats · <code>cutoff: wow(400, 2, 1200)</code> any control, round a centre ·
+<code>tune.warp([0, 0.7, 1])</code> time bent: early notes spread, late ones crowd · <code>steps([0, 2, 4], step: [3/8, 3/8, 1/4])</code> uneven steps.</p>
 <h4>THE FORM</h4>
+<p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
+<code>beatsPerBar</code> then count in that metre.</p>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
 <p><code>Verse(bars: 2, only: [\\kick, \\hat], mute: \\arp, transpose: 5)</code> · <code>n</code> sections played so far ·
@@ -1030,7 +1035,8 @@ class Grid(QWidget):
                     QRectF(ox, oy, HEADER_W, HEADER_H), spoken(proj.setup, "Code before every cell"), go("setup"))]
         for i, (s, x, w) in enumerate(spans):
             top.append(item(("section", s.id), "button",
-                            mark("section", s.id) + f"Section {s.name}, {i + 1} of {len(spans)}: {s.bars} bar{'s' if s.bars != 1 else ''}",
+                            mark("section", s.id) + f"Section {s.name}, {i + 1} of {len(spans)}: {s.bars} bar{'s' if s.bars != 1 else ''}"
+                            + (f" of {s.beats} beats" if s.beats else ""),
                             QRectF(x, oy, w, HEADER_H), spoken(s.code, "Code before each cell in this section"), go("section", s.id)))
         top.append(item(("add section",), "button", "Add a section", QRectF(end + 8, oy, 100, HEADER_H), press=m.add_section))
         rows = [item(("sections",), "group", "Setup and sections", QRectF(0, oy, width, HEADER_H), kids=top)]
@@ -1333,8 +1339,8 @@ class Grid(QWidget):
         beat = self.main.player.position if self.main.player else None
         heads = []                       # (x, bar.beat within the section) for each section sounding now
         if beat is not None:
-            bpb = proj.beats_per_bar
             for part in self.main.score.parts_at(beat):
+                bpb = proj.bar_beats(part.section)
                 if part.section.id in column:
                     sx, w = column[part.section.id]
                     local = float(beat - part.start)
@@ -1371,7 +1377,7 @@ class Grid(QWidget):
             p.drawText(QPointF(r.x() + 23, r.y() + 18), s.name)
             p.setFont(small)
             p.setPen(QColor(DIM))
-            label = f"{s.bars} bar{'s' if s.bars != 1 else ''}"
+            label = f"{s.bars} bar{'s' if s.bars != 1 else ''}" + (f" in {s.beats}" if s.beats else "")
             p.drawText(QPointF(r.x() + 8, r.y() + 35), label)
             self.draw_code(p, r.x() + 16 + p.fontMetrics().horizontalAdvance(label), r.y() + 35, s.code, code_font, char_w)
             p.setFont(tiny)
@@ -2058,9 +2064,9 @@ class Ribbon(QWidget):
         for i, (lane, part) in enumerate(self.lanes):
             x0, x1 = left + m.seconds(part.start) * k, left + m.seconds(part.end) * k
             at = m.seconds(part.start)
-            bars = float(part.beats) / bpb
+            bars = float(part.beats) / main.project.bar_beats(part.section)
             items.append(item(("part", i), "button",
-                              f"Part {i + 1} of {len(self.lanes)}: {self.label(part)}, from bar {float(part.start) / bpb + 1:g}, "
+                              f"Part {i + 1} of {len(self.lanes)}: {self.label(part)}, from bar {score.where(part.start)[0] + 1:g}, "
                               f"{bars:g} bar{'s' if bars != 1 else ''}, at {int(at // 60)}:{int(at % 60):02d}, "
                               f"{m.bpm(part.start):.0f} beats a minute",
                               QRectF(x0 + 0.5, 6 + min(lane, 3) * self.LANE, max(2.0, x1 - x0 - 1.5), self.LANE - 3),
@@ -2519,7 +2525,11 @@ class Main(QMainWindow):
         self.section_name.editingFinished.connect(lambda: self.apply_name(self.sel_section(), self.section_name))
         self.bars = QSpinBox(minimum=1, maximum=256)
         self.bars.valueChanged.connect(self.bars_changed)
-        self.section_box = row("   Section", self.section_name, "Bars", self.bars)
+        self.metre = QSpinBox(minimum=0, maximum=16)
+        self.metre.setSpecialValueText("song's")       # 0: the section follows the song's beats per bar
+        self.metre.setToolTip("Beats to the bar in this section; the lowest setting follows the song's")
+        self.metre.valueChanged.connect(self.metre_changed)
+        self.section_box = row("   Section", self.section_name, "Bars", self.bars, "Beats", self.metre)
 
         self.bpb = QSpinBox(minimum=1, maximum=16)
         self.bpb.valueChanged.connect(lambda v: self.project_value("beats_per_bar", v))
@@ -2714,6 +2724,7 @@ class Main(QMainWindow):
                 (self.editor, "Code", ""), (self.play_button, "Play or stop", ""), (self.loop_box, "Loop the selected section", ""),
                 (self.tempo, "Tempo in beats a minute", ""), (self.track_name, "Track name", ""), (self.inst_button, "Track sound", ""),
                 (self.gain, "Track level", ""), (self.section_name, "Section name", ""), (self.bars, "Bars in the section", ""),
+                (self.metre, "Beats to the bar in the section", "The lowest setting follows the song's"),
                 (self.bpb, "Beats per bar", ""), (self.seed, "Chance seed", ""), (self.fresh, "A new performance on every play", ""), (self.controls, "The sound's controls", ""),
                 (self.help, "Language reference", ""), (self.status, "Mistake in the code", ""), (self.count, "What the code gives", ""),
                 (self.where, "Position and tempo", "")):
@@ -2838,7 +2849,7 @@ class Main(QMainWindow):
         if k == "track" and t:
             return f"Track {t.name}, sound {t.instrument}{state(t)}. Its code runs before each of its cells. {result}"
         if k == "section" and s:
-            return f"Section {s.name}, {s.bars} bar{'s' if s.bars != 1 else ''}. Its code runs before each cell in it. {result}"
+            return f"Section {s.name}, {s.bars} bar{'s' if s.bars != 1 else ''}{f' of {s.beats} beats' if s.beats else ''}. Its code runs before each cell in it. {result}"
         if k == "form":
             return f"Form: which sections play, and when. {result}"
         return f"Setup: code that runs before every cell. {p.tempo:g} beats a minute, {p.beats_per_bar} beats to the bar. {result}"
@@ -3013,6 +3024,7 @@ class Main(QMainWindow):
         if s:
             self.section_name.setText(s.name)
             self.bars.setValue(s.bars)
+            self.metre.setValue(s.beats)
         self.bpb.setValue(p.beats_per_bar)
         self.seed.setValue(p.seed)
         self.seed.setEnabled(not p.indeterminate)
@@ -3101,7 +3113,7 @@ class Main(QMainWindow):
                 text += f". Take {self.project.take(t, s) + 1}"
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
-            bars = self.score.length / self.project.beats_per_bar
+            bars = round(self.score.where(self.score.length)[0], 3)
             if r.error:
                 text, colour = f"{r.error}\nPlaying the sections in order until this is fixed.", BAD
             elif not self.project.form.strip():
@@ -3331,6 +3343,13 @@ class Main(QMainWindow):
         if s and not self.loading and s.bars != value:
             self.checkpoint()
             s.bars = value
+            self.changed(structure=True)
+
+    def metre_changed(self, value):
+        s = self.sel_section()
+        if s and not self.loading and s.beats != value:
+            self.checkpoint()
+            s.beats = value
             self.changed(structure=True)
 
     def project_value(self, name, value):
@@ -3592,8 +3611,8 @@ class Main(QMainWindow):
             s = self.sel_section() if getattr(self, "ready", False) else None
             part = self.score.first(s) if s else None
             beat = float(part.start) if part else 0.0
-        bpb = self.project.beats_per_bar
-        self.where.setText(f"{int(beat // bpb) + 1:3d} . {int(beat % bpb) + 1}    {self.score.tempo_map.bpm(beat):.0f} bpm")
+        bar, inside = self.score.where(beat)
+        self.where.setText(f"{int(bar) + 1:3d} . {int(inside) + 1}    {self.score.tempo_map.bpm(beat):.0f} bpm")
 
     def sound_state(self, state):
         dot = {"ready": "#7bd66f", "starting": ACCENT}.get(state, BAD)

@@ -230,5 +230,35 @@ class Wander(unittest.TestCase):
                 self.assertIsNone(r.error, f"{t.name}, {q.section.name}: {r.error}")
 
 
+class Metre(unittest.TestCase):
+    """A section may have beats to the bar of its own."""
+    def test_a_section_in_its_own_metre(self):
+        p, _ = song("A | B | B(bars: 1) | A | @")
+        a, b = p.sections
+        b.beats = 3
+        lead = p.tracks[0]
+        p.set_cell(lead, b, "note(60 + beatsPerBar, step: beatsPerBar) | note(70 + bar, step: beatsPerBar)")
+        sc = Score(p, LIBRARY)
+        self.assertIsNone(sc.form_result.error)
+        self.assertEqual((p.bar_beats(a), p.bar_beats(b), p.section_beats(b)), (4, 3, 6))
+        self.assertEqual([(float(q.start), float(q.beats)) for q in sc.parts], [(0, 4), (4, 6), (10, 3), (13, 4)])
+        self.assertEqual([(e.beat, e.pitch) for e in sc.result(lead, b).events], [(0, 63), (3, 71)])
+        self.assertEqual([sc.where(x) for x in (0, 4, 7, 9.5, 10, 13, 16, 17)],
+                         [(0, 0), (1, 0), (2, 0), (2, 2.5), (3, 0), (4, 0), (4, 3), (5, 0)])
+        b.beats = 5                                             # and the song follows a change
+        self.assertEqual([float(q.beats) for q in sc.parts], [4, 10, 5, 4])
+        self.assertEqual([(e.beat, e.pitch) for e in sc.result(lead, b).events], [(0, 65), (5, 71)])
+
+    def test_it_is_kept_split_and_copied(self):
+        p, _ = song()
+        a, b = p.sections
+        self.assertNotIn('"beats"', p.to_json().replace('"beats_per_bar"', ""))    # the song's own metre is not written
+        b.beats = 7
+        again = Project.from_json(p.to_json())
+        self.assertEqual([s.beats for s in again.sections], [0, 7])
+        self.assertEqual(again.length, 4 + 14)
+        self.assertEqual((p.split_section(b, 1).beats, p.duplicate_section(b).beats), (7, 7))
+
+
 if __name__ == "__main__":
     unittest.main()

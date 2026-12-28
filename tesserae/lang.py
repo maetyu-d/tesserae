@@ -102,6 +102,7 @@ class Result:
 class Context:
     length: int                # beats in this cell
     beats_per_bar: int = 4
+    metres: dict = None        # in the form: beats to the bar for each section that has a metre of its own
     tempo: float = 120.0
     section: int = 0
     section_name: str = ""
@@ -894,6 +895,24 @@ def _over(h, points):
     return Over(float(number(v, "over")) for v in points)
 
 
+@dataclass(frozen=True)
+class Wow:
+    """Made by wow( ): a control that swings round a centre while a note sounds, so many beats to a cycle."""
+    depth: float
+    period: float
+    centre: float
+
+
+@function("wow", 2, 3)
+def _wow(h, depth, period, centre=0):
+    """bend: wow(0.2, 3) wavers the pitch a fifth of a semitone either way every three beats, like a worn tape;
+    cutoff: wow(400, 2, 1200) does the same to any control, round 1200."""
+    depth, period, centre = float(number(depth, "wow")), float(number(period, "wow")), float(number(centre, "wow"))
+    if period <= 0:
+        raise Problem("wow comes round every so many beats, more than zero, as in bend: wow(0.2, 3)")
+    return Wow(depth, period, centre)
+
+
 class Tuning(list):
     """Steps made by harmonics( ): the notes of a harmonic series, which fall between the keys of a piano."""
     period = 12
@@ -1621,7 +1640,11 @@ class Machine:
 
     def check_controls(self, controls):
         for k, v in controls.items():
-            if k in ("glide", "late", "rush"):      # the language's own, not the instrument's
+            if isinstance(v, Wow) and (k == "bend" or self.ctx.params is None or k in self.ctx.params):
+                continue
+            if k == "bend" and isinstance(v, Over):
+                continue
+            if k in ("glide", "late", "rush", "bend"):      # the language's own, not the instrument's
                 for one in flat(v) if isinstance(v, list) else [v]:
                     number(one, k)
                 continue
@@ -1680,6 +1703,9 @@ class Machine:
             h.semitones -= semitones
         merged = {**h.defaults, **controls}
         glide, late, rush = merged.pop("glide", None), merged.pop("late", None), merged.pop("rush", None)
+        bend = merged.pop("bend", None)             # the pitch moved off its note, in semitones
+        bend = bend[0] if isinstance(bend, list) and bend and not isinstance(bend, Over) else bend
+        wavers = {c: v for c, v in merged.items() if isinstance(v, Wow)}
         late = late[0] if isinstance(late, list) and late else late
         rush = rush[0] if isinstance(rush, list) and rush else rush
         starts = None
@@ -1695,10 +1721,27 @@ class Machine:
                 break
             if odds is not None and not h.rng.random() * 100 < odds:
                 continue
-            values = {c: float(v[0] if isinstance(v, Over) else along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve)
+            values = {c: float(0 if isinstance(v, Wow) else v[0] if isinstance(v, Over) else along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve)
                                else v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
-            moves = tuple((c, tuple(v)) for c, v in merged.items() if isinstance(v, Over)) or None
+            moves = [(c, tuple(v)) for c, v in merged.items() if isinstance(v, Over)]
             length = float((max(round(gaps[k] * 1920), 1) / 1920 if starts else stroke) if hold is None else hold)
+
+            def waver(w):                           # its shape across this note, in step with the song and not the note
+                points = max(3, min(512, int(length / w.period * 12) + 2))
+                return tuple(w.centre + w.depth * math.sin(2 * math.pi * (float(at) + length * i / (points - 1)) / w.period)
+                             for i in range(points))
+            for c, w in wavers.items():
+                shape = waver(w)
+                values[c] = shape[0]
+                moves.append((c, shape))
+            lift = 0.0
+            if isinstance(bend, Wow):
+                moves.append(("bend", waver(bend)))
+            elif isinstance(bend, Over):
+                moves.append(("bend", tuple(bend)))
+            elif is_number(bend):
+                lift = float(bend)
+            moves = tuple(moves) or None
             when = float(at)
             if h.swing and not (starts and k):      # the second of each pair of steps falls later; a roll keeps its own shape
                 share, unit = h.swing
@@ -1717,6 +1760,8 @@ class Machine:
                     raise Problem(f"more than {MAX_EVENTS} notes in one cell")
                 source = h.voiced[min(i, len(h.voiced) - 1)] if over and h.voiced and p is not None else None
                 bend = (source, over) if source is not None and source != p else None
+                if lift and p is not None:
+                    p = min(max(p + lift, 0), 127)
                 made = [Event(when, length, p, values, bend, moves)]
                 for count, gap, fade in h.echoes:       # each comes again, later and quieter
                     for e in list(made):
@@ -2301,7 +2346,7 @@ class Machine:
             self.passable(key, v)
         length = Fraction(self.ctx.sections[name])
         if "bars" in got:
-            length = beats(got["bars"], "a section") * self.ctx.beats_per_bar
+            length = beats(got["bars"], "a section") * self.bar_of(name)
 
         def tracks(key):
             v = got.get(key)
@@ -2322,6 +2367,10 @@ class Machine:
         h.played = len(self.out.plays) - 1
         h.notes += 1
         yield from self.pass_time(h, length)
+
+    def bar_of(self, name):
+        """In the form: beats to the bar in a section, which may have a metre of its own."""
+        return (self.ctx.metres or {}).get(name, self.ctx.beats_per_bar)
 
     def passable(self, key, v):
         if key in RESERVED or key in FUNCTIONS or key in self.defs or key in self.ctx.sections or note_name(key):
@@ -2374,12 +2423,13 @@ class Machine:
                 single.append((n["beat"], d))
         if not 1 <= len(single) <= 64:
             raise Problem("a formula is a tune of 1 to 64 single notes")
-        scale = (beats(got["bars"], "bars") if "bars" in got else 1) * self.ctx.beats_per_bar    # bars for each beat of the tune
+        scale = beats(got["bars"], "bars") if "bars" in got else 1          # bars for each beat of the tune
         ends = [beat for beat, _ in single[1:]] + [max(Fraction(tune.length), single[-1][0] + SHORTEST)]
         for unit, ((beat, d), end) in enumerate(zip(single, ends)):
             if not earlier(h.time, self.length):
                 return
-            yield from self.play_section(h, str(names[unit % len(names)]), (end - beat) * scale, passed={"centre": d, "unit": unit})
+            name = str(names[unit % len(names)])
+            yield from self.play_section(h, name, (end - beat) * scale * self.bar_of(name), passed={"centre": d, "unit": unit})
 
     def do_proportion(self, h, env, args, named):
         """In the form: one series of numbers sets the lengths of the whole. proportion([3, 2, 4], [\\A, \\B, \\C]) plays
@@ -2408,7 +2458,8 @@ class Machine:
             for _ in range(count):
                 if not earlier(h.time, self.length):
                     return
-                yield from self.play_section(h, str(names[i % len(names)]), bars * self.ctx.beats_per_bar, passed={"unit": unit})
+                name = str(names[i % len(names)])
+                yield from self.play_section(h, name, bars * self.bar_of(name), passed={"unit": unit})
                 unit += 1
 
     def do_tempo(self, h, env, args, named):
@@ -2720,15 +2771,22 @@ class Machine:
         items = got["notes"]
         if not isinstance(items, list) or not items:
             raise Problem("steps needs a list, as in steps([0, _, 4], step: 1/2)")
-        step = beats(got["step"], "step") if "step" in got else h.step
-        notes, count = [], 0
+        step = got.get("step", h.step)
+        if isinstance(step, list):                  # each step its own length, going round the list
+            if not step:
+                raise Problem("step: takes a length, or a list of them to go round, as in step: [3/8, 3/8, 1/4]")
+            sizes = [beats(s, "step") for s in step]
+        else:
+            sizes = [beats(step, "step")]
+        notes, count, at = [], 0, Fraction(0)
         for i, item in enumerate(items):
-            if isinstance(item, Blank):
-                continue
-            each = {k: v[count % len(v)] if isinstance(v, list) and v and not isinstance(v, Over) else v for k, v in extra.items()}
-            notes.append(self.make_note(h, i * step, item, step, each))
-            count += 1
-        return Phrase(notes, len(items) * step, step)
+            size = sizes[i % len(sizes)]
+            if not isinstance(item, Blank):
+                each = {k: v[count % len(v)] if isinstance(v, list) and v and not isinstance(v, Over) else v for k, v in extra.items()}
+                notes.append(self.make_note(h, at, item, size, each))
+                count += 1
+            at += size
+        return Phrase(notes, at, sizes[0])
 
     ARPS = ("up", "down", "updown", "downup", "converge")
 
@@ -2938,6 +2996,17 @@ class Machine:
             else:
                 for n in notes:
                     n["degree"] = moved(n["degree"])
+        elif name == "warp" and len(args) == 1:
+            shape = args[0]                             # where the phrase has got to, from its start to its end
+            if not isinstance(shape, list) or not 2 <= len(shape) <= 64:
+                raise Problem("warp takes where the phrase has got to along the way, as in warp([0, 0.7, 1]): early notes spread, late ones crowd")
+            points = [float(number(v, "warp")) for v in shape]
+            if any(b < a for a, b in zip(points, points[1:])) or points[-1] <= points[0]:
+                raise Problem("warp's numbers go upwards, as in warp([0, 0.7, 1]): time may bend but not run backwards")
+            whole_length = float(phrase.length)
+            for n in notes:
+                place = (along(points, float(n["beat"]) / whole_length) - points[0]) / (points[-1] - points[0])
+                n["beat"] = min(Fraction(round(place * whole_length * 1920), 1920), phrase.length - SHORTEST)
         elif name in ("cut", "stutter") and 1 <= len(args) <= 3:
             pieces = whole(args[0], name)               # so many equal slices, played in another order
             if not 1 <= pieces <= 256:
@@ -3013,7 +3082,7 @@ class Machine:
                     n["degree"] = arithmetic("+", n["degree"], h.rng.randint(-reach, reach))
         else:
             raise Problem("a phrase has transpose(12), mirror(), rotate(1), stretch(2), expand(2), share(2, 0), at(3), "
-                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), shift(2), cut(8), stutter(8, 3, 4), with([beat, pitch]), "
+                          "build(3), first(3), last(3), pad(1), phase(1/2, 32), top(), bottom(), shift(2), cut(8), stutter(8, 3, 4), warp([0, 0.7, 1]), with([beat, pitch]), "
                           "with(phrase), then(phrase), morph(phrase, 1/2), without(beat), and by chance keep(50), shuffle(), wander(2) and displace(1)")
         notes.sort(key=lambda n: n["beat"])
         return Phrase(notes, phrase.length, phrase.column)

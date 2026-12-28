@@ -132,7 +132,7 @@ class Score:
     def run_form(self):
         p = self.project
         # The parts hold the sections themselves, so they are made again when undo has put new ones in their place.
-        key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars, id(s)) for s in p.sections))
+        key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars, s.beats, id(s)) for s in p.sections))
         if self.form and self.form[0] == key and (self.form[3] is None or self.form[3] == self.stamp()):
             return self.form
         parts, res, beat = [], lang.Result(), Fraction(0)
@@ -165,7 +165,8 @@ class Score:
                 return sum(len(self.result(t, part.section, part).events) for t in who)
 
             ctx = lang.Context(length=FORM_BARS * p.beats_per_bar, beats_per_bar=p.beats_per_bar, tempo=p.tempo,
-                               seed=p.seed, key="form", sections={n: p.section_beats(s) for n, s in names.items()}, read=read)
+                               seed=p.seed, key="form", sections={n: p.section_beats(s) for n, s in names.items()}, read=read,
+                               metres={n: s.beats for n, s in names.items() if s.beats})
             before = self.form
             try:
                 res = lang.run([("setup", p.setup), ("form", p.form)], ctx)
@@ -227,6 +228,17 @@ class Score:
     def length(self):
         return float(max((part.end for part in self.parts), default=0))
 
+    def where(self, beat):
+        """(bars gone by, beats into the bar) at a moment of the song, counting each part in its section's own metre."""
+        bars = 0.0
+        for part in self.parts:
+            metre = self.project.bar_beats(part.section)
+            if beat < part.end:
+                inside = max(float(beat - part.start), 0.0)
+                return bars + int(inside // metre), inside % metre
+            bars += float(part.beats) / metre
+        return bars, 0.0
+
     def first(self, section):
         return next((part for part in self.parts if part.section is section), None)
 
@@ -239,10 +251,10 @@ class Score:
         p = self.project
         if "tempo" not in section.code:
             return None
-        key = (p.setup, section.code, p.beats_per_bar, p.seed, p.tempo, section.name)
+        key = (p.setup, section.code, p.bar_beats(section), p.seed, p.tempo, section.name)
         hit = self.asked.get(section.id)
         if not hit or hit[0] != key:
-            ctx = lang.Context(length=p.section_beats(section), beats_per_bar=p.beats_per_bar, tempo=p.tempo, seed=p.seed,
+            ctx = lang.Context(length=p.section_beats(section), beats_per_bar=p.bar_beats(section), tempo=p.tempo, seed=p.seed,
                                section_name=section.name, key=f"tempo/{section.id}")
             res = lang.run([("setup", p.setup), ("section " + section.name, section.code), ("cell", "")], ctx)
             hit = self.asked[section.id] = (key, res.section_tempo)
@@ -289,7 +301,7 @@ class Score:
         # A playhead that crosses onto other tracks' boards depends on what is written there.
         boards = (tuple((t.name, tuple(self.sources(t, section))) for t in p.tracks)
                   if any("\\cross" in text for _, text in self.sources(track, section)) else None)
-        key = (p.setup, section.code, track.code, code, p.beats_per_bar,
+        key = (p.setup, section.code, track.code, code, p.bar_beats(section),
                tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards, p.take(track, section))
         slot = self.slot(voice, section, part)
         hit = self.cache.get(slot)
@@ -302,7 +314,7 @@ class Score:
         if inst is None:
             res = lang.Result(error=lang.CellError(f"instrument '{track.instrument}' is not in the library", "track " + track.name))
         else:
-            ctx = lang.Context(length=length, beats_per_bar=p.beats_per_bar, tempo=tempo,
+            ctx = lang.Context(length=length, beats_per_bar=p.bar_beats(section), tempo=tempo,
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
                                seed=p.seed, key=f"{track.id}/{section.id}" + (f"/take {p.take(track, section)}" if p.take(track, section) else ""), pitched=inst.pitched, gated=inst.gated, params=inst.params,
                                given=dict(given), read=self.reader(voice, section, part), taken=others,
@@ -355,7 +367,7 @@ class Score:
         p = self.project
         return hash((p.form, p.setup, p.tempo, p.seed, p.beats_per_bar, tuple(sorted(p.cells.items())), tuple(sorted(p.takes.items())),
                      tuple((t.id, t.name, t.code, t.instrument) for t in p.tracks),
-                     tuple((s.id, s.name, s.code, s.bars) for s in p.sections)))
+                     tuple((s.id, s.name, s.code, s.bars, s.beats) for s in p.sections)))
 
     def reader(self, track, section, part):
         """What a cell uses to read other cells: the same section played by another track, or itself the time before."""

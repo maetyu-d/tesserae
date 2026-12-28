@@ -95,7 +95,7 @@ def cell(score, track, section):
         raise Refused("there is nothing here to bake")
     head = lang.run([("setup", p.setup), ("section " + section.name, section.code),
                      ("track " + track.name, track.code), ("cell", "")],
-                    lang.Context(length=p.section_beats(section), beats_per_bar=p.beats_per_bar, tempo=p.tempo), header_only=True)
+                    lang.Context(length=p.section_beats(section), beats_per_bar=p.bar_beats(section), tempo=p.tempo), header_only=True)
     rate = head.rate if not head.error else 1
     known = len(head.gains) if not head.error else 0
     fades = sorted(before.gains)[known:] if len(before.gains) >= known else []       # the cell's own, after the shared ones
@@ -171,7 +171,7 @@ def form(score):
             changes(at)
         named = []
         if q.beats != p.section_beats(q.section):
-            named.append("bars: " + ratio(Fraction(q.beats) / p.beats_per_bar))
+            named.append("bars: " + ratio(Fraction(q.beats) / p.bar_beats(q.section)))
         for key, names in (("only", q.only), ("mute", q.mute)):
             if names is not None:
                 named.append(f"{key}: [" + ", ".join("\\" + n for n in names) + "]")
