@@ -172,6 +172,9 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <code>tune.warp([0, 0.7, 1])</code> time bent: early notes spread, late ones crowd · <code>steps([0, 2, 4], step: [3/8, 3/8, 1/4])</code> uneven steps.</p>
 <p><code>accent([1, 0.5, 0.7, 0.5])</code> how loud each beat of the bar is, against the track's own level ·
 <code>accent([1, 0.6], 1/2)</code> by half-beats · <code>note(0, hits: 4, accent: [1, 0.5])</code> by note · <code>accent(1)</code> even again.</p>
+<p><code>record(\\loop, beats: 4)</code> keeps four beats of everything the song sounds · <code>replay(\\loop)</code> plays it back ·
+<code>speed: 2</code> an octave up, <code>-1</code> backwards, <code>\\fit</code> to fill its step · <code>slice: 3, slices: 16</code> or
+<code>start: 1/4, end: 1/2</code> a part of it · <code>replay(\\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)</code> its slices in another order.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
 <code>beatsPerBar</code> then count in that metre.</p>
@@ -3430,7 +3433,7 @@ class Main(QMainWindow):
 
         def heard():
             r = self.score.result(track, section)
-            return r.error and str(r.error), [(e.beat, e.hold, e.pitch, sorted(e.controls.items()), e.glide, e.moves) for e in r.events]
+            return r.error and str(r.error), [(e.beat, e.hold, e.pitch, sorted(e.controls.items()), e.glide, e.moves, e.sample) for e in r.events]
         before, steps = heard(), len(self.undo_stack)
         if before[0] and step > 0:
             return self.announce(f"{track.name}, {section.name} has a mistake; mend it before rolling again.", force=True)

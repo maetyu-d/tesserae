@@ -11,6 +11,11 @@ from pathlib import Path
 
 DEFS = Path(__file__).resolve().parent / "defs"
 STRIP, LIMITER = "tesseraeStrip", "tesseraeLimiter"
+RECORD, REPLAY = "tesseraeRecord", "tesseraeReplay"
+OWN = (STRIP, LIMITER, RECORD, REPLAY)
+TAPE = 1003           # the group the recorders run in: after the strips, before the limiter
+BUFFERS = 64          # recordings kept at once; the oldest is written over
+LONGEST = 60.0        # seconds in one recording
 NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
 FIRST_BUS = 32
@@ -99,6 +104,10 @@ class Mix:
     def __init__(self):
         self.tracks = {}   # track id -> (bus, group, strip node)
         self.next_node = 2000
+        self.rate = 48000  # the server's frames a second, for the size of a recording
+        self.takes = {}    # name -> [(buffer, seconds long, the clock time it is complete), ...], newest last
+        self.taken = 0
+        self.missed = set()     # names replayed before any recording of them was complete
 
     def node(self):
         self.next_node += 1
@@ -107,7 +116,8 @@ class Mix:
     def opening(self):
         return [message("/g_new", ROOT, 0, 0), message("/g_new", SOURCES, 0, ROOT),
                 message("/g_new", STRIPS, 1, ROOT),
-                message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0)]
+                message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0),
+                message("/g_new", TAPE, 3, STRIPS)]
 
     def ensure(self, track, level, msgs):
         if track.id not in self.tracks:
@@ -127,6 +137,34 @@ class Mix:
         """Move a track's gain( ) trim from one decibel level to another."""
         return [message("/n_set", self.tracks[track.id][2], "trimFrom", float(start), "trimTo", float(to),
                         "trimTime", float(seconds), "t_trim", 1)]
+
+    def sample(self, track, event, level, when, seconds):
+        """A recording or a replay: (messages to send ahead, messages at the start). `when` is the clock time it
+        starts and `seconds` how long it lasts. A replay of something not yet recorded sends nothing."""
+        ahead, start = [], []
+        name = event.sample[1]
+        if event.sample[0] == "record":
+            seconds = min(seconds, LONGEST)
+            buffer = self.taken % BUFFERS
+            self.taken += 1
+            ahead.append(message("/b_alloc", buffer, max(int(seconds * self.rate + 0.5), 1), 2))
+            start.append(message("/s_new", RECORD, self.node(), 1, TAPE, "buf", buffer, "in", 0))
+            self.takes[name] = (self.takes.get(name, []) + [(buffer, seconds, when + seconds)])[-2:]
+            return ahead, start
+        ready = [t for t in self.takes.get(name, []) if t[2] <= when + 1e-6]
+        if not ready:
+            self.missed.add(name)
+            return ahead, start
+        buffer, length, _ = ready[-1]
+        _, _, a, b, speed, backwards = event.sample
+        span = (b - a) * length
+        if speed == "fit":
+            speed = span / max(seconds, 1e-4) * (-1 if backwards else 1)
+        bus, group, _ = self.ensure(track, level, start)
+        start.append(message("/s_new", REPLAY, self.node(), 0, group, "out", bus, "buf", buffer, "from", float(a), "to", float(b),
+                             "rate", float(speed), "dur", float(min(seconds, span / abs(speed))),
+                             "amp", float(event.controls.get("amp", 1.0)), "pan", float(event.controls.get("pan", 0.0))))
+        return ahead, start
 
     def note(self, track, inst, event, level, spb):
         """([messages at the start], [messages when the hold ends] or None)."""
@@ -184,8 +222,9 @@ def render(project, score, library, path, rate=48000):
     """Write the whole song to a stereo WAV with scsynth's offline mode."""
     m = score.tempo_map
     mix = Mix()
+    mix.rate = rate
     used = {t.instrument for t in project.tracks if t.instrument in library}
-    first = definition_messages([DEFS / f"{STRIP}.scsyndef", DEFS / f"{LIMITER}.scsyndef",
+    first = definition_messages([*(DEFS / f"{n}.scsyndef" for n in OWN),
                                  *(library[n].path for n in sorted(used))]) + mix.opening()
     timed = []
     for track in project.tracks:
@@ -194,6 +233,11 @@ def render(project, score, library, path, rate=48000):
             mix.ensure(track, strip_level(project, track), first)
             timed += [(m.seconds(start), mix.trim(track, a, b, m.seconds(end) - m.seconds(start))) for start, end, a, b in moves]
     for beat, track, event in score.between(0, score.length):
+        if event.sample:
+            when = m.seconds(beat)
+            ahead, start = mix.sample(track, event, strip_level(project, track), when, m.seconds(beat + event.hold) - when)
+            timed += [(when, msgs) for msgs in (ahead, start) if msgs]
+            continue
         inst = library.get(track.instrument)
         if inst is None or not (inst.routed or project.audible(track)):
             continue
@@ -203,6 +247,7 @@ def render(project, score, library, path, rate=48000):
         if end:
             timed.append((m.seconds(beat + event.hold), end))
     timed.sort(key=lambda x: x[0])
+    render.missed = sorted(mix.missed)
     total = m.seconds(score.length) + TAIL
     with tempfile.TemporaryDirectory() as tmp:
         osc = Path(tmp) / "score.osc"
@@ -241,16 +286,19 @@ class Server:
         deadline = time.monotonic() + 15
         while True:
             self.send(message("/status"))
-            if self.wait("/status.reply", 0.2) is not None:
+            status = self.wait("/status.reply", 0.2)
+            if status is not None:
                 break
             if self.process.poll() is not None:
                 raise AudioError("scsynth stopped while starting; is an audio output available?")
             if time.monotonic() > deadline:
                 self.close()
                 raise AudioError("scsynth did not answer")
-        self.load(DEFS / f"{STRIP}.scsyndef", STRIP)
-        self.load(DEFS / f"{LIMITER}.scsyndef", LIMITER)
+        for name in OWN:
+            self.load(DEFS / f"{name}.scsyndef", name)
         self.mix = Mix()
+        if len(status) > 8 and status[8] > 1000:        # the rate the device really runs at
+            self.mix.rate = float(status[8])
         self.send(bundle(None, self.mix.opening()))
 
     def send(self, data):
@@ -417,6 +465,15 @@ class Player:
             end = min(limit, max(b + 1e-4, m.beat(base + target - self.t_sent)))
             self.send_trims(b, end, self.t_sent, m)
             for beat, track, event in self.score.between(b, end):
+                if event.sample:        # the song's own sound, recorded or played back
+                    when = self.t_sent + m.seconds(beat) - base
+                    level = strip_level(self.project, track)
+                    ahead, on = self.server.mix.sample(track, event, level, when, m.seconds(beat + event.hold) - m.seconds(beat))
+                    self.levels.setdefault(track.id, level)
+                    for msgs, at in ((ahead, None), (on, when)):
+                        if msgs:
+                            self.server.send(bundle(at, msgs))
+                    continue
                 inst = self.library.get(track.instrument)
                 if inst is None or not (inst.routed or self.project.audible(track)):
                     continue

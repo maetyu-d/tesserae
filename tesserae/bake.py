@@ -53,6 +53,8 @@ def phrase(events, beats, rate=1):
     if not events:
         return "// baked: nothing plays here\n"
     for e in events:
+        if e.sample:
+            raise Refused("a recording or a replay is the song's own sound, not notes, and cannot be written out as them")
         if e.glide:
             raise Refused("a glide depends on the note before it, and cannot be written out note by note")
         if e.moves:

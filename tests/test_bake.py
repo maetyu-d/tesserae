@@ -69,6 +69,17 @@ class Bake(unittest.TestCase):
         self.assertIn("Baked", bake.cell(sc, kick, p.sections[0]))
         self.assertTrue(bake.same_notes(sc.result(kick, p.sections[0]).events, before))
 
+    def test_a_cell_that_records_or_replays_is_left_alone(self):
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        sc = Score(p, instruments.scan())
+        kick = next(t for t in p.tracks if t.name == "kick")
+        old = "record(\\x, beats: 4) | play(kicks) | replay(\\x, step: 4)\n"
+        p.set_cell(kick, p.sections[0], old)
+        with self.assertRaises(bake.Refused) as no:
+            bake.cell(sc, kick, p.sections[0])
+        self.assertIn("the song's own sound", str(no.exception))
+        self.assertEqual(p.cell(kick, p.sections[0]), old)
+
     def test_a_cell_that_reads_stops_following(self):
         sc = self.load()
         echo, arp, loop = self.tracks["echo"], self.tracks["arp"], self.p.sections[0]

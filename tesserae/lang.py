@@ -72,6 +72,7 @@ class Event:
     controls: dict = field(default_factory=dict)
     glide: tuple = None    # (the pitch it slides from, over how many beats), or None
     moves: tuple = None    # ((control, its shape while the note sounds), ...), or None
+    sample: tuple = None   # ("record", name), or ("replay", name, from, to, speed or "fit"): the song's own sound, not a note
 
 
 @dataclass
@@ -755,12 +756,12 @@ class Head:
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
-INSTRUCTIONS = {"accent", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+INSTRUCTIONS = {"record", "replay", "accent", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent", "record"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
@@ -2239,6 +2240,103 @@ class Machine:
         """Whether a space setting is being made for the form by shared code: the setup covers every cell,
         but the form keeps its own time and edges unless its own code says otherwise."""
         return self.ctx.sections is not None and self.where[0] != "form"
+
+    # -- live sampling: the song records its own sound and plays it back --------
+    def take_name(self, v, what):
+        if self.ctx.sections is not None:
+            raise Problem(f"{what} works on sound, so it belongs in a cell and not in the form")
+        if not isinstance(v, Symbol):
+            raise Problem(f"{what} needs the name of a recording, as in {what}(\\loop)")
+        return str(v)
+
+    def do_record(self, h, env, args, named):
+        """record(\\loop, beats: 4): from this beat, keep four beats of everything the song sounds, under a name.
+        It takes no time itself, so the notes to be caught go after it, or on other tracks."""
+        got = self.only(h, env, args, named, ["name", "beats"], 1)
+        name = self.take_name(got["name"], "record")
+        length = self.span(h, got["beats"], "a recording") if "beats" in got else Fraction(self.ctx.beats_per_bar)
+        if length > 256:
+            raise Problem("a recording is 256 beats at most")
+        if not h.muted and earlier(h.time, self.length):
+            if len(self.out.events) >= MAX_EVENTS:
+                raise Problem(f"more than {MAX_EVENTS} notes in one cell")
+            self.out.events.append(Event(float(h.time), float(length), None, {}, sample=("record", name)))
+        return
+        yield
+
+    def selection(self, got, what):
+        """The part of a recording to play, as two places from 0 to 1, and how fast."""
+        parts = whole(got.get("slices", 1), "slices")
+        if not 1 <= parts <= 4096:
+            raise Problem("slices goes from 1 to 4096")
+        speed = got.get("speed", 1)
+        if isinstance(speed, Symbol) and speed == "fit":
+            speed = "fit"                           # as fast as fills the time it is given
+        else:
+            speed = float(number(speed, "speed"))
+            if speed == 0 or abs(speed) > 64:
+                raise Problem("speed is how many times as fast: 2 is an octave up, 1/2 an octave down, -1 backwards, \\fit to fill its time")
+        backwards = bool(number(got.get("reverse", 0), "reverse"))
+
+        def part(i):
+            i = whole(i, "slice")
+            if not 0 <= i < parts:
+                raise Problem(f"slice {i} is outside 0 to {parts - 1}: slices count from 0")
+            a = float(number(got["start"], "start")) if "start" in got else i / parts
+            b = float(number(got["end"], "end")) if "end" in got else (i + 1) / parts
+            if not 0 <= a < b <= 1:
+                raise Problem(f"start: and end: are places in the recording from 0 to 1, start before end, as in {what}(\\loop, start: 1/4, end: 1/2)")
+            return a, b
+        return part, speed, backwards
+
+    def strokes(self, h, name, pieces, hold, speed, backwards, got):
+        """Each piece is (when, how long its turn is, start, end)."""
+        def each(k, i):                             # a list goes round the strokes, and a curve runs across them
+            v = got[k]
+            v = along(v, i / (len(pieces) - 1) if len(pieces) > 1 else 0) if isinstance(v, Curve) else v[i % len(v)] if isinstance(v, list) and v else v
+            v = float(number(v, k))
+            if not (0 <= v <= 8 if k == "amp" else -1 <= v <= 1):
+                raise Problem("a replay's amp: goes from 0 to 8, where 1 is as it was recorded, and pan: from -1 to 1")
+            return v
+        levels = [{k: each(k, i) for k in ("amp", "pan") if k in got} for i in range(len(pieces))]
+        if h.muted:
+            return
+        for (when, turn, a, b), level in zip(pieces, levels):
+            if not earlier(when, self.length if h.deadline is None else h.deadline):
+                break
+            if len(self.out.events) >= MAX_EVENTS:
+                raise Problem(f"more than {MAX_EVENTS} notes in one cell")
+            rate = speed if speed == "fit" else -speed if backwards else speed
+            self.out.events.append(Event(float(when), float(turn if hold is None else hold), None, level,
+                                         sample=("replay", name, a, b, rate, backwards and speed == "fit")))
+
+    def do_replay(self, h, env, args, named):
+        """replay(\\loop): play a recording back, as a note would sound: for its step, cut off if that is shorter.
+        speed: 2 is an octave up in half the time, -1 backwards, \\fit fills the step whatever its length.
+        slice: 3, slices: 16 plays the fourth sixteenth of it; start: and end: any part; hits: repeats it.
+        slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6] plays its eight slices in that order, one to a step; _ is a rest."""
+        got = self.only(h, env, args, named, ["name", "step", "hold", "hits", "speed", "slice", "slices", "start", "end",
+                                               "reverse", "amp", "pan", "order"], 1)
+        name = self.take_name(got["name"], "replay")
+        step, hold, hits = self.timing(h, {k: got[k] for k in ("step", "hold", "hits") if k in got})
+        part, speed, backwards = self.selection(got, "replay")
+        if "order" in got:
+            order = got["order"]
+            if not isinstance(order, list) or not 1 <= len(order) <= 256 or set(got) & {"slice", "start", "end", "hits"}:
+                raise Problem("order: is the slices to play, one to a step, as in replay(\\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6])")
+            pieces = [(h.time + k * step, step, *part(i)) for k, i in enumerate(order) if not isinstance(i, Blank)]
+            self.strokes(h, name, pieces, hold if "hold" in got else None, speed, backwards, got)
+            if not h.muted:
+                h.notes += 1
+            yield from self.pass_time(h, step * len(order))
+            return
+        a, b = part(got.get("slice", 0))
+        stroke = step / hits
+        self.strokes(h, name, [(h.time + k * stroke, stroke, a, b) for k in range(hits)],
+                     hold if "hold" in got else None, speed, backwards, got)
+        if not h.muted:
+            h.notes += 1
+        yield from self.pass_time(h, step)
 
     def do_accent(self, h, env, args, named):
         """accent([1, 0.5, 0.7, 0.5]): how loud each beat of the bar is, against the track's own level; the list goes round

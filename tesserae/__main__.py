@@ -31,6 +31,8 @@ def main():
                     failed = True
                     print(f"{t.name} × {s.name}: {e}", file=sys.stderr)
         seconds = audio.render(project, score, library, a.render)
+        for name in getattr(audio.render, "missed", []):
+            print(f"replay(\\{name}) came before any recording of it was complete, so it was silent there", file=sys.stderr)
         print(f"wrote {seconds:.1f} s to {a.render}")
         sys.exit(1 if failed else 0)
     from .ui import launch

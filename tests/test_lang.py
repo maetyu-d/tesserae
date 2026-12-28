@@ -848,6 +848,29 @@ class Stochastic(unittest.TestCase):
         self.fails("accent([])", "how loud each beat")
         self.fails("note(0, accent: \\a)", "accent needs a number")
 
+    def test_recording_and_replaying_the_song(self):
+        got = lambda code, **kw: [(e.beat, e.hold, e.sample, e.controls) for e in self.run_cell(code, **kw).events if e.sample]
+        self.assertEqual(got("record(\\loop, beats: 2) | note(0, step: 2) | replay(\\loop, step: 2)"),
+                         [(0, 2, ("record", "loop"), {}), (2, 2, ("replay", "loop", 0.0, 1.0, 1.0, False), {})])
+        self.assertEqual([s[4:] for _, _, s, _ in got("replay(\\a, step: 1, speed: 2) | replay(\\a, step: 1, speed: 1/2, reverse: 1) | "
+                                                      "replay(\\a, step: 2, speed: \\fit, reverse: 1)")],
+                         [(2.0, False), (-0.5, False), ("fit", True)])
+        self.assertEqual(got("replay(\\a, step: 4, amp: 0.5, pan: -1)")[0][3], {"amp": 0.5, "pan": -1.0})
+        sliced = got("replay(\\a, slice: 3, slices: 16, hits: 4, step: 1) | replay(\\a, start: 1/4, end: 1/2, step: 3)")
+        self.assertEqual([(b, h, s[2:4]) for b, h, s, _ in sliced],
+                         [(0, 0.25, (0.1875, 0.25)), (0.25, 0.25, (0.1875, 0.25)), (0.5, 0.25, (0.1875, 0.25)), (0.75, 0.25, (0.1875, 0.25)),
+                          (1, 3, (0.25, 0.5))])
+        chopped = got("replay(\\a, slices: 8, order: [0, 1, 2, 2, _, 4, 7, 6], step: 1/2)")
+        self.assertEqual([(b, s[2]) for b, _, s, _ in chopped], [(0, 0), (0.5, 0.125), (1, 0.25), (1.5, 0.25), (2.5, 0.5), (3, 0.875), (3.5, 0.75)])
+        spread = got("replay(\\a, step: 4, hits: 3, amp: curve([1, 0.5]), pan: [-1, 1])")
+        self.assertEqual([(round(c["amp"], 2), c["pan"]) for _, _, _, c in spread], [(1, -1), (0.75, 1), (0.5, -1)])
+        self.assertEqual(got("record(\\a) | rest(4)")[0][1], 4)                # a bar, if no length is given
+        for code, words in (("replay(3)", "the name of a recording"), ("replay(\\a, speed: 0)", "how many times as fast"),
+                            ("replay(\\a, slice: 4, slices: 4)", "slices count from 0"), ("replay(\\a, slices: 4, order: 3)", "the slices to play"),
+                            ("replay(\\a, start: 1/2, end: 1/4)", "start before end"), ("record(\\a, beats: 300)", "256 beats at most"),
+                            ("replay(\\a, cutoff: 3)", "no setting 'cutoff'"), ("replay(\\a, amp: 9)", "as it was recorded")):
+            self.fails(code, words)
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -1308,6 +1331,39 @@ class StressExample(unittest.TestCase):
         self.assertEqual(weights("mallet", 4, 9), [1.3, 0.4, 0.4, 0.8, 0.4, 0.4, 0.4, 1.3, 0.4])    # eight notes under seven accents
         pitches = lambda i: [e.pitch for e in score.result(by["mallet"], score.parts[i].section, score.parts[i]).events][:8]
         self.assertEqual(pitches(0), pitches(4))                                    # the notes themselves never change
+
+
+class ResampleExample(unittest.TestCase):
+    """The example where a tape track records the band and then plays only what it caught."""
+    def test_the_tape_is_the_instrument(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "resample.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Play", "Back", "Cut", "Slow", "Play", "Cut"])
+        for q in score.parts:
+            for t in p.tracks:
+                self.assertIsNone(score.result(t, q.section, q).error, f"{t.name}, {q.section.name}")
+        tape = next(t for t in p.tracks if t.name == "tape")
+        heard = [(beat, e) for beat, t, e in score.between(0, score.length) if t is tape]
+        self.assertTrue(heard and all(e.sample for _, e in heard))                  # nothing on the tape track is a note
+        whole = []                                                                  # when each recording is complete
+        for beat, e in heard:
+            if e.sample[0] == "record":
+                whole.append(beat + e.hold)
+            else:
+                self.assertTrue(whole and whole[0] <= beat, f"a replay at beat {beat} has nothing to play")
+        self.assertEqual(whole, [16, 80])
+        of = lambda i: [e for e in score.result(tape, score.parts[i].section, score.parts[i]).events]
+        self.assertEqual([(e.beat, e.hold, e.sample[4]) for e in of(1)], [(0, 8, 1.0), (8, 8, -1.0)])
+        self.assertEqual([round(e.sample[2] * 8) for e in of(2)[:8]], [0, 1, 0, 3, 6, 6, 2, 7])
+        self.assertEqual(len(of(2)), 8 + 2 + 4 + 8 + 16)
+        slow = of(3)
+        self.assertEqual((slow[0].sample[2:5], slow[0].hold), ((0.0, 0.5, 0.5), 8))
+        self.assertEqual([e.sample[4] for e in slow[1:]], ["fit"] * 8)
+        self.assertEqual([round(e.controls["amp"], 2) for e in slow[1:]][::7], [1, 0.2])
 
 
 if __name__ == "__main__":

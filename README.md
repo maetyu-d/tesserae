@@ -440,6 +440,36 @@ On `play`, a list goes round the phrase's notes, one value a note: `play(tune, a
 
 `examples/tape.tesserae` puts a pad and a lead on one wavering reel, plays the same tune as written and then through time bent two ways, runs a plucked figure in steps of three, three and two, and has a section in seven.
 
+### Sampling the song itself
+
+The song can record its own sound while it plays and play that back, whole or in pieces. This is boustro's live sampling: the recording is of the mix, not of a microphone.
+
+**Record.** `record(\loop, beats: 4)` keeps the next four beats of everything the song sounds, on every track, under the name `loop`. It takes no time itself, so put it before the notes to be caught, or on a track of its own. With no length it keeps one bar. Recording a name again replaces it once the new recording is complete.
+
+**Replay.** `replay(\loop)` plays a recording back on the track whose cell says so, at that track's level. It behaves as a note does: it lasts its `step:`, and is cut off if the recording is longer.
+
+| Cell, for a four-beat recording | What is heard |
+| --- | --- |
+| `replay(\loop, step: 4)` | all of it, as it was |
+| `replay(\loop, step: 2, speed: 2)` | all of it in two beats, an octave up |
+| `replay(\loop, step: 4, speed: -1)` | all of it backwards |
+| `replay(\loop, step: 3, speed: \fit)` | all of it squeezed into three beats |
+| `replay(\loop, slice: 3, slices: 16)` | its fourth sixteenth |
+| `replay(\loop, start: 1/4, end: 1/2)` | its second quarter |
+| `replay(\loop, slice: 0, slices: 8, hits: 4, step: 1)` | its first eighth, four times in a beat |
+
+`amp:` is against the level it was recorded at, and `pan:` goes from -1 to 1. With `hits:` or `order:`, each takes a list to go round or a `curve` across the strokes.
+
+**In another order.** `replay(\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)` plays the recording's eight slices in that order, one to a step; `_` in the order is a rest.
+
+**What to know.**
+- A recording holds what sounded, replays included, so a replay recorded again and again piles up on itself.
+- A replay before its recording is complete is silent. While playing, that happens if you start after the recording cell; rendering to a file always starts from the beginning and says if a replay found nothing.
+- Recordings live in the sound server, not in the project file: the file keeps the instructions, and the sound is made again each time the song plays. Up to 64 are kept at once, each a minute at most.
+- Replays are drawn in a cell as hits, and Bake leaves cells that record or replay alone.
+
+`examples/resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
+
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.
