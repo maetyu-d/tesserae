@@ -44,6 +44,7 @@ class Project:
     synths: dict = field(default_factory=dict)  # the project's own SynthDefs: name -> the compiled file, in base64
     audio: dict = field(default_factory=dict)   # (track id, section id) -> the sound files that play in place of a cell: see frozen
     sounds: dict = field(default_factory=dict)  # name -> a sound file replay( ) can play by that name, and its length
+    buses: dict = field(default_factory=dict)   # the name of a bus -> its level, for those not at 1
     next_id: int = 1
 
     # -- construction -----------------------------------------------------
@@ -136,6 +137,16 @@ class Project:
             return track.solo
         return not track.mute
 
+    def bus_level(self, name):
+        return self.buses.get(name, 1.0)
+
+    def set_bus_level(self, name, level):
+        """A bus is known by its name in the code, so its level waits here even while no code names it."""
+        if abs(level - 1) > 1e-6:
+            self.buses[name] = level
+        else:
+            self.buses.pop(name, None)
+
     def cell(self, track, section):
         return self.cells.get((track.id, section.id), "")
 
@@ -181,6 +192,8 @@ class Project:
             d["audio"] = rendered
         if not d["sounds"]:
             del d["sounds"]
+        if not d["buses"]:
+            del d["buses"]
         if not d["synths"]:
             del d["synths"]
         if not d["indeterminate"]:
@@ -211,6 +224,8 @@ class Project:
                       for a in d.pop("audio", []) if frozen.well_formed(a)}
         d["sounds"] = {name: {k: kept[k] for k in ("file", "seconds", "from") if isinstance(kept.get(k), str if k != "seconds" else (int, float))} for name, kept in dict(d.pop("sounds", {})).items()
                        if frozen.sound_formed(name, kept)}
+        d["buses"] = {str(name): min(max(float(level), 0.0), 1.5) for name, level in dict(d.pop("buses", {})).items()
+                      if isinstance(level, (int, float)) and level == level}
         return cls(tracks=tracks, sections=sections, cells=cells, takes=takes, **d)
 
     def save(self, path):

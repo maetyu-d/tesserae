@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +34,7 @@ LONG = 10.0           # seconds: one longer than this is read from disk as it pl
 CUE = 65536           # frames read ahead of one that is
 AHEAD = 2.0           # seconds before one starts that it is made ready
 JOIN = 0.25           # seconds it takes to join one part-way
+LATE = 0.02           # seconds the limiter holds everything back
 PREROLL = 3200 / 48000      # seconds before the first note of a cell being rendered: a whole number of blocks
 NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
@@ -149,15 +151,18 @@ class Mix:
         self.sent_to = {}  # track id -> the bus name its strip was last pointed at
         self.shared = {}   # bus name -> (bus, effects group, strip node)
         self.chains = {}   # track id -> its effects group
+        self.bus_levels = {}    # bus name -> its fader, for those not at 1
+        self.made_at = {}  # bus name -> what its fader was when it was made
+        self.tape = None   # (a file of the song's own mix, the seconds before it starts): recordings are read from it, not made
 
     def node(self):
         self.next_node += 1
         return self.next_node
 
-    def opening(self):
+    def opening(self, limited=True):
         return [message("/g_new", ROOT, 0, 0),
                 *(message("/g_new", group, 1, ROOT) for group in (SOURCES, FXS, WET, STRIPS, BUSFX, BUSSTRIPS, ALLFX, TAPE)),
-                message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0)]
+                *([message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0)] if limited else [])]
 
     def meter(self, key):
         if key not in self.meters:
@@ -184,8 +189,10 @@ class Mix:
             bus = FIRST_SHARED + 2 * len(self.shared)
             chain, strip = self.node(), self.node()
             self.shared[name] = (bus, chain, strip)
+            self.made_at[name] = float(self.bus_levels.get(name, 1.0))
             msgs.append(message("/g_new", chain, 1, BUSFX))
-            msgs.append(message("/s_new", STRIP, strip, 1, BUSSTRIPS, "in", bus, "out", 0, "amp", 1.0, "meter", self.meter(("bus", name))))
+            msgs.append(message("/s_new", STRIP, strip, 1, BUSSTRIPS, "in", bus, "out", 0,
+                                "amp", self.made_at[name], "meter", self.meter(("bus", name))))
         return self.shared[name]
 
     def reroute(self):
@@ -253,6 +260,9 @@ class Mix:
             return [message("/n_set", self.tracks[track.id][2], "amp", float(level))]
         return []
 
+    def bus_level(self, name, level):
+        return [message("/n_set", self.shared[name][2], "amp", float(level))] if name in self.shared else []
+
     def trim(self, track, start, to, seconds):
         """Move a track's gain( ) trim from one decibel level to another."""
         return [message("/n_set", self.tracks[track.id][2], "trimFrom", float(start), "trimTo", float(to),
@@ -273,8 +283,13 @@ class Mix:
             seconds = min(seconds, LONGEST)
             buffer = self.taken % BUFFERS
             self.taken += 1
-            ahead.append(message("/b_alloc", buffer, max(int(seconds * self.rate + 0.5), 1), 2))
-            start.append(message("/s_new", RECORD, self.node(), 1, TAPE, "buf", buffer, "in", 0))
+            frames = max(int(seconds * self.rate + 0.5), 1)
+            if self.tape:               # the recorder would have started at the start of a block
+                first = int((when + self.tape[1]) * self.rate + 1e-6) // 64 * 64
+                ahead.append(message("/b_allocRead", buffer, str(self.tape[0]), first, frames))
+            else:
+                ahead.append(message("/b_alloc", buffer, frames, 2))
+                start.append(message("/s_new", RECORD, self.node(), 1, TAPE, "buf", buffer, "in", 0))
             self.takes[name] = (self.takes.get(name, []) + [(buffer, seconds, when + seconds)])[-2:]
             return ahead, start
         if name in self.sounds:
@@ -389,6 +404,21 @@ def strip_level(project, track):
     return track.gain if project.audible(track) else 0.0
 
 
+def carried(replays, beat, names):
+    """Of a song's replays of the sounds named, those that would still be sounding at a beat: what a later playing starts
+    over is gone."""
+    sounding = {}           # (track, name) -> those of its latest playing
+    for start, track, event, part in replays:
+        if start >= beat:
+            break
+        if event.sample[1] in names:
+            held = sounding.setdefault((track.id, event.sample[1]), [])
+            if held and held[-1][3] != part:
+                held.clear()
+            held.append((start, track, event, part))
+    return [x for held in sounding.values() for x in held if x[0] + x[2].hold > beat]
+
+
 def definition_messages(paths):
     return [message("/d_recv", Path(p).read_bytes()) for p in paths]
 
@@ -419,94 +449,225 @@ def osc_score(first, timed, total, preroll=PREROLL):
     return b"".join(out)
 
 
-def nrt(osc, path, rate, total, kind="int16"):
-    """Run a score offline, into a stereo WAV of `total` seconds."""
+class Stopped(Exception):
+    """An export was called off."""
+
+
+def nrt(osc, path, rate, total, kind="int16", progress=None, stop=None):
+    """Run a score offline, into a stereo WAV of `total` seconds. progress is called now and then with how much of it is
+    done, from 0 to 1. stop is a threading.Event that ends it early, which raises Stopped."""
+    whole = total * rate * (8 if kind == "float" else 4)
     with tempfile.TemporaryDirectory() as tmp:
         written = Path(tmp) / "score.osc"
         written.write_bytes(osc)
         binary = scsynth_binary()
-        run = subprocess.run([binary, "-N", str(written), "_", str(path), str(rate), "WAV", kind,
-                              "-o", "2", "-m", "262144", "-b", str(MOST_BUFFERS), *plugin_args(binary)], capture_output=True)
+        with open(Path(tmp) / "log", "w+b") as said:
+            run = subprocess.Popen([binary, "-N", str(written), "_", str(path), str(rate), "WAV", kind,
+                                    "-o", "2", "-m", "262144", "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=said, stderr=said)
+            try:
+                while True:
+                    try:
+                        run.wait(0.05 if progress or stop else None)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if stop is not None and stop.is_set():
+                        raise Stopped()
+                    if progress:
+                        try:
+                            progress(min(1.0, Path(path).stat().st_size / whole))
+                        except OSError:
+                            pass            # not begun yet
+            finally:
+                if run.poll() is None:
+                    run.kill()
+                    run.wait()
+            said.seek(0)
+            log = said.read().decode("utf8", "replace")
     # scsynth can crash while unloading extension plug-ins after the file is complete,
     # so judge the render by the file and the server's own complaints.
-    log = (run.stdout + run.stderr).decode("utf8", "replace")
     problems = [line for line in log.splitlines() if "FAILURE" in line or "*** ERROR" in line]
-    if not Path(path).is_file() or Path(path).stat().st_size < total * rate * (8 if kind == "float" else 4) * 0.98:
+    if not Path(path).is_file() or Path(path).stat().st_size < whole * 0.98:
         raise AudioError("scsynth could not render: " + " ".join(problems or log.splitlines()[-3:])[:400])
 
 
-def render(project, score, library, path, rate=48000):
-    """Write the whole song to a stereo WAV with scsynth's offline mode."""
+def cut(source, path, first, frames):
+    """Copy a WAV without the frames before `first`, and with so many after that. The file appears at `path` whole or not
+    at all: one that is there already is kept until then."""
+    part = Path(path).with_name(f".{uuid.uuid4().hex}.part")
+    try:
+        with open(source, "rb") as f, open(part, "wb") as out:
+            if f.read(12)[8:] != b"WAVE":
+                raise AudioError("scsynth did not write a WAV file")
+            kind = b""
+            while True:
+                name, size = struct.unpack("<4sI", f.read(8))
+                if name == b"data":
+                    break
+                body = f.read(size + size % 2)
+                if name == b"fmt ":
+                    kind = body
+            wide = struct.unpack("<H", kind[12:14])[0]
+            f.seek(first * wide, 1)
+            size = frames * wide
+            facts = b"fmt " + struct.pack("<I", len(kind)) + kind
+            if kind[:2] != b"\1\0":         # anything but whole numbers also says how many frames there are
+                facts += b"fact" + struct.pack("<II", 4, frames)
+            out.write(b"RIFF" + struct.pack("<I", 12 + len(facts) + size) + b"WAVE" + facts + b"data" + struct.pack("<I", size))
+            while size:
+                got = f.read(min(size, 1 << 20)) or bytes(min(size, 1 << 20))
+                out.write(got)
+                size -= len(got)
+        part.replace(path)
+    finally:
+        if part.exists():
+            part.unlink()
+
+
+@dataclass
+class Job:
+    """Something to be written to a file, worked out in full, so that nothing it was made from is needed again."""
+    osc: bytes
+    seconds: float          # how long it lasts, with what rings on after it
+    limited: bool = True
+    missed: tuple = ()      # recordings replayed before they were complete
+
+
+def prepare(project, score, library, rate=48000, span=None, only=None, limited=True, tape=None):
+    """Work out how to write the song, or the beats of it in `span`, as they sound when played from there: a Job.
+    `only` leaves out every track but one, which is heard through its bus and the whole song's effects. tape is the
+    song's own mix, as `mixdown` writes it, for that track to replay recordings of, or for this part of the song to replay
+    those made before it; without it what is recorded is what is heard here. limited: whether the limiter is on."""
     m = score.tempo_map
+    b, end = (float(span[0]), float(span[1])) if span else (0.0, float(score.length))
+    zero = m.seconds(b)
+    at = lambda beat: m.seconds(beat) - zero
+    level = lambda t: strip_level(project, t)
+    mine = lambda t: only is None or t.id == only.id
     mix = Mix()
-    mix.rate = rate
-    used = {t.instrument for t in project.tracks if t.instrument in library}
+    mix.rate, mix.bus_levels = rate, project.buses
+    mix.tape = (tape, PREROLL + zero) if tape else None
+    mix.routes = {t.id: score.bus_of(t) for t in project.tracks if score.bus_of(t)}
+    used = {t.instrument for t in project.tracks if mine(t) and t.instrument in library}
     first = definition_messages([*(DEFS / f"{n}.scsyndef" for n in OWN),
-                                 *(library[n].path for n in sorted(used))]) + mix.opening()
+                                 *(library[n].path for n in sorted(used))]) + mix.opening(limited)
     loaded = set()
     timed = []
     for i, (name, (found, seconds)) in enumerate(sorted(score.sounds().items())):
         mix.sounds[name] = (MOST_BUFFERS // 2 + i, seconds)
         timed.append((-0.05, [message("/b_allocRead", MOST_BUFFERS // 2 + i, str(found))]))
-    for track in project.tracks:
+    for track in filter(mine, project.tracks):
+        # All are made before anything plays. An effect makes the track it is on when it starts, which can be long after
+        # the track's first notes, and those would have nowhere to go.
+        mix.ensure(track, level(track), first)
         moves = score.trims(track)
         if moves:
-            mix.ensure(track, strip_level(project, track), first)
-            timed += [(m.seconds(start), mix.trim(track, a, b, m.seconds(end) - m.seconds(start))) for start, end, a, b in moves]
-    mix.routes = {t.id: score.bus_of(t) for t in project.tracks if score.bus_of(t)}
+            if b > 0:
+                now = score.trim_state(track, b)
+                timed.append((0.0, mix.trim(track, now[0], now[1], at(b + now[2]))))
+            timed += [(at(start), mix.trim(track, a, z, m.seconds(stop) - m.seconds(start))) for start, stop, a, z in moves
+                      if start < end and (start > b or b == 0)]
     tracks = {t.id: t for t in project.tracks}
-    render.unknown = []
     for scope, name, run in score.effect_uses():
         effect = score.effects.get(name)
-        if effect is None or scope[0] == "track" and scope[1] not in tracks:
+        if effect is None or scope[0] == "track" and scope[1] not in tracks or run[-1][1] <= b or run[0][0] >= end:
+            continue
+        if only is not None and scope not in (("track", only.id), ("bus", mix.routes.get(only.id)), ("all",)):
             continue
         if effect.name not in loaded:
             loaded.add(effect.name)
             first += definition_messages([effect.path])
-        start, end = run[0][0], run[-1][1]
+        start, stop = max(run[0][0], b), run[-1][1]
         spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
-        node, msgs = mix.effect(scope, effect, run[0][2], tracks, lambda t: strip_level(project, t), spb(start))
-        timed.append((m.seconds(start), msgs))
-        timed += mix.changes(effect, node, run, m, spb)
-        if end < score.length - 1e-9:
+        here = next(x for x in run if x[1] > start)         # the stretch of it that it begins in
+        node, msgs = mix.effect(scope, effect, here[2], tracks, level, spb(start))
+        if start > here[0]:
+            msgs.append(message("/n_set", node, *mix.settings(effect, here[2], (start - here[0]) / (here[1] - here[0]), spb(start))))
+        timed.append((at(start), msgs))
+        timed += [(when - zero, msgs) for when, msgs in mix.changes(effect, node, run, m, spb)
+                  if when - zero > at(start) + 1e-9 and when < m.seconds(end) + 1e-9]
+        if stop < end - 1e-9:
             off, free = mix.closing(effect, node)
-            timed.append((m.seconds(end), off))
+            timed.append((at(stop), off))
             if free:
-                timed.append((m.seconds(end) + FX_TAIL, free))
-    for beat, track, event, part in score.placed(0, score.length):
+                timed.append((at(stop) + FX_TAIL, free))
+    if b > 0:                   # what the sections before this one recorded, and what they are still playing
+        names = set(mix.sounds)
+        if tape:
+            names |= {e.sample[1] for start, _, e, _ in score.replays() if start < end and start + e.hold > b}
+            made = {}
+            for beat, track, event, part in score.placed(0, b):
+                if event.sample and event.sample[0] == "record" and event.sample[1] in names:
+                    made.setdefault(event.sample[1], []).append((beat, track, event))
+            for beat, track, event in (x for some in made.values() for x in some[-2:]):     # the last may not be complete yet
+                timed.append((-0.05, mix.sample(track, event, 0.0, at(beat), at(beat + event.hold) - at(beat))[0]))
+        for beat, track, event, part in filter(lambda x: mine(x[1]), carried(score.replays(), b, names)):
+            takes = mix.takes
+            mix.takes = {name: [t for t in some if t[2] <= at(beat) + 1e-6] for name, some in takes.items()}   # as there were then
+            timed.append((0.0, mix.sample(track, event, level(track), 0.0, m.seconds(beat + event.hold) - m.seconds(beat), part, beat,
+                                          -at(beat))[1]))
+            mix.takes = takes
+    for beat, track, event, part in score.placed(b, end):
+        if not mine(track) and not (tape and event.sample and event.sample[0] == "record"):
+            continue
         if event.sample:
-            when = m.seconds(beat)
-            ahead, start = mix.sample(track, event, strip_level(project, track), when, m.seconds(beat + event.hold) - when, part, beat)
+            when = at(beat)
+            ahead, start = mix.sample(track, event, level(track), when, at(beat + event.hold) - when, part, beat)
             timed += [(when, msgs) for msgs in (ahead, start) if msgs]
             continue
         inst = library.get(track.instrument)
         if inst is None or not (inst.routed or project.audible(track)):
             continue
-        start, end = mix.note(track, inst, event, strip_level(project, track), 0)
-        timed.append((m.seconds(beat), start))
-        timed += [(m.seconds(beat + after), msgs) for after, msgs in mix.bends]
-        if end:
-            timed.append((m.seconds(beat + event.hold), end))
-    over = m.seconds(score.length)
+        start, stop = mix.note(track, inst, event, level(track), 0)
+        timed.append((at(beat), start))
+        timed += [(at(beat + after), msgs) for after, msgs in mix.bends]
+        if stop:
+            timed.append((at(beat + event.hold), stop))
+    over = at(end)
     timed.append((over, mix.hush(mix.outlast(over), over, CLOSING)))
     buffers = {}            # cells rendered to audio, each file read once, unless it is long
     streams = MOST_BUFFERS
-    for part, track, found, seconds, wet in score.takes_between(0, score.length):
+    for part, track, found, seconds, wet in score.takes_between(b, end):
+        into = max(0.0, -at(part.start))        # one that began before is joined
+        if not mine(track) or into >= seconds - 0.01:
+            continue
+        when = at(part.start) + into
         if is_long(found):
             streams -= 1
-            at, level = m.seconds(part.start), strip_level(project, track)
-            timed += [(at, cueing(streams, found)), (at, mix.stream(track, streams, level, seconds, wet=wet)[1]),
-                      (at + seconds + 0.1, uncueing(streams))]
+            timed += [(when, cueing(streams, found, into * TAKE_RATE)),
+                      (when, mix.stream(track, streams, level(track), seconds - into, 0.01 if into else 0.0, wet)[1]),
+                      (when + seconds - into + 0.1, uncueing(streams))]
             continue
         if found not in buffers:
             buffers[found] = FIRST_TAKE + len(buffers)
             timed.append((-0.05, [message("/b_allocRead", buffers[found], str(found))]))
-        timed.append((m.seconds(part.start), mix.take(track, buffers[found], strip_level(project, track), 0.0, seconds, wet)[1]))
+        timed.append((when, mix.take(track, buffers[found], level(track), into, seconds, wet)[1]))
     timed = sorted((x for x in timed if x[1]), key=lambda x: x[0])
-    render.missed = sorted(mix.missed)
-    total = m.seconds(score.length) + TAIL
-    nrt(osc_score(first, timed, total, 0.05), path, rate, total)
-    return total
+    total = over + TAIL
+    return Job(osc_score(first, timed, total + LATE), total, limited, tuple(sorted(mix.missed)))
+
+
+def write(job, path, rate=48000, kind="int16", progress=None, stop=None):
+    """Write a Job to a file, which begins exactly where the song does."""
+    with tempfile.TemporaryDirectory(prefix="tesserae-") as tmp:
+        raw = Path(tmp) / "out.wav"
+        nrt(job.osc, raw, rate, job.seconds + PREROLL, kind, progress, stop)
+        cut(raw, path, round((PREROLL + (LATE if job.limited else 0.0)) * rate), round(job.seconds * rate))
+
+
+def mixdown(project, score, library, path, rate=48000, span=None, progress=None, stop=None):
+    """Write the song, or the start of it in `span`, as its recorders hear it, before the limiter and with PREROLL still on
+    the front, for `prepare` to use as a tape."""
+    job = prepare(project, score, library, rate, span, limited=False)
+    nrt(job.osc, path, rate, job.seconds + PREROLL, "float", progress, stop)
+
+
+def render(project, score, library, path, rate=48000):
+    """Write the whole song to a stereo WAV with scsynth's offline mode."""
+    job = prepare(project, score, library, rate)
+    render.missed = list(job.missed)
+    write(job, path, rate)
+    return job.seconds
 
 
 # -- live ----------------------------------------------------------------------
@@ -815,17 +976,8 @@ class Player:
             there = {(track.id, mix.replay_key(beat, event)) for beat, track, event, _ in all_of_them}
             msgs += mix.hush([r for r in mix.ringing if (r.track, r.key) not in there or
                               r.name in mix.sounds and mix.sounds[r.name][0] != r.buffer], when)
-        sounding = {}           # (track, name) -> those of its latest playing: what a later one starts over is gone
-        for beat, track, event, part in all_of_them:
-            if beat >= b:
-                break
-            if event.sample[1] in mix.sounds:
-                held = sounding.setdefault((track.id, event.sample[1]), [])
-                if held and held[-1][3] != part:
-                    held.clear()
-                held.append((beat, track, event, part))
         here = [(r.track, r.key, r.playing) for r in mix.ringing]
-        for beat, track, event, part in (x for held in sounding.values() for x in held if x[0] + x[2].hold > b):
+        for beat, track, event, part in carried(all_of_them, b, mix.sounds):
             mine = (track.id, mix.replay_key(beat, event), (part, self.round))
             if mine in here:
                 here.remove(mine)
@@ -976,6 +1128,13 @@ class Player:
             if force or self.levels.get(t.id) != level:
                 self.levels[t.id] = level
                 msgs += self.server.mix.level(t, level)
+        mix = self.server.mix
+        mix.bus_levels = self.project.buses         # what a bus that is yet to be made starts at
+        for name in mix.shared:
+            level = self.project.bus_level(name)
+            if force or self.levels.setdefault(("bus", name), mix.made_at[name]) != level:
+                self.levels["bus", name] = level
+                msgs += mix.bus_level(name, level)
         if msgs:
             self.server.send(bundle(None, msgs))
 

@@ -11,6 +11,7 @@ import random
 import tempfile
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -19,10 +20,10 @@ from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, Q
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
+                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, frozen, importing, instruments, lang, recovery, soundfiles
+from . import audio, bake, exporting, frozen, importing, instruments, lang, recovery, soundfiles
 from .model import Project, Track
 from .score import FORM_BARS, Score
 
@@ -1085,7 +1086,7 @@ class Grid(QWidget):
         self.main, self.scroll = main, scroll
         self.ppb = 74.0          # pixels per bar
         self.drag = None         # (section, start x, start bars) while resizing
-        self.level_drag = None   # (track, start x, its level then) while its fader's handle is held
+        self.level_drag = None   # (what fader( ) calls it, start x, its level then) while a fader's handle is held
         self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
         self.trim_memo = None    # each track's fades, until something changes
         self.waves = {}          # a kept sound's file -> its outline, for drawing: at full detail, then half that, and so on
@@ -1368,6 +1369,12 @@ class Grid(QWidget):
                                  if scope[0] == "bus" else "The whole song, after its tracks and buses",
                                  QRectF(ox, top - 4, HEADER_W, h + 4), "Read-only. Pressing this selects the code that sets it up.",
                                  lambda scope=scope: self.pick_fx(scope, None, None)))
+                if scope[0] == "bus":       # a fader cannot be dragged from here, so two buttons move it
+                    level = f"now {fader_words(m.level_of(scope))}"
+                    kids += [item(("bus level", scope[1], way), "button", f"Turn the {scope[1]} bus {word}, {level}",
+                                  QRectF(ox + METER_X + (HEADER_W - METER_X - 16) / 2 * half, top - 1, (HEADER_W - METER_X - 16) / 2, 16),
+                                  "One decibel.", lambda scope=scope, way=way: m.nudge_level(scope, way))
+                             for half, (way, word) in enumerate(((-1, "down"), (1, "up")))]
             for i, name in enumerate(lanes.get(scope, ())):
                 for run in self.fx_runs(scope, name, spans):
                     for x0, x1, values, s in run:
@@ -1474,32 +1481,49 @@ class Grid(QWidget):
         wide = HEADER_W - METER_X - 16
         rows, _ = self.layout()
         return {**{("track", t.id): QRectF(ox + METER_X, y + ROW_H - 12, wide, 3) for t, y, _ in rows},
-                **{("bus", name): QRectF(ox + METER_X, y + 12, wide, 3) for name, y, _ in self.extra[1]}}
+                **{("bus", name): QRectF(ox + METER_X, y + 20, wide, 3) for name, y, _ in self.extra[1]}}
+
+    def groove(self, y, level):
+        """A fader in a header, its top at y: (its groove, where its handle is along it)."""
+        ox, _ = self.offsets()
+        g = QRectF(ox + METER_X, y, HEADER_W - METER_X - 16, 5)
+        return g, g.x() + g.width() * min(level, 1.5) / 1.5
 
     def fader(self, track, top):
         """A track's fader in its header: (its groove, where its handle is along it)."""
-        ox, _ = self.offsets()
-        g = QRectF(ox + METER_X, top + ROW_H - 24, HEADER_W - METER_X - 16, 5)
-        return g, g.x() + g.width() * min(track.gain, 1.5) / 1.5
+        return self.groove(top + ROW_H - 24, track.gain)
+
+    def bus_fader(self, name, top):
+        """A bus's, above its meter as a track's is."""
+        return self.groove(top + 8, self.project.bus_level(name))
+
+    def faders(self):
+        """Every fader: [(a track's id or ("bus", its name), its groove, where its handle is, its colour)]."""
+        rows, _ = self.layout()
+        return ([(t.id, *self.fader(t, y), TRACK_COLOURS[i % len(TRACK_COLOURS)]) for i, (t, y, _) in enumerate(rows)]
+                + [(("bus", name), *self.bus_fader(name, y), BUS_COLOURS[i % len(BUS_COLOURS)])
+                   for i, (name, y, _) in enumerate(self.extra[1])])
+
+    def handle_at(self, pos):
+        """Whose fader handle is at a point, or None. Only the handle is taken hold of, so that pressing the
+        header anywhere else selects what it is of and leaves its level alone."""
+        x, y = pos.x() / Z, pos.y() / Z
+        if y < self.offsets()[1] + HEADER_H:
+            return None
+        return next((key for key, g, at, _ in self.faders() if abs(x - at) <= 7 and g.y() - 6 <= y <= g.bottom() + 5), None)
 
     def on_handle(self, track, pos):
-        """Whether a point is on a track's fader handle. Only the handle is taken hold of, so that pressing the
-        header anywhere else selects the track and leaves its level alone."""
-        top = next((y for t, y, _ in self.layout()[0] if t is track), None)
-        if top is None:
-            return False
-        g, at = self.fader(track, top)
-        return self.offsets()[1] + HEADER_H <= pos.y() / Z and abs(pos.x() / Z - at) <= 7 and g.y() - 6 <= pos.y() / Z <= g.bottom() + 5
+        return self.handle_at(pos) == track.id
 
-    def fader_looks(self, track):
-        """What a track's fader shows: its level, and whether that is being changed, so is written beside it."""
-        return track.gain, self.main.level_run == track.id
+    def fader_looks(self, key):
+        """What a fader shows: its level, and whether that is being changed, so is written beside it."""
+        return self.main.level_of(key), self.main.level_run == key
 
-    def level_flag(self, track, top):
-        """Where a track's level is written while it is changed: above its handle, and inside the header."""
-        g, at = self.fader(track, top)
-        wide = QFontMetricsF(mono(10)).horizontalAdvance(fader_words(track.gain)) + 10
-        return QRectF(min(at - wide / 2, g.right() + 8 - wide), g.y() - 20, wide, 15)
+    def level_flag(self, key, g, at):
+        """Where a level is written while it is changed, inside the header: above a track's handle, and under a bus's,
+        which has nothing but its tracks' names there."""
+        wide = QFontMetricsF(mono(10)).horizontalAdvance(fader_words(self.main.level_of(key))) + 10
+        return QRectF(min(at - wide / 2, g.right() + 8 - wide), g.y() + (16 if isinstance(key, tuple) else -20), wide, 15)
 
     def picture_of(self):
         """What the picture depends on that can change without update( ) being called."""
@@ -1529,11 +1553,10 @@ class Grid(QWidget):
         for key, r in self.meters().items():
             if had.get(key) != meter_ends(self.main.level(key), r.width(), fine):
                 redraw(r)
-        for t, y, _ in self.layout()[0]:
-            looks = self.fader_looks(t)
-            if had.get(t.id) != looks:      # all of its row's end, as the handle and the figure over it both move
-                ox, _ = self.offsets()
-                redraw(QRectF(ox + 8, y + ROW_H - 48, HEADER_W - 12, 40))
+        for key, g, _, _ in self.faders():
+            looks = self.fader_looks(key)
+            if had.get(("fader", key)) != looks:        # all across its header, as the handle and the figure by it both move
+                redraw(QRectF(self.offsets()[0] + 8, g.y() - 24, HEADER_W - 12, 58 if isinstance(key, tuple) else 40))
         if not region.isEmpty():
             self.moving = True
             super().update(region)
@@ -1592,14 +1615,13 @@ class Grid(QWidget):
             level = self.main.level(key)
             draw_meter(p, r, level)
             ends[key] = meter_ends(level, r.width(), Z * self.devicePixelRatioF())
-        for ti, (t, y, _) in enumerate(self.layout()[0]):
-            self.draw_fader(p, t, y, QColor(TRACK_COLOURS[ti % len(TRACK_COLOURS)]))
-            ends[t.id] = self.fader_looks(t)
+        for key, g, at, hue in self.faders():
+            self.draw_fader(p, key, g, at, QColor(hue))
+            ends["fader", key] = self.fader_looks(key)
         self.drawn = (list(self.heads), ends)
 
-    def draw_fader(self, p, track, y, hue):
-        """The level a track is set to, with a handle to drag. Its meter goes under it."""
-        g, at = self.fader(track, y)
+    def draw_fader(self, p, key, g, at, hue):
+        """The level a track or a bus is set to, with a handle to drag. Its meter goes under it."""
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(LINE))
         p.drawRoundedRect(g, 2, 2)
@@ -1608,14 +1630,15 @@ class Grid(QWidget):
         p.setPen(QPen(QColor(PANEL), 1))
         p.setBrush(QColor(TEXT))
         p.drawRoundedRect(QRectF(at - 3, g.y() - 3.5, 6, 12), 2, 2)
-        if self.fader_looks(track)[1]:
-            flag = self.level_flag(track, y)
+        level, changing = self.fader_looks(key)
+        if changing:
+            flag = self.level_flag(key, g, at)
             p.setPen(QPen(QColor(LINE), 1))
             p.setBrush(QColor(BG))
             p.drawRoundedRect(flag, 3, 3)
             p.setPen(QColor(TEXT))
             p.setFont(mono(10))
-            p.drawText(flag, Qt.AlignCenter, fader_words(track.gain))
+            p.drawText(flag, Qt.AlignCenter, fader_words(level))
 
     def draw_still(self, p, now):
         """Everything but the playheads, the meters and the faders. now: the beat sounding, or None."""
@@ -2058,7 +2081,7 @@ class Grid(QWidget):
                    p.fontMetrics().elidedText(name, Qt.ElideRight, room))
         p.setPen(QColor(DIM))
         p.setFont(small)
-        p.drawText(QRectF(ox + 13, y + 22, HEADER_W - 28, 16), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(ox + 13, y + 24, HEADER_W - 28, 16), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(about, Qt.ElideRight, HEADER_W - 30))
 
     @staticmethod
@@ -2674,10 +2697,9 @@ class Grid(QWidget):
                 self.update()
             return
         if self.level_drag:
-            track, x0, was = self.level_drag
+            key, x0, was = self.level_drag
             moved = (e.position().x() - x0) / Z / (HEADER_W - METER_X - 16) * 1.5
-            if self.main.sel_track() is track:      # the Level slider below is the same control: it moves with this one
-                self.main.gain.setValue(max(0, min(150, round((was + moved) * 100))))
+            self.main.set_level(key, max(0, min(150, round((was + moved) * 100))) / 100)
             return
         if self.drag:
             section, x0, bars0 = self.drag
@@ -2688,7 +2710,7 @@ class Grid(QWidget):
             return
         kind, track = self.locate(e.position())[:2]
         hit = self.tile_at(e.position()) if kind == "cell" and self.boards else None
-        self.setCursor(Qt.SizeHorCursor if kind == "edge" or kind == "track" and self.on_handle(track, e.position()) else
+        self.setCursor(Qt.SizeHorCursor if kind == "edge" or kind in ("track", "fx") and self.handle_at(e.position()) is not None else
                        Qt.OpenHandCursor if hit and hit[4] else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
@@ -2728,10 +2750,14 @@ class Grid(QWidget):
         elif kind == "track":
             m.select(("track", track.id))
             if self.on_handle(track, e.position()):
-                self.level_drag = (track, e.position().x(), track.gain)
+                self.level_drag = (track.id, e.position().x(), track.gain)
                 self.setCursor(Qt.SizeHorCursor)
         elif kind == "section":
             m.select(("section", section.id))
+        elif kind == "fx" and self.handle_at(e.position()) is not None:     # a bus's: what is selected stays so
+            key = self.handle_at(e.position())
+            self.level_drag = (key, e.position().x(), m.level_of(key))
+            self.setCursor(Qt.SizeHorCursor)
         elif kind == "fx":
             self.pick_fx(*extra, section)
         elif kind == "cell":
@@ -2749,8 +2775,9 @@ class Grid(QWidget):
             self.tile_drag = None
             return self.begin_tile(*hit[:4])
         kind, track, section, _ = self.locate(e.position())
-        if kind == "track" and self.on_handle(track, e.position()):
-            self.main.gain.setValue(round(Track.gain * 100))        # back to the level a new track has
+        key = self.handle_at(e.position()) if kind in ("track", "fx") else None
+        if key is not None:
+            self.main.set_level(key, 1.0 if isinstance(key, tuple) else Track.gain)     # back to the level a new one has
             self.main.level_set()
         elif kind == "track":
             self.main.rename(track, "Track name")
@@ -2874,8 +2901,9 @@ class Flow(QWidget):
             colour = BUS_COLOURS[i % len(BUS_COLOURS)]
             boxes.append(dict(kind="bus", name=name, colour=colour, members=members, rect=QRectF(col, mid - self.BOX_H / 2, 112, self.BOX_H)))
             chips, x = chain(col + 112 + 12, mid, ("bus", name))
-            boxes += chips
+            boxes += chips + [dict(kind="fader", bus=name, rect=QRectF(x, mid - half, 52, self.CHIP_H))]
             wires.append((QPointF(col + 112, mid), QPointF(x, mid), colour, False))
+            x += 52
             bus_at[name] = (x, mid, colour)
         song_x = max([x for x, *_ in bus_at.values()] + [tracks_end]) + 80
         song_mid = max(16 + self.ROW / 2, (16 + y) / 2)
@@ -2919,6 +2947,8 @@ class Flow(QWidget):
             t = box["track"]
             return f"Track {t.name}, sound {t.instrument}" + ("" if m.project.audible(t) else ", silent")
         if kind == "fader":
+            if "bus" in box:
+                return f"The {box['bus']} bus's fader, level {round(m.project.bus_level(box['bus']) * 100)} percent"
             return f"{box['track'].name}'s fader, level {round(box['track'].gain * 100)} percent"
         if kind == "fx":
             return f"{box['name']} on {m.grid.fx_label(box['scope'])}" + (", on" if self.lit(box["scope"], box["name"]) else ", off")
@@ -2929,12 +2959,12 @@ class Flow(QWidget):
     def press(self, box):
         """Go to the code behind a box."""
         m, kind = self.main, box["kind"]
-        if kind in ("track", "fader"):
+        if kind == "bus" or "bus" in box:
+            m.grid.pick_fx(("bus", box.get("bus") or box["name"]), None, None)
+        elif kind in ("track", "fader"):
             m.select(("track", box["track"].id))
         elif kind == "fx":
             m.grid.pick_fx(box["scope"], box["name"], m.sel_section() if m.selection[0] in ("cell", "section") else None)
-        elif kind == "bus":
-            m.grid.pick_fx(("bus", box["name"]), None, None)
         elif kind == "song":
             m.select(("setup",))
         self.setFocus()
@@ -2990,13 +3020,13 @@ class Flow(QWidget):
                 p.drawText(r, Qt.AlignCenter, box["name"])
                 continue
             if kind == "fader":
-                t = box["track"]
+                level = m.project.bus_level(box["bus"]) if "bus" in box else box["track"].gain
                 p.setPen(QPen(QColor(LINE), 1))
                 p.setBrush(QColor(BG))
                 p.drawRoundedRect(r, 5, 5)
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(DIM))
-                p.drawRoundedRect(QRectF(r.x() + 6, r.bottom() - 6, (r.width() - 12) * min(t.gain, 1.5) / 1.5, 2.5), 1, 1)
+                p.drawRoundedRect(QRectF(r.x() + 6, r.bottom() - 6, (r.width() - 12) * min(level, 1.5) / 1.5, 2.5), 1, 1)
                 p.setPen(QColor(DIM))
                 p.setFont(chip)
                 p.drawText(r.adjusted(0, 0, 0, -5), Qt.AlignCenter, "fader")
@@ -3646,6 +3676,7 @@ class Access(QDialog):
 
 class Main(QMainWindow):
     rendered = Signal(object)       # a cell has been rendered to audio, or could not be, away from the window
+    exported = Signal(object)       # and the same of an export
 
     def __init__(self, path=None, sound=True):
         super().__init__()
@@ -3670,6 +3701,9 @@ class Main(QMainWindow):
         self.undo_stack, self.redo_stack = [], []
         self.saved = self.project.to_json()
         self.questioning = False                    # while a question is up
+        self.exporting = None                       # what is known of an export under way
+        self.exported.connect(self.export_done)
+        self.export_watch = QTimer(self, interval=100, timeout=self.show_export)
         self.loading = False
         self.marks = []           # instructions lit in the editor
         self.settings = app_settings()
@@ -3826,7 +3860,15 @@ class Main(QMainWindow):
         self.mute, self.solo = QCheckBox("Mute"), QCheckBox("Solo")
         self.mute.clicked.connect(lambda on: self.flag("mute", on))
         self.solo.clicked.connect(lambda on: self.flag("solo", on))
-        self.track_box = row("Track", self.track_name, self.inst_button, "Level", self.gain, self.mute, self.solo)
+        self.bus_label = QLabel()                   # shown for a track that plays into a bus: its name, and its level
+        self.dim_labels.append(self.bus_label)
+        self.bus_gain = QSlider(Qt.Horizontal, minimum=0, maximum=150)
+        self.bus_gain.setFixedWidth(110)
+        self.bus_gain.valueChanged.connect(self.bus_gain_changed)
+        self.bus_gain.sliderReleased.connect(self.level_set)
+        self.bus_gain.setToolTip("How loud the bus is that this track plays into, with every other track that does. Its fader in the "
+                                 "arrangement is the same control: double-click that to put it back.")
+        self.track_box = row("Track", self.track_name, self.inst_button, "Level", self.gain, self.mute, self.solo, self.bus_label, self.bus_gain)
 
         self.section_name = QLineEdit()
         self.section_name.setFixedWidth(100)
@@ -3956,6 +3998,23 @@ class Main(QMainWindow):
         split.splitterMoved.connect(lambda *_: setattr(self, "fitted", False))
         self.setCentralWidget(split)
 
+        # at the bottom, while an export is under way: how far it has got, and a way to stop it
+        self.export_box = QWidget()
+        h = QHBoxLayout(self.export_box)
+        h.setContentsMargins(0, 0, 6, 0)
+        self.export_words, self.export_bar, stop = QLabel(), QProgressBar(), QPushButton("Stop")
+        self.export_bar.setRange(0, 100)
+        self.export_bar.setTextVisible(False)
+        self.export_bar.setAccessibleName("Export progress")
+        stop.setAccessibleName("Stop exporting")
+        stop.clicked.connect(self.stop_export)
+        stop.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.export_box.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        for part in (self.export_words, self.export_bar, stop):
+            h.addWidget(part)
+        self.statusBar().addPermanentWidget(self.export_box)
+        self.export_box.hide()
+
         self.debounce = QTimer(self, interval=220, singleShot=True)
         self.debounce.timeout.connect(self.refresh)
         self.level_rest = QTimer(self, interval=600, singleShot=True)       # once a track's level has stopped moving
@@ -4012,7 +4071,11 @@ class Main(QMainWindow):
         self.sounds_menu = m.addMenu("This Project's Sounds")
         self.sounds_menu.aboutToShow.connect(self.fill_sounds_menu)
         m.addSeparator()
-        act(m, "Export WAV…", self.export, "Ctrl+E")
+        act(m, "Export Song…", self.export, "Ctrl+E")
+        part = act(m, "Export Section…", lambda: self.export("section"))
+        act(m, "Export Each Track…", lambda: self.export("tracks"))
+        self.export_stop = act(m, "Stop Exporting", self.stop_export)
+        live(m, [(part, lambda: self.sel_section()), (self.export_stop, lambda: self.exporting)])
 
         m = self.menus["Edit"] = mb.addMenu("Edit")
         act(m, "Undo", self.undo, "Ctrl+Z")
@@ -4166,7 +4229,7 @@ class Main(QMainWindow):
                 (self.ribbon, "Form strip", "The song as it will play, part by part. Pressing a part selects its section."),
                 (self.editor, "Code", ""), (self.play_button, "Play or stop", ""), (self.loop_box, "Loop the selected section", ""),
                 (self.tempo, "Tempo in beats a minute", ""), (self.track_name, "Track name", ""), (self.inst_button, "Track sound", ""),
-                (self.gain, "Track level", ""), (self.section_name, "Section name", ""), (self.bars, "Bars in the section", ""),
+                (self.gain, "Track level", ""), (self.bus_gain, "Bus level", ""), (self.section_name, "Section name", ""), (self.bars, "Bars in the section", ""),
                 (self.metre, "Beats to the bar in the section", "The lowest setting follows the song's"),
                 (self.bpb, "Beats per bar", ""), (self.seed, "Chance seed", ""), (self.fresh, "A new performance on every play", ""), (self.controls, "The sound's controls", ""),
                 (self.help, "Language reference", ""), (self.status, "Mistake in the code", ""), (self.count, "What the code gives", ""),
@@ -4213,9 +4276,12 @@ class Main(QMainWindow):
         self.style_transport()
         for label in self.dim_labels:
             label.setStyleSheet(f"color:{DIM}")
-        for widget, width in ((self.track_name, 110), (self.section_name, 100), (self.gain, 110)):
+        for widget, width in ((self.track_name, 110), (self.section_name, 100), (self.gain, 110), (self.bus_gain, 110)):
             widget.setFixedWidth(int(width * Z))
         self.inst_button.setMinimumWidth(int(110 * Z))
+        self.export_bar.setFixedSize(int(130 * Z), int(8 * Z))
+        self.export_bar.setStyleSheet(f"QProgressBar {{ background:{LINE}; border:none; border-radius:{int(4 * Z)}px }} "
+                                      f"QProgressBar::chunk {{ background:{ACCENT}; border-radius:{int(4 * Z)}px }}")
         self.strip.fit()
         self.show_where(None if not (self.player and self.player.playing) else self.player.position)
         self.grid.resize_to_project()
@@ -4479,7 +4545,7 @@ class Main(QMainWindow):
         if t:
             self.track_name.setText(t.name)
             self.inst_button.setText(t.instrument)
-            self.gain.setValue(int(round(t.gain * 100)))
+            self.show_levels()
             self.mute.setChecked(t.mute)
             self.solo.setChecked(t.solo)
         if s:
@@ -4609,6 +4675,7 @@ class Main(QMainWindow):
         self.route.setText(html)
         self.route.setToolTip(self.route_said)
         self.route.setVisible(bool(html))
+        self.show_levels()                  # a track's code may just have named another bus
         self.show_audio()
         self.show_effects(self.player.position if self.player and self.player.playing else None)
         self.status.setText(text)             # mistakes go under the code; anything else beside the title
@@ -4719,7 +4786,7 @@ class Main(QMainWindow):
                 stages.append((t.name, None, "its sound has no out, so it passes no track or bus effects"))
             else:
                 stages += [(t.name, names(("track", t.id)), ""), ("fader", None, "")]
-                stages += [(f"{bus} bus", names(("bus", bus)), "")] if bus else []
+                stages += [(f"{bus} bus", names(("bus", bus)), ""), ("fader", None, "")] if bus else []
         else:
             stages.append(("each track", None, ""))
             stages += [(f"{bus} bus", names(("bus", bus)), "from " + ", ".join(m.name for m in buses[bus]) if buses[bus] else "")
@@ -4868,18 +4935,70 @@ class Main(QMainWindow):
 
     def gain_changed(self, value):
         t = self.sel_track()
-        if t and not self.loading and abs(t.gain - value / 100) > 1e-6:
-            if self.level_run != t.id:      # all of one move is one step to undo
-                self.checkpoint()
-                self.level_run = t.id
-            t.gain = value / 100
-            self.grid.frame()               # only the fader is drawn as it moves, so that the meters keep going;
-            self.level_rest.start()         # the rest of the window catches up once it stops
-            if self.flow_scroll.isVisible():
-                self.flow.update()          # the faders are in the signal flow too
+        if t and not self.loading:
+            self.set_level(t.id, value / 100)
+
+    def bus_gain_changed(self, value):
+        bus = self.sel_bus()
+        if bus and not self.loading:
+            self.set_level(("bus", bus), value / 100)
+
+    def sel_bus(self):
+        """The bus the selected track plays into, or ""."""
+        t = self.sel_track()
+        inst = self.library.get(t.instrument) if t else None
+        return self.score.bus_of(t) if t and (inst is None or inst.routed) else ""
+
+    def level_of(self, key):
+        """What a fader is set to. key: a track's id, or ("bus", its name)."""
+        if isinstance(key, tuple):
+            return self.project.bus_level(key[1])
+        track = self.by_id(self.project.tracks, key)
+        return track.gain if track else 0.0
+
+    def set_level(self, key, level):
+        """Move a fader. All of one move is one step to undo."""
+        track = None if isinstance(key, tuple) else self.by_id(self.project.tracks, key)
+        if abs(self.level_of(key) - level) < 1e-6 or not track and not isinstance(key, tuple):
+            return
+        if self.level_run != key:
+            self.checkpoint()
+            self.level_run = key
+        if track:
+            track.gain = level
+        else:
+            self.project.set_bus_level(key[1], level)
+        self.show_levels()
+        self.grid.frame()               # only the fader is drawn as it moves, so that the meters keep going;
+        self.level_rest.start()         # the rest of the window catches up once it stops
+        if self.flow_scroll.isVisible():
+            self.flow.update()          # the faders are in the signal flow too
+
+    def nudge_level(self, key, decibels_more):
+        """Turn a fader up or down by so many decibels, as one step."""
+        level = max(self.level_of(key), 0.01) * 10 ** (decibels_more / 20)
+        self.set_level(key, round(min(1.5, level), 3) if level > 0.011 or decibels_more > 0 else 0.0)
+        self.level_set()
+        self.announce(f"The {key[1]} bus is at {fader_words(self.level_of(key))}" if isinstance(key, tuple) else fader_words(self.level_of(key)))
+
+    def show_levels(self):
+        """Put the sliders under the arrangement where the faders in it are."""
+        track, bus, loading = self.sel_track(), self.sel_bus(), self.loading
+        self.loading = True
+        if track:
+            self.gain.setValue(round(track.gain * 100))
+        if bus:
+            self.bus_gain.setValue(round(self.project.bus_level(bus) * 100))
+            self.bus_label.setText(f"{bus} bus")
+            self.bus_gain.setAccessibleName(f"Level of the {bus} bus")
+        self.loading = loading
+        if self.bus_gain.isHidden() == bool(bus):
+            self.bus_label.setVisible(bool(bus))
+            self.bus_gain.setVisible(bool(bus))
+            self.strip.fit()
 
     def level_rested(self):
-        if self.gain.isSliderDown() or self.grid.level_drag:
+        if self.gain.isSliderDown() or self.bus_gain.isSliderDown() or self.grid.level_drag:
             self.level_rest.start()         # still held
         else:
             self.level_set()
@@ -5909,20 +6028,112 @@ class Main(QMainWindow):
         self.path = before              # it is not there, so it is not this project's file
         return False
 
-    def export(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export WAV", "song.wav", "WAV (*.wav)")
-        if path:
-            QApplication.setOverrideCursor(Qt.WaitCursor)
+    # -- exporting --------------------------------------------------------------
+    def export(self, what="song"):
+        """Write the song, the selected section ("section") or every track ("tracks") to WAV files, in the background. It is of
+        the project as it is now, whatever is done to it meanwhile."""
+        if self.exporting:
+            return self.announce("An export is under way. Wait for it, or stop it in the File menu.", force=True)
+        section = self.sel_section() if what == "section" else None
+        if what == "section" and not section:
+            return self.announce("Select a section, or a cell in it, to export.", force=True)
+        if section and not self.score.first(section):
+            return self.announce(f"The form never plays {section.name}, so there is nothing to export.", force=True)
+        base = Path(self.path or self.source or "song").stem
+        folder = self.settings.value("export/folder", "") or ""
+        work = exporting.Export(self.project, self.files, self.library, self.score.effects)
+        if what == "tracks":
+            path = QFileDialog.getExistingDirectory(self, "Choose a Folder for the Track Files", folder)
+            if not path:
+                return
+            tracks, prefix = exporting.tracks_of(self.project, self.score, self.library)[0], exporting.file_name(base) + " "
+            there = [name for _, name in tracks if (Path(path) / (prefix + name)).exists()]
+            if there and not self.asked(f"Replace {len(there)} file{'s' if len(there) != 1 else ''} in “{Path(path).name}”?",
+                                        "An earlier export of these tracks is there already.", "Replace", "Cancel", sure=False):
+                return
+            label, run = f"{len(tracks)} track{'s' if len(tracks) != 1 else ''}", lambda **k: work.write_tracks(path, prefix, **k)
+            self.settings.setValue("export/folder", path)
+        else:
+            name = exporting.file_name(f"{base} {section.name}" if section else base) + ".wav"
+            path, _ = QFileDialog.getSaveFileName(self, "Export Section" if section else "Export Song",
+                                                  str(Path(folder) / name) if folder else name, "WAV (*.wav)")
+            if not path:
+                return
+            if not path.lower().endswith(".wav"):
+                path += ".wav"          # which the file dialog did not know of when it looked for one to replace
+                if Path(path).exists() and not self.asked(f"Replace “{Path(path).name}”?", "There is a file of that name already.",
+                                                          "Replace", "Cancel", sure=False):
+                    return
+            ident = section.id if section else None
+            label, run = Path(path).name, lambda **k: work.write_song(path, ident, **k)
+            self.settings.setValue("export/folder", str(Path(path).parent))
+        self.exporting = now = dict(label=label, folder=Path(path).name if what == "tracks" else "", part=0.0, stop=threading.Event())
+
+        def go():
             try:
-                seconds = audio.render(self.project, self.score, self.library, path)
-                self.statusBar().showMessage(f"Wrote {seconds:.1f} s to {path}", 8000)
+                done = run(progress=lambda part: now.update(part=part), stop=now["stop"])
             except Exception as e:
-                QMessageBox.warning(self, "Export WAV", str(e))
-            finally:
-                QApplication.restoreOverrideCursor()
+                done = e
+            try:
+                self.exported.emit((now, done))
+            except RuntimeError:
+                pass                    # the window has gone
+        now["thread"] = threading.Thread(target=go, daemon=True)
+        now["thread"].start()
+        self.export_words.setText(f"Exporting {label}")
+        self.export_bar.setValue(0)
+        self.export_box.show()
+        self.export_watch.start()
+        self.announce(f"Exporting {label}")
+
+    def show_export(self):
+        if self.exporting:
+            self.export_bar.setValue(round(self.exporting["part"] * 100))
+
+    def stop_export(self):
+        if self.exporting:
+            self.exporting["stop"].set()
+
+    def export_done(self, came):
+        """An export has finished, failed or been stopped: say which, and what was left out of it."""
+        now, done = came
+        if now is not self.exporting:
+            return
+        self.exporting = None
+        self.export_watch.stop()
+        self.export_box.hide()
+        if isinstance(done, audio.Stopped):
+            return self.announce(f"Stopped exporting {now['label']}.", force=True)
+        if isinstance(done, Exception):
+            self.announce(f"{now['label']} could not be exported", force=True)
+            return QMessageBox.warning(self, "Export", f"{now['label']} could not be exported: {done}")
+        many = lambda names: ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        said = f"Exported {now['label']}" + (f" to {now['folder']}" if now["folder"] else "") + f", {lasting(done.seconds)}" + (
+            " each" if len(done.files) > 1 else "")
+        if done.left_out:
+            said += ". Left out: " + many([f"{name} ({why})" for name, why in done.left_out])
+        if done.mistakes:
+            said += f". Silent, for a mistake in the code: {many(done.mistakes)}"
+        if done.missed:
+            said += ". Replayed before any recording was complete, so silent there: " + many(["\\" + name for name in done.missed])
+        self.announce(said + ".", force=True)
+        self.statusBar().showMessage(said + ".", 20000)         # there may be a good deal of it to read
+
+    def leave_export(self):
+        """Whether the window may close: not while an export is under way, unless it is to be given up."""
+        if not self.exporting:
+            return True
+        if self.questioning or not self.asked(f"Stop exporting {self.exporting['label']}?", "It is not finished. Closing now leaves it out.",
+                                              "Stop and Close", "Keep Exporting", sure=False):
+            return False
+        if self.exporting:
+            self.exporting["stop"].set()
+            self.exporting["thread"].join(5)
+        return True
 
     def closeEvent(self, e):
-        if self.confirm_discard():
+        if self.confirm_discard() and self.leave_export():      # an export is stopped only once the window is sure to close
+            self.export_watch.stop()
             self.tick.stop()               # nothing more is sent once the sound is shut
             self.frames.stop()
             self.watch.stop()

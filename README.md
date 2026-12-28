@@ -184,10 +184,10 @@ The status line counts a cell's meetings, and the board view and the cell grid r
 
 Levels are shown in two places, on one scale: a bar from −48 to +6 dB, filled to the level now, with a tick where it has been highest in the last second and a half.
 
-- **Beside each track's fader**, in its header: the coloured bar is the level the track is set to, with a handle to drag (double-click it to put the level back; the decibels show while it moves), and the thin pale line under it is what comes out, after `gain( )`, the fader, mute and solo. The bars start at the same place in every row, so tracks can be compared straight down the column. A bus has one too, after its effects. The shaded end of each bar is above 0 dB.
+- **Beside each track's fader**, in its header: the coloured bar is the level the track is set to, with a handle to drag (double-click it to put the level back; the decibels show while it moves), and the thin pale line under it is what comes out, after `gain( )`, the fader, mute and solo. The bars start at the same place in every row, so tracks can be compared straight down the column. A bus has a fader and a meter too, after its effects, so a whole group can be turned up or down together: drag the handle in the bus's row, or select any track that plays into it and use the slider named after it, beside **Level**. A bus's level is saved in the project under its name; put back to 0 dB it takes up nothing. The shaded end of each bar is above 0 dB.
 - **At the right of the top bar**: the whole song, left over right, as it reaches the limiter. The shaded end of the bar is where the limiter starts to turn the song down, which dulls it and makes it pump; it turns red once the song has reached it. The number beside it is the highest level of late, and it reads `limiting 3.0 dB` while the limiter is working: lower the tracks until it stops.
 
-They are redrawn as often as the screen is, and the sound is measured afresh about a hundred times a second. The meters keep moving after Stop while echoes and reverbs die away. They show peaks, not loudness, so a drum reads higher than a pad that sounds as loud. Export WAV is limited in the same way as playing, but nothing is metered while it is written.
+They are redrawn as often as the screen is, and the sound is measured afresh about a hundred times a second. The meters keep moving after Stop while echoes and reverbs die away. They show peaks, not loudness, so a drum reads higher than a pad that sounds as loud. An exported song is limited in the same way as playing, but nothing is metered while it is written.
 
 ### The menus
 
@@ -195,7 +195,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 
 | Menu | What is in it |
 | --- | --- |
-| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; Export WAV |
+| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Export** the song, a section or each track |
 | **Edit** | Undo and Redo; Line Up Columns |
 | **View** | The cell grid and the signal flow; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
@@ -558,7 +558,7 @@ The song can record its own sound while it plays and play that back, whole or in
 
 **What to know.**
 - A recording holds what sounded, replays included, so a replay recorded again and again piles up on itself.
-- A replay before its recording is complete is silent. While playing, that happens if you start after the recording cell; rendering to a file always starts from the beginning and says if a replay found nothing.
+- A replay before its recording is complete is silent. While playing, that happens if you start after the recording cell; exporting never misses one for that reason, and says if a replay found nothing.
 - Recordings live in the sound server, not in the project file: the file keeps the instructions, and the sound is made again each time the song plays. Up to 64 are kept at once, each a minute at most.
 - Replays of a recording are drawn in a cell as hits, and those of the project's own sounds as their waveforms, and Bake leaves cells that record or replay alone.
 
@@ -570,7 +570,7 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 
 **On a track.** In a track's code, `fx( )` works on the whole track for the whole song. In a cell it works on that track for as long as that cell plays, and in a section's code on every track for that section. When the code that asked for it stops playing, nothing more is fed in, the track passes clean, and what is left in the effect (a reverb's tail, a delay's echoes) rings out.
 
-**On a bus of tracks.** `bus(\drums)` in a track's code sends the whole track into a bus of that name, along with every other track that says the same. `fx(\compress, to: \drums)` then works on them together, as one sound. Each track's own effects come first, then its fader, then the bus's effects.
+**On a bus of tracks.** `bus(\drums)` in a track's code sends the whole track into a bus of that name, along with every other track that says the same. `fx(\compress, to: \drums)` then works on them together, as one sound. Each track's own effects come first, then its fader, then the bus's effects, then the bus's own fader.
 
 **On the whole song.** `fx(\reverb, to: \all)` works on everything, after the tracks and buses.
 
@@ -611,7 +611,7 @@ Effects on one thing run in the order they were first asked for, and each thing 
 
 A bar that runs through several sections is drawn as one. Where its settings change there is a mark and the new values; a setting that sweeps is drawn as a shape along the bar. Click a bar and the code that asks for it is selected. The rows are read-only, and each section is drawn as it first plays, as its cells are.
 
-Below the grid, the line under the title is the path of the selected thing's sound, in order: `hat: highpass → fader → drums bus: compress, ping → song: reverb → out`. For a cell or a section it lists the effects in that section; for a track or the setup, those anywhere in the song. In the code, a ring in the margin marks each line that asks for an effect, in that effect's colour, and fills while the effect is running.
+Below the grid, the line under the title is the path of the selected thing's sound, in order: `hat: highpass → fader → drums bus: compress, ping → fader → song: reverb → out`. For a cell or a section it lists the effects in that section; for a track or the setup, those anywhere in the song. In the code, a ring in the margin marks each line that asks for an effect, in that effect's colour, and fills while the effect is running.
 
 **View > Signal Flow** (Ctrl+Shift+F) draws the whole of it in the arrangement's place: every track, through its effects and its fader, into its bus or the song, then the song's effects, and out. While the song plays, the effects running now are filled and the rest are dotted outlines; at rest, with a cell or section selected, the filled ones are those in that section. A track whose sound has no `out` is joined to the song by a dashed line. Click a track, an effect, a bus or the song to select the code behind it. The choice is remembered.
 
@@ -799,6 +799,16 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 - A baked cell no longer follows the cells it read or the rule it played. Its track's voices still play it, with these same notes.
 - Not baked: fades that start part-way through a cell (those at its start are kept), pitches between semitones, and a form where sections sound together.
 
+### Export
+
+The three exports in the **File** menu write WAV files in the background. Go on working or playing meanwhile: what is written is the project as it was when you asked. The bottom of the window shows how far it has got, with a **Stop** button. Nothing appears until it is complete, and a set of tracks appears all together, so stopping leaves no new files and any earlier ones as they were.
+
+- **Export Song…** (Ctrl+E) writes the whole song as you hear it.
+- **Export Section…** writes the selected section the first time the form plays it, with four seconds after it for what rings on. Effects are as they are at that point in the song, and recordings made earlier in the song are there to replay, but the echoes of the section before are not.
+- **Export Each Track…** writes a file for every track into a folder you choose, to finish in another program. Each is what you hear with that track soloed: its effects, `gain( )`, its fader, its bus and the effects on the whole song. The files all start at bar 1 and are the same length, so put them at the start of the other program's timeline and they line up. They are not limited, and are 32-bit float, so nothing in them clips. Tracks that are muted, or that never play, are left out, and you are told which.
+
+Together the track files add up to the song before its limiter. The exception is a compressor, drive or anything else on a bus or the whole song that answers to how loud it is: it treats one track differently from all of them together. An instrument with chance built into its sound also varies a little from one export to the next. For the cleanest files, take such effects off before exporting.
+
 ### Render to audio
 
 **Cell > Render to Audio** (Ctrl+Shift+A, or right-click a cell) has a cell play as a sound file in place of its code. The code is kept underneath, and **Back to Code** returns to it. It frees the processor from a heavy sound, and keeps a take of chance exactly as it was heard.
@@ -892,6 +902,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/soundfiles.py` | Bringing sound files in from outside |
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
+| `tesserae/exporting.py` | Exports in the background: the song, a section, or a file for each track; `tests/test_export.py` measures them against each other |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
 | `tesserae/recovery.py` | The copy kept of unsaved work; `tests/test_recovery.py` kills the app and gets it back |
 | `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |

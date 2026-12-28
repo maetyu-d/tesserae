@@ -233,7 +233,7 @@ class EffectRows(unittest.TestCase):
         w.show_effects(10.0)
         self.assertEqual(w.editor.fx_marks, {3: ("highpass", True)})       # on for the whole song
         self.assertEqual(w.route_said, "Sound path anywhere in the song: hat: highpass, then fader, then drums bus: compress and ping "
-                                       "and crush, then song: reverb and lowpass, then out")
+                                       "and crush, then fader, then song: reverb and lowpass, then out")
         self.assertIn("drums bus", w.route.text())
         w.select(("cell", by["lead"].id, sec["Dub"].id))
         self.assertEqual(w.route_said, "Sound path in Dub: lead: delay, then fader, then song: reverb, then out")
@@ -291,7 +291,7 @@ class EffectRows(unittest.TestCase):
         boxes, wires, wide, tall = f.plan()
         kinds = [b["kind"] for b in boxes]
         self.assertEqual((kinds.count("track"), kinds.count("fader"), kinds.count("bus"), kinds.count("song"), kinds.count("out")),
-                         (6, 6, 1, 1, 1))
+                         (6, 7, 1, 1, 1))        # a fader for each track, and the bus's
         chips = [(w.grid.fx_label(b["scope"]), b["name"]) for b in boxes if b["kind"] == "fx"]
         self.assertEqual(chips, [("hat", "highpass"), ("bass", "drive"), ("keys", "chorus"), ("lead", "delay"), ("lead", "ring"),
                                  ("the drums bus", "compress"), ("the drums bus", "ping"), ("the drums bus", "crush"),
@@ -331,7 +331,7 @@ class EffectRows(unittest.TestCase):
         by["bass"].instrument = "pluck"                                             # no out: straight to the song, no fader
         w.changed()
         boxes, wires, _, _ = f.plan()
-        self.assertEqual([b["kind"] for b in boxes].count("fader"), 5)
+        self.assertEqual([b["kind"] for b in boxes].count("fader"), 6)
         self.assertEqual(sum(1 for *_, direct in wires if direct), 1)
         w.grab()
         w.show_flow.setChecked(False)
