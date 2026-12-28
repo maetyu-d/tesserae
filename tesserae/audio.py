@@ -447,6 +447,23 @@ def render(project, score, library, path, rate=48000):
 
 # -- live ----------------------------------------------------------------------
 
+# Waits for its input to close, which happens when the program that started it ends in any way at all, and then stops the
+# process it was told of, if that is still the scsynth on that port and not another program that has since been given its number.
+WATCH = """trap '' INT TERM HUP
+read -r _
+ps -ww -p "$1" -o command= | grep -qF -e "-u $2 -B 127.0.0.1" && kill -9 "$1"
+"""
+
+
+def watch(pid, port):
+    """Start the small process that stops a server if this program is killed or crashes, and so cannot do it itself."""
+    try:
+        return subprocess.Popen(["/bin/sh", "-c", WATCH, "tesserae-watch", str(pid), str(port)], stdin=subprocess.PIPE, cwd="/",
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return None             # the server works without it
+
+
 class Server:
     def __init__(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -458,6 +475,7 @@ class Server:
         self.process = subprocess.Popen(
             [binary, "-u", str(self.port), "-B", "127.0.0.1", "-i", "0", "-D", "0", "-R", "0",
              "-m", "131072", "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.watcher = watch(self.process.pid, self.port)
         atexit.register(self.close)
         self.loaded = {}       # SynthDef name -> the file it was loaded from
         self.held = {}         # a rendered cell's file -> [its buffer, whether it is read in]
@@ -627,6 +645,11 @@ class Server:
             self.send(message("/g_freeAll", 0))
             self.process.kill()
             self.process.wait(2.0)
+        if getattr(self, "watcher", None):          # nothing is left for it to do
+            self.watcher.kill()
+            self.watcher.wait(2.0)
+            self.watcher.stdin.close()
+            self.watcher = None
         self.sock.close()
 
 

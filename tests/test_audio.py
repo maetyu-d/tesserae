@@ -1,13 +1,17 @@
 """Renders short projects with scsynth and measures what comes out."""
 import math
+import signal
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import wave
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 from tesserae import audio, instruments  # noqa: E402
 from tesserae.model import Project  # noqa: E402
 from tesserae.score import Score  # noqa: E402
@@ -50,6 +54,59 @@ def loudness(p, seconds):
 
 def db(a, b):
     return 20 * math.log10(max(a, 1e-9) / b)
+
+
+def running(pid):
+    """Whether a process is running, and not only waiting to be cleared away."""
+    state = subprocess.run(["ps", "-p", str(pid), "-o", "state="], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def ends(pid, seconds=5):
+    end = time.monotonic() + seconds
+    while running(pid) and time.monotonic() < end:
+        time.sleep(0.05)
+    return not running(pid)
+
+
+class Leaving(unittest.TestCase):
+    """The sound server goes when the program does, however that ends."""
+
+    @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
+    def test_killed(self):
+        code = ("import time\nfrom tesserae import audio\ns = audio.Server()\n"
+                "print(s.process.pid, s.watcher.pid, flush=True)\ntime.sleep(60)")
+        for how in (signal.SIGKILL, signal.SIGTERM):
+            with subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdout=subprocess.PIPE, text=True) as app:
+                server, watcher = map(int, app.stdout.readline().split())
+                self.assertTrue(running(server) and running(watcher))
+                app.send_signal(how)
+                app.wait()
+            self.assertTrue(ends(server), "scsynth was left running")
+            self.assertTrue(ends(watcher), "the watcher was left running")
+
+    @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
+    def test_closed(self):
+        for crashed in (False, True):
+            server = audio.Server()
+            pid, watcher = server.process.pid, server.watcher.pid
+            if crashed:
+                server.process.kill()
+                server.process.wait()
+            server.close()
+            server.close()              # as at exit, after the window has closed it
+            self.assertFalse(running(pid) or running(watcher))
+
+    def test_leaves_other_programs_alone(self):
+        other = subprocess.Popen(["sleep", "30"])       # has the number a server had
+        try:
+            watcher = audio.watch(other.pid, 57110)
+            watcher.stdin.close()
+            watcher.wait(5)
+            self.assertTrue(running(other.pid))
+        finally:
+            other.kill()
+            other.wait()
 
 
 @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
