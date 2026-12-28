@@ -396,5 +396,101 @@ class Course(unittest.TestCase):
             w.deleteLater()
 
 
+class Menus(unittest.TestCase):
+    """The menu bar: one menu for each thing worked on, nothing reachable by right-click alone, no key used twice."""
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from tesserae import ui
+        self.w = ui.Main(None, sound=False)
+        self.w.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.w.tick.stop()
+        self.w.watch.stop()
+        self.w.saved = self.w.project.to_json()
+        self.w.close()
+        self.w.deleteLater()
+
+    def menus(self):
+        self.assertEqual([a.text() for a in self.w.menuBar().actions()], list(self.w.menus))
+        return self.w.menus
+
+    def items(self, menu):
+        return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+
+    def test_titles_keys_and_reach(self):
+        menus = self.menus()
+        self.assertEqual(list(menus), ["File", "Edit", "View", "Go", "Track", "Section", "Cell", "Play", "Help"])
+        keys, texts = {}, set()
+        from PySide6.QtWidgets import QMenu
+        for title, menu in menus.items():
+            self.assertLessEqual(len([a for a in menu.actions() if not a.isSeparator()]), 15, title)
+            for part in [menu, *menu.findChildren(QMenu)]:
+                for a in part.actions():
+                    texts.add(a.text())
+                    if not a.shortcut().isEmpty():
+                        keys.setdefault(a.shortcut().toString(), []).append(f"{title} > {a.text()}")
+        self.assertEqual({k: v for k, v in keys.items() if len(v) > 1}, {})
+        for text in ("Rename Track…", "Remove Track", "Add Track Below…", "Duplicate Section", "Rename Section…",
+                     "Remove Section", "Split Section in Half", "Copy Cell", "Paste Cell", "Clear Cell", "Roll Again",
+                     "Bake the Cell", "Next Lesson", "Language Reference", "Zoom In", "Describe the Selection"):
+            self.assertIn(text, texts)
+
+    def test_what_has_nothing_to_act_on_is_greyed_while_open(self):
+        w, menus = self.w, self.menus()
+        t, s = w.project.tracks[0], w.project.sections[0]
+        cell, track = self.items(menus["Cell"]), self.items(menus["Track"])
+        w.select(("setup",))
+        menus["Cell"].aboutToShow.emit()
+        self.assertEqual([a.isEnabled() for a in cell.values()], [False] * 6)
+        menus["Cell"].aboutToHide.emit()
+        self.assertTrue(all(a.isEnabled() for a in cell.values()))     # so that its keys work whatever was chosen
+        menus["Track"].aboutToShow.emit()
+        self.assertTrue(track["Add Track…"].isEnabled())
+        self.assertFalse(track["Remove Track"].isEnabled())
+        w.select(("cell", t.id, s.id))
+        w.project.set_cell(t, s, "note(0)")
+        menus["Cell"].aboutToShow.emit()
+        self.assertEqual([k for k, a in cell.items() if not a.isEnabled()], ["Paste Cell", "Roll Back to the Take Before"])
+        menus["Cell"].aboutToHide.emit()
+        menus["Track"].aboutToHide.emit()
+        cell["Copy Cell"].trigger()
+        s2 = w.project.add_section()
+        w.changed(structure=True)
+        w.select(("cell", t.id, s2.id))
+        cell["Paste Cell"].trigger()
+        self.assertEqual(w.project.cell(t, s2), "note(0)")
+        cell["Clear Cell"].trigger()
+        self.assertEqual(w.project.cell(t, s2), "")
+        track["Mute"].trigger()
+        menus["Track"].aboutToShow.emit()
+        self.assertTrue(t.mute and track["Mute"].isChecked() and not track["Solo"].isChecked())
+        section = self.items(menus["Section"])
+        section["Duplicate Section"].trigger()
+        self.assertEqual(len(w.project.sections), 3)
+        w.sound_menu.aboutToShow.emit()
+        self.assertEqual(w.sound_menu.actions()[-1].text(), "Import SynthDefs…")
+
+    def test_recent_projects(self):
+        import tempfile
+        w = self.w
+        w.settings.setValue("recent", [])
+        path = Path(tempfile.mkdtemp()) / "mine.tesserae"
+        w.path = str(path)
+        w.save()
+        w.open(Path(__file__).resolve().parent.parent / "examples" / "01-start.tesserae", example=True, ask=False)
+        w.fill_recent()
+        self.assertEqual([a.text() for a in w.recent_menu.actions() if not a.isSeparator()], ["mine.tesserae", "Clear This List"])
+        w.recent_menu.actions()[0].trigger()
+        self.assertEqual(Path(w.path).name, "mine.tesserae")
+        path.unlink()                       # one that has gone is not offered
+        w.fill_recent()
+        self.assertEqual([a.text() for a in w.recent_menu.actions()], ["None yet"])
+
+
 if __name__ == "__main__":
     unittest.main()

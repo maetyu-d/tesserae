@@ -10,12 +10,17 @@ class SynthDefError(Exception):
 
 
 def read(path):
+    """The name and controls of a compiled SynthDef in a file: see parse."""
+    return parse(Path(path).read_bytes())
+
+
+def parse(data):
     """Return (name, {control: (default, fixed)}).
 
     `fixed` is true for initial-rate controls, which cannot change after the
     note starts.
     """
-    data = memoryview(Path(path).read_bytes())
+    data = memoryview(data)
     pos = 0
 
     def take(n):

@@ -111,8 +111,9 @@ class TempoMap:
 class Score:
     def __init__(self, project, library, effects=None):
         self.project, self.library = project, library
-        self.effects = instruments.effects() if effects is None else effects
-        self.fx_params = {n: instruments.effect_params(e) for n, e in self.effects.items()}
+        self.gone = {}             # effects that were in use here and have been taken out, until they are closed
+        self.effects = {}
+        self.set_effects(instruments.effects() if effects is None else effects)
         self.routed = {}           # track id -> (key, the bus its code sends it to)
         self.plan = None           # (stamp, the effects in use over the song)
         self.cache = {}
@@ -123,6 +124,20 @@ class Score:
         self.tempo = None          # (key, TempoMap)
         self.asked = {}            # section id -> (key, the tempo its code asks for)
         self.made = {}             # track id -> (key, its voices)
+
+    def set_effects(self, effects):
+        self.gone.update(self.effects)
+        self.effects = effects
+        self.fx_params = {n: instruments.effect_params(e) for n, e in effects.items()}
+
+    def set_library(self, effects):
+        """The instruments or effects to hand have changed: nothing worked out from the old ones is kept."""
+        self.set_effects(effects)
+        self.cache.clear()
+        self.routed.clear()
+        self.made.clear()
+        self.asked.clear()
+        self.plan = self.form = self.tempo = None
 
     # -- the form ------------------------------------------------------------------
     def section_names(self):

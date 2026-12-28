@@ -378,7 +378,7 @@ class Server:
             [binary, "-u", str(self.port), "-B", "127.0.0.1", "-i", "0", "-D", "0", "-R", "0",
              "-m", "131072", *plugin_args(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         atexit.register(self.close)
-        self.loaded = set()
+        self.loaded = {}       # SynthDef name -> the file it was loaded from
         self.failures = []     # /fail replies, newest last
         deadline = time.monotonic() + 15
         while True:
@@ -432,14 +432,34 @@ class Server:
             self.sock.settimeout(0.05)
 
     def load(self, path, name):
-        if name in self.loaded:
+        if self.loaded.get(name) == str(path):
             return
         # Large definitions do not fit a UDP packet, so the server reads those itself.
         data = Path(path).read_bytes()
         self.send(message("/d_recv", data) if len(data) < 8000 else message("/d_load", str(path)))
         if self.wait("/done", 3.0) is None:
             raise AudioError(f"scsynth did not load {name}")
-        self.loaded.add(name)
+        self.loaded[name] = str(path)
+
+    def plays(self, inst):
+        """What stops a SynthDef from being played here, or "": tried in a paused group, so nothing is heard."""
+        if self.loaded.get(inst.name) != str(inst.path):
+            self.send(message("/d_free", inst.name))      # or an earlier one of the name would answer for it
+        try:
+            self.load(inst.path, inst.name)
+        except AudioError as e:
+            return str(e)
+        self.drain()
+        had, group = len(self.failures), 999
+        self.send(message("/g_new", group, 1, 0))
+        self.send(message("/n_run", group, 0))
+        self.send(message("/s_new", inst.name, 998, 0, group))
+        self.send(message("/sync", 998))
+        self.wait("/synced", 1.0)
+        said = self.failures[had:]
+        del self.failures[had:]
+        self.send(message("/n_free", group))
+        return said[0] if said else ""
 
     def alive(self):
         return self.process.poll() is None
@@ -507,7 +527,7 @@ class Player:
                     wanted.setdefault((scope, name), []).append((effect, max(a, b), a, z, values))
         for key in [k for k in self.fx if k not in wanted]:     # its code has stopped playing, or was edited away
             node, _ = self.fx.pop(key)
-            off, free = mix.closing(self.score.effects[key[1]], node)
+            off, free = mix.closing(self.score.effects.get(key[1]) or self.score.gone[key[1]], node)
             self.server.send(bundle(when, off))
             if free:
                 self.server.send(bundle(when + FX_TAIL, free))

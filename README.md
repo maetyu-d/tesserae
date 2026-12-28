@@ -22,7 +22,7 @@ python3 -m tesserae examples/01-start.tesserae --render song.wav
 
 ## A course in twenty-one examples
 
-The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **File > Examples**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
+The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
 A lesson opens on its setup, which begins with what the lesson shows, what is **new here**, something to **try**, and which lesson is **next**. Every other piece of code in it is commented where it does something for the first time. Nothing you change is saved over an example.
 
@@ -180,6 +180,24 @@ The status line counts a cell's meetings, and the board view and the cell grid r
 
 `examples/13-collisions.tesserae` is built on this: four playheads cross a silent board and a note sounds only where two collide, a kick's two playheads strike in the middle and bounce apart, and the hat and bass use `chance:`, `take(visit)`, `wander` and `shuffle`.
 
+### The menus
+
+Each menu is named for what it works on, and the Track, Section and Cell menus hold everything that right-clicking one offers, so all of it can be reached from the keyboard. Items with nothing to act on are greyed out. On a Mac, Ctrl is ⌘, and **Help** searches every menu.
+
+| Menu | What is in it |
+| --- | --- |
+| **File** | New, Open, **Open Recent**, Save; importing SynthDefs and the list of the project's own; Export WAV |
+| **Edit** | Undo and Redo; Line Up Columns |
+| **View** | The cell grid and the signal flow; what arrangement cells show; zoom and fit; text size and accessibility |
+| **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
+| **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells |
+| **Section** | Add, duplicate, split, rename, remove; bake the form |
+| **Cell** | Copy, paste, clear; roll its chance again or back; bake it |
+| **Play** | Play and stop, loop the section; a new performance on every play, or keep this one |
+| **Help** | The language reference; the next lesson and the whole course |
+
+In the arrangement, the usual copy and paste keys copy and paste the selected cell; **Cell > Copy Cell** (Ctrl+Shift+C) and **Paste Cell** (Ctrl+Shift+V) do the same from anywhere, including while typing in the code.
+
 ### The View menu
 
 - **Arrangement Cells Show** chooses what each cell of the arrangement shows: its board with its notes underneath, its code on a dark panel with its notes underneath (the default), its notes with a caption (the cell's first line, if it is a `//` comment), or its notes alone. The choice is remembered.
@@ -188,7 +206,7 @@ The status line counts a cell's meetings, and the board view and the cell grid r
   - **A board grows from its edge.** Move the cursor one past the last column or row and type: the board gains that column or row.
   - **Dragging.** Drag a tile onto another and the two change places, which moves a note in both time and pitch at once. Drag the small triangle where a playhead sets out to move its start.
   - **A rule is edited the same way.** Where an empty cell shows its track's rule, these edits rewrite the rule in the track's code, so every empty cell on the track changes with it; the status bar says so. Each edit is one undo step.
-- **Language Reference** opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
+- **Help > Language Reference** (Ctrl+/) opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
 - **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
 
 With **Loop section** on, everything outside the looped section is dimmed. The playhead carries a flag with its bar and beat.
@@ -347,7 +365,7 @@ Each `chain` in the code remembers its own place, so the same chain written twic
 
 `examples/15-clouds.tesserae` uses these in a key: a rain of notes whose density the form sets for each playing, a melody that is a walk with a drawn rhythm, and a hat whose strokes are counted by `poisson`.
 
-**Roll again.** Chance is only useful if you can try it again. With a cell selected, **R** (Grid > Roll the Cell Again, Ctrl+R) gives that one cell the next take of its chance, and **Shift+R** goes back to the take before. The cell shows which take it is on, every take can be had again, and nothing else in the song changes. When one is right, **Bake the Cell** writes it out as plain notes. A cell that leaves nothing to chance says so and stays as it is. `take( )` in the code still works and combines with it.
+**Roll again.** Chance is only useful if you can try it again. With a cell selected, **R** (Cell > Roll Again, Ctrl+R) gives that one cell the next take of its chance, and **Shift+R** goes back to the take before. The cell shows which take it is on, every take can be had again, and nothing else in the song changes. When one is right, **Bake the Cell** writes it out as plain notes. A cell that leaves nothing to chance says so and stays as it is. `take( )` in the code still works and combines with it.
 
 Chance repeats exactly, and each cell keeps its own draws when tracks or sections are added or moved. Change the project's seed for another take. The glyphs also work inside `{ }`, as in `if(n == 8, { @ })`.
 
@@ -365,7 +383,7 @@ The note begins somewhere in the first four beats and ends somewhere between the
 
 **Dealing.** `choose( )` may give the same thing twice running. `deal([0, 2, 4, 7])` gives every one once, in an order left to chance, before any comes again, and never the same one twice in a row. Each `deal` in the code keeps its own pack. It deals sections in the form too: `play(deal([\Verse, \Chorus, \Bridge]))`.
 
-**A new performance on every play.** A song is the same each time it plays, until its chance seed changes. **Transport > A New Performance on Every Play** (or **New each play**, beside the seed) draws the seed afresh whenever Play is pressed, so that no two performances are the same; the seed of the one playing shows beside it. **Transport > Keep This Performance** turns it off again and keeps the performance you just heard. While it is on the seed is not saved with the project, so playing does not count as a change, and `--render` writes a different performance each time.
+**A new performance on every play.** A song is the same each time it plays, until its chance seed changes. **Play > A New Performance on Every Play** (or **New each play**, beside the seed) draws the seed afresh whenever Play is pressed, so that no two performances are the same; the seed of the one playing shows beside it. **Play > Keep This Performance** turns it off again and keeps the performance you just heard. While it is on the seed is not saved with the project, so playing does not count as a change, and `--render` writes a different performance each time.
 
 **Proportions.** In the form, `proportion([3, 2, 4], [\A, \B, \C])` sets the whole by one series of numbers, as in Cage's early pieces: nine units, each nine bars long, three of them A, two B and four C. `bars:` gives the units another length, and one section may be given for them all. Each unit is passed its number as `unit`, from 0. The same series can phrase the bars inside each unit: `group(bar, [3, 2, 4])` is which group a count falls in (0 0 0 1 1 2 2 2 2 and round again) and `within(bar, [3, 2, 4])` how far into it (0 1 2 0 1 0 1 2 3). Both count anything, so `within(beat * 2, [3, 3, 2]) == 0` is the first of each group in a rhythm of 3 + 3 + 2.
 
@@ -578,7 +596,7 @@ Below the grid, the line under the title is the path of the selected thing's sou
 
 **View > Signal Flow** (Ctrl+Shift+F) draws the whole of it in the arrangement's place: every track, through its effects and its fader, into its bus or the song, then the song's effects, and out. While the song plays, the effects running now are filled and the rest are dotted outlines; at rest, with a cell or section selected, the filled ones are those in that section. A track whose sound has no `out` is joined to the song by a dashed line. Click a track, an effect, a bus or the song to select the code behind it. The choice is remembered.
 
-**Your own.** Any compiled SynthDef in the `effects` folder that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. `effects/compile.scd` builds the ones above and shows the pattern.
+**Your own.** Any SynthDef you import (see Your own SynthDefs) that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. `effects/compile.scd` builds the ones above and shows the pattern.
 
 **What to know.** An instrument with no `out` control plays straight to the song and passes through no track or bus effects, only those on the whole song. Four of the instruments that ship are like this: `pluck`, `pulseRisset`, `sawSynth` and `waveguideFlute`. Bake leaves a cell that asks for an effect alone, since plain notes would lose it.
 
@@ -729,7 +747,7 @@ note(root + lift, step: 1/2)
 - A voice is the same code, cells and sound as its track, with those values passed in just as the form passes them. Where both pass the same name, the voice's value wins, and it can build on the form's: `voice(\high, lift: lift + 2)`. The values take hold from the `voice` line on, so put it above the lines that use them. Chance falls the same way in a voice as in its track, so the voices stay together unless a value sets them apart.
 - Voices sound on their track's channel, so its level, mute, solo and fades cover them.
 - Each voice has a row of its own under its track, marked `↳ high`, showing its notes in each section and outlining any mistake only it makes. The row is read-only: a voice has no code of its own, so clicking it selects the track's code or cell, and the arrow keys step over it. The rows appear and go as `voice` lines are edited.
-- The `▾` at the top right of the track's header (or `V`, or Grid > Fold or Unfold the Track's Voices, Ctrl+Alt+V) folds the voices away: their notes are then drawn inside the track's cells and the header lists them after the instrument. Folding is a view choice and is not saved.
+- The `▾` at the top right of the track's header (or `V`, or Track > Fold or Unfold Its Voices, Ctrl+Alt+V) folds the voices away: their notes are then drawn inside the track's cells and the header lists them after the instrument. Folding is a view choice and is not saved.
 - A voice has a name of its own: `from(\high)` reads it, and the form's `only: \high` and `mute: \high` pick it out. Naming the track in `only:` or `mute:` covers its voices too.
 - `voice` belongs in a track's code, above any rule. A track can have eight.
 
@@ -752,10 +770,10 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 
 | | |
 |---|---|
-| Grid > Roll the Cell Again (Ctrl+R, or R in the arrangement) | The selected cell plays the next take of its chance; Roll Back (Ctrl+Shift+R, or Shift+R) returns to the one before. One undo step each. |
-| Grid > Bake the Cell (Ctrl+B) | The selected cell becomes the notes it plays, as one `play(phrase( ... ))` with each note's beat, pitch and settings. Works on any cell: one that plays its track's rule, one that reads other cells, or one whose chance you want to keep as it fell. Also in a cell's right-click menu. |
-| Grid > Bake the Track's Generated Cells (Ctrl+Shift+B) | Every cell on the selected track that plays the rule, reads other cells or crosses onto other tracks' boards. Cells written by hand are left alone. |
-| Grid > Bake the Form (Ctrl+Alt+B) | The form becomes the sections it played, in a row, with the values each was passed: loops, chance and `count` are played out. |
+| Cell > Roll Again (Ctrl+R, or R in the arrangement) | The selected cell plays the next take of its chance; Roll Back (Ctrl+Shift+R, or Shift+R) returns to the one before. One undo step each. |
+| Cell > Bake the Cell (Ctrl+B) | The selected cell becomes the notes it plays, as one `play(phrase( ... ))` with each note's beat, pitch and settings. Works on any cell: one that plays its track's rule, one that reads other cells, or one whose chance you want to keep as it fell. Also in a cell's right-click menu. |
+| Track > Bake the Track's Generated Cells (Ctrl+Shift+B) | Every cell on the selected track that plays the rule, reads other cells or crosses onto other tracks' boards. Cells written by hand are left alone. |
+| Section > Bake the Form (Ctrl+Alt+B) | The form becomes the sections it played, in a row, with the values each was passed: loops, chance and `count` are played out. |
 
 - Baking is checked: the plain version has to play exactly what was playing, or nothing is changed and the status bar says why. One undo brings the code back.
 - A cell is baked as the section's first playing, which is what the arrangement draws. If it played differently on later visits or with other passed values, it no longer does.
@@ -768,7 +786,22 @@ The top-left corner, each section header and each track header hold code too. It
 
 ## Instruments
 
-`instruments/` holds 115 compiled SynthDefs copied from boustro: its tone, the acid bank, the SH-101 voices and SCLOrkSynths (GPL v3; licences are beside the files). **Grid → Import SynthDef…** copies a version 2 `.scsyndef` into `instruments/imported/`.
+`instruments/` holds 115 compiled SynthDefs copied from boustro: its tone, the acid bank, the SH-101 voices and SCLOrkSynths (GPL v3; licences are beside the files).
+
+### Your own SynthDefs
+
+Drop a file on the window, or choose **File > Import SynthDefs…** (Ctrl+Shift+I); it is also at the foot of every list of instruments, where what you import is used straight away. Dropped on a track, it becomes that track's sound.
+
+- **Compiled SynthDefs**, `.scsyndef` (version 2, as SuperCollider writes them).
+- **SuperCollider code**, `.scd`. Every `SynthDef( )` in the file is compiled by the `sclang` that comes with SuperCollider; the rest of the file is not run. A SynthDef that uses variables from elsewhere in the file will not compile on its own. It is still code that runs on your computer, so import only what you trust.
+- **A folder** of either. If it holds compiled ones, those are used and the code is left.
+- **Another project**, from the dialog: its own SynthDefs are copied in.
+
+They are kept **inside the project file**, so a song can be moved or sent to someone and still plays. Importing one again replaces it, in the sound as well, so you can go back and forth with SuperCollider. A project's own SynthDef takes the place of one of the same name that tesserae has, in that project only. **File > This Project's SynthDefs** lists them and removes any not in use. Importing and removing can be undone.
+
+A SynthDef with controls named both `in` and `out` is an effect, for `fx(\name)`; any other is an instrument. tesserae uses only the plug-ins that come with SuperCollider, and says so if a SynthDef needs more.
+
+### How a SynthDef is played
 
 tesserae reads the controls from the file. A `freq` control makes the instrument pitched, a `gate` control is closed when the note's hold ends, and an `out` control lets the track's level, mute and solo apply. A SynthDef without `gate` must free itself.
 

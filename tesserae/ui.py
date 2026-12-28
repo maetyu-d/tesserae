@@ -1,5 +1,6 @@
 """The window: a grid of code cells above an editor for whatever is selected."""
 
+import base64
 import bisect
 import functools
 import json
@@ -7,7 +8,6 @@ import os
 import random
 import tempfile
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, instruments, lang
+from . import audio, bake, importing, instruments, lang
 from .model import Project
 from .score import FORM_BARS, Score
 
@@ -195,6 +195,9 @@ Under the title, the path says what the selection's sound passes through, in ord
 View &gt; Signal Flow draws all of it in the arrangement's place: each track through its effects and fader, into its bus or the
 song, and out. Effects are lit while they run; click anything to go to its code.
 There are: bandpass, chorus, compress, crush, delay, drive, hall, highpass, lowpass, pan, phaser, ping, reverb, ring, shift, tremolo, width.</p>
+<p><b>Your own SynthDefs:</b> drop a <code>.scsyndef</code> or <code>.scd</code> file, or a folder of them, on the window, or use File &gt; Import
+SynthDefs. Dropped on a track, it becomes that track's sound. One that reads <code>in</code> and writes <code>out</code> is an effect, for
+<code>fx( )</code>. They are kept inside the project.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
 <code>beatsPerBar</code> then count in that metre.</p>
@@ -234,7 +237,7 @@ There, click a tile and the keys work inside the board: arrows move, typing writ
 Esc leaves (F2 goes back in). One past the last column or row is a new one. Drag a tile to another to change their
 places, and drag the small mark where a playhead sets out to move its start. A track's rule, shown in its empty
 cells, is edited the same way.</p>
-<p>Grid &gt; Bake writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
+<p>Bake, in the Cell, Track and Section menus, writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
 <p><code>tempo(90)</code> · <code>tempo(140, beats: 16)</code> glides there. In the form or a section's code it is
 the song's tempo, and stays until the next change.</p>
@@ -479,6 +482,12 @@ class Numbers(QWidget):
             block = block.next()
 
 
+def synthdef_files(data):
+    """The SynthDef files and folders among what is being dragged."""
+    paths = [Path(u.toLocalFile()) for u in data.urls() if u.isLocalFile()] if data.hasUrls() else []
+    return [p for p in paths if p.is_dir() or p.suffix.lower() in (".scsyndef", ".scd")]
+
+
 class CodeEdit(QPlainTextEdit):
     def __init__(self):
         super().__init__()
@@ -490,6 +499,9 @@ class CodeEdit(QPlainTextEdit):
         self.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.highlighter = Highlighter(self.document())
         self.rescale()
+
+    def canInsertFromMimeData(self, data):
+        return not synthdef_files(data) and super().canInsertFromMimeData(data)      # files go to the window, not into the code
 
     def rescale(self, wide_cursor=False):
         """Follow the interface's size and theme."""
@@ -2149,6 +2161,10 @@ class Grid(QWidget):
                            min(m.cells.cur[1], max(h - 1, 0)) if inside else 0, say=True)
         elif k == Qt.Key_Space:
             m.toggle_play()
+        elif e.matches(QKeySequence.Copy) and m.selection[0] == "cell":
+            m.copy_cell(m.sel_track(), m.sel_section())
+        elif e.matches(QKeySequence.Paste) and m.selection[0] == "cell":
+            m.paste_cell(m.sel_track(), m.sel_section())
         elif k == Qt.Key_R:
             m.roll(-1 if e.modifiers() & Qt.ShiftModifier else 1)
         elif k == Qt.Key_M:
@@ -2255,27 +2271,13 @@ class Grid(QWidget):
 
     def menu(self, kind, track, section, extra, where):
         m, menu = self.main, QMenu(self)
-        if kind in ("section", "edge", "cell"):
-            if kind != "cell":
-                bar = int(round(extra))
-                a = menu.addAction(f"Split at bar line {bar}" if 0 < bar < section.bars else "Split (point at a bar line)")
-                a.setEnabled(0 < bar < section.bars)
-                a.triggered.connect(lambda: m.split_section(section, bar))
-            menu.addAction("Split in half").setEnabled(section.bars >= 2)
-            menu.actions()[-1].triggered.connect(lambda: m.split_section(section, section.bars // 2))
-            menu.addAction("Add section after").triggered.connect(lambda: m.add_section(section))
-            menu.addAction("Duplicate section").triggered.connect(lambda: m.duplicate_section(section))
-            menu.addAction("Rename section…").triggered.connect(lambda: m.rename(section, "Section name"))
-            a = menu.addAction("Remove section")
-            a.setEnabled(len(m.project.sections) > 1)
-            a.triggered.connect(lambda: m.remove_section(section))
         if kind == "cell":
-            menu.addSeparator()
             menu.addAction("Copy cell").triggered.connect(lambda: m.copy_cell(track, section))
             a = menu.addAction("Paste cell")
             a.setEnabled(m.clipboard is not None)
             a.triggered.connect(lambda: m.paste_cell(track, section))
             menu.addAction("Clear cell").triggered.connect(lambda: m.set_cell_code(track, section, ""))
+            menu.addSeparator()
             menu.addAction("Roll again").triggered.connect(lambda: m.roll(1, track, section))
             a = menu.addAction("Roll back")
             a.setEnabled(m.project.take(track, section) > 0)
@@ -2285,10 +2287,25 @@ class Grid(QWidget):
         if kind in ("track", "mute", "solo", "cell"):
             sub = menu.addMenu("Instrument")
             m.fill_instrument_menu(sub, lambda name: m.set_instrument(track, name))
+            menu.addAction("Rename track…").triggered.connect(lambda: m.rename(track, "Track name"))
             menu.addAction("Add track below…").triggered.connect(
                 lambda: m.pick_instrument(lambda name: m.add_track(name, track), where))
-            menu.addAction("Rename track…").triggered.connect(lambda: m.rename(track, "Track name"))
             menu.addAction("Remove track").triggered.connect(lambda: m.remove_track(track))
+            menu.addSeparator()
+        if kind in ("section", "edge", "cell"):
+            menu.addAction("Add section after").triggered.connect(lambda: m.add_section(section))
+            menu.addAction("Duplicate section").triggered.connect(lambda: m.duplicate_section(section))
+            if kind != "cell":
+                bar = int(round(extra))
+                a = menu.addAction(f"Split at bar line {bar}" if 0 < bar < section.bars else "Split (point at a bar line)")
+                a.setEnabled(0 < bar < section.bars)
+                a.triggered.connect(lambda: m.split_section(section, bar))
+            menu.addAction("Split in half").setEnabled(section.bars >= 2)
+            menu.actions()[-1].triggered.connect(lambda: m.split_section(section, section.bars // 2))
+            menu.addAction("Rename section…").triggered.connect(lambda: m.rename(section, "Section name"))
+            a = menu.addAction("Remove section")
+            a.setEnabled(len(m.project.sections) > 1)
+            a.triggered.connect(lambda: m.remove_section(section))
         if not menu.isEmpty():
             menu.exec(where)
 
@@ -2861,7 +2878,9 @@ class Access(QDialog):
 class Main(QMainWindow):
     def __init__(self, path=None, sound=True):
         super().__init__()
-        self.library = instruments.scan()
+        self.shipped = instruments.scan()       # what tesserae has itself; a project's own SynthDefs are added to it
+        self.library = dict(self.shipped)
+        self.own = {}                           # the project's own SynthDefs, as last put in the library
         self.project = Project.blank()
         self.score = Score(self.project, self.library)
         self.server = self.player = None
@@ -2903,6 +2922,7 @@ class Main(QMainWindow):
         self.typing = False       # a run of typing is one undo step
 
         self.build()
+        self.setAcceptDrops(True)               # SynthDef files, anywhere in the window
         self.ring = FocusRing(self)
         self.restyle()
         self.resize(1280, 800)
@@ -3137,71 +3157,74 @@ class Main(QMainWindow):
             menu.addAction(a)
             return a
         mb = self.menuBar()
-        m = mb.addMenu("File")
+        self.menus = {}          # the menus of the bar, by title, in order
+        def toggle(menu, text, slot, key=None, on=False):
+            a = act(menu, text, slot, key)
+            a.setCheckable(True)
+            a.setChecked(on)
+            return a
+
+        def live(menu, able=(), ticked=()):
+            """While a menu is open, grey out what has nothing to act on and tick what is on. Everything is enabled
+            again as it shuts, so that the shortcuts go on working whatever was chosen when it was last open."""
+            def show():
+                for a, test in able:
+                    a.setEnabled(bool(test()))
+                for a, test in ticked:
+                    a.setChecked(bool(test()))
+            menu.aboutToShow.connect(show)
+            menu.aboutToHide.connect(lambda: [a.setEnabled(True) for a, _ in able])
+
+        t, sec = self.sel_track, self.sel_section
+        cell = lambda: self.selection[0] == "cell" and t() and sec()
+
+        # File: the project as a whole, and what comes into it and goes out of it
+        m = self.menus["File"] = mb.addMenu("File")
         act(m, "New", self.new, QKeySequence.New)
         act(m, "Open…", self.open_dialog, QKeySequence.Open)
-        ex = self.examples_menu = m.addMenu("Examples")      # a course: numbered lessons under the part each belongs to
-        ex.setToolTipsVisible(True)
-        self.lessons, self.lesson = [], None        # the lessons' files in order; which of them is open, if one is
-        try:
-            course = json.loads((EXAMPLES / "course.json").read_text())
-        except (OSError, ValueError):
-            course = []
-        for part in course:
-            ex.addSeparator()
-            ex.addAction(part["part"]).setEnabled(False)        # a heading; a menu's own section titles are not drawn on a Mac
-            for lesson in part["lessons"]:
-                p = EXAMPLES / (lesson["file"] + ".tesserae")
-                if p.exists():
-                    a = act(ex, f"{len(self.lessons) + 1}   {lesson['title']}", lambda i=len(self.lessons): self.open_lesson(i))
-                    a.setToolTip(lesson.get("about", ""))
-                    a.setStatusTip(lesson.get("about", ""))
-                    self.lessons.append(p)
-        ex.addSeparator()
-        for p in sorted(EXAMPLES.glob("*.tesserae")):           # any the course does not list
-            if p not in self.lessons:
-                act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
-        act(ex, "Next Lesson", self.next_lesson, "Ctrl+Shift+E")
+        self.recent_menu = m.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self.fill_recent)
         m.addSeparator()
         act(m, "Save", self.save, QKeySequence.Save)
         act(m, "Save As…", self.save_as, QKeySequence.SaveAs)
+        m.addSeparator()
+        act(m, "Import SynthDefs…", self.import_synthdefs, "Ctrl+Shift+I")
+        act(m, "Import a Folder of SynthDefs…", lambda: self.import_synthdefs(folder=True))
+        self.own_menu = m.addMenu("This Project's SynthDefs")
+        self.own_menu.aboutToShow.connect(self.fill_own_menu)
+        m.addSeparator()
         act(m, "Export WAV…", self.export, "Ctrl+E")
-        m = mb.addMenu("Edit")
+
+        m = self.menus["Edit"] = mb.addMenu("Edit")
         act(m, "Undo", self.undo, "Ctrl+Z")
         act(m, "Redo", self.redo, "Ctrl+Shift+Z")
         m.addSeparator()
         act(m, "Line Up Columns", self.tidy, "Ctrl+Shift+L")
-        m = mb.addMenu("View")
-        self.show_cells = act(m, "Cell Grid", lambda: self.load_editor(), "Ctrl+G")
-        self.show_cells.setCheckable(True)
-        self.show_cells.setChecked(True)
-        self.show_help = act(m, "Language Reference", self.reference_toggled, "Ctrl+/")
-        self.show_help.setCheckable(True)
-        self.show_help.setChecked(self.settings.value("reference", False, type=bool))
-        self.show_flow = act(m, "Signal Flow", self.flow_toggled, "Ctrl+Shift+F")
-        self.show_flow.setCheckable(True)
-        self.show_flow.setChecked(self.settings.value("flow", False, type=bool))
+
+        # View: what is on screen, and how large
+        m = self.menus["View"] = mb.addMenu("View")
+        self.show_cells = toggle(m, "Cell Grid", lambda: self.load_editor(), "Ctrl+G", True)
+        self.show_flow = toggle(m, "Signal Flow", self.flow_toggled, "Ctrl+Shift+F", self.settings.value("flow", False, type=bool))
         m.addSeparator()
         sub = m.addMenu("Arrangement Cells Show")
         group = QActionGroup(self)
         for key, text in (("board", "Board and Notes"), ("over", "Code and Notes"), ("caption", "Notes and a Caption"),
                           ("notes", "Notes Only")):
-            a = act(sub, text, lambda key=key: self.set_cell_text(key))
-            a.setCheckable(True)
-            a.setChecked(key == self.cell_text)
+            a = toggle(sub, text, lambda key=key: self.set_cell_text(key), on=key == self.cell_text)
             group.addAction(a)
+        m.addSeparator()
+        act(m, "Zoom In", lambda: self.zoom(1.25), "Ctrl+=")
+        act(m, "Zoom Out", lambda: self.zoom(0.8), "Ctrl+-")
         act(m, "Fit the Arrangement", lambda: self.fit(True))
         m.addSeparator()
-        act(m, "Accessibility…", self.open_access, "Ctrl+Alt+A")
-        self.reader_action = act(m, "Screen Reader Support", lambda: self.set_access("reader", not self.acc["reader"]), "Ctrl+Alt+R")
-        self.reader_action.setCheckable(True)
-        self.reader_action.setChecked(self.acc["reader"])
         act(m, "Larger Text", lambda: self.step_scale(1), "Ctrl+Alt+=")
         act(m, "Smaller Text", lambda: self.step_scale(-1), "Ctrl+Alt+-")
-        act(m, "Describe the Selection", lambda: self.announce(self.describe(), force=True), "Ctrl+I")
-        self.reference_toggled()
-        self.flow_toggled(say=False)
-        m = mb.addMenu("Go")
+        act(m, "Accessibility…", self.open_access, "Ctrl+Alt+A")
+        self.reader_action = toggle(m, "Screen Reader Support", lambda: self.set_access("reader", not self.acc["reader"]),
+                                    "Ctrl+Alt+R", self.acc["reader"])
+
+        # Go: moving the selection and the keyboard
+        m = self.menus["Go"] = mb.addMenu("Go")
         act(m, "Setup", lambda: self.go("setup"), "Ctrl+1")
         act(m, "Form", lambda: self.go("form"), "Ctrl+2")
         act(m, "This Track's Code", lambda: self.go("track"), "Ctrl+3")
@@ -3214,32 +3237,91 @@ class Main(QMainWindow):
         m.addSeparator()
         act(m, "Next Pane", lambda: self.pane(1), "F6")
         act(m, "Previous Pane", lambda: self.pane(-1), "Shift+F6")
-        m = mb.addMenu("Grid")
+        m.addSeparator()
+        act(m, "Describe the Selection", lambda: self.announce(self.describe(), force=True), "Ctrl+I")
+
+        # Track, Section, Cell: the three things the grid is made of, each with everything that can be done to it
+        m = self.menus["Track"] = mb.addMenu("Track")
         act(m, "Add Track…", lambda: self.pick_instrument(lambda n: self.add_track(n)), "Ctrl+T")
+        below = act(m, "Add Track Below…", lambda: t() and self.pick_instrument(lambda n, at=t(): self.add_track(n, at)))
+        m.addSeparator()
+        self.sound_menu = m.addMenu("Instrument")
+        self.sound_menu.aboutToShow.connect(lambda: (self.sound_menu.clear(), self.fill_instrument_menu(
+            self.sound_menu, lambda name: self.set_instrument(t(), name))))
+        rename = act(m, "Rename Track…", lambda: t() and self.rename(t(), "Track name"))
+        remove = act(m, "Remove Track", lambda: t() and self.remove_track(t()))
+        m.addSeparator()
+        mute = toggle(m, "Mute", lambda: self.toggle_flag("mute"), "Ctrl+Alt+M")
+        solo = toggle(m, "Solo", lambda: self.toggle_flag("solo"), "Ctrl+Alt+S")
+        fold = act(m, "Fold or Unfold Its Voices", lambda: t() and self.grid.fold(t()), "Ctrl+Alt+V")
+        m.addSeparator()
+        bake = act(m, "Bake the Track's Generated Cells", lambda: self.bake("track"), "Ctrl+Shift+B")
+        live(m, [(a, t) for a in (below, self.sound_menu.menuAction(), rename, remove, mute, solo, fold, bake)],
+             [(mute, lambda: t() and t().mute), (solo, lambda: t() and t().solo)])
+
+        m = self.menus["Section"] = mb.addMenu("Section")
         act(m, "Add Section", self.add_section, "Ctrl+Shift+N")
-        act(m, "Split Section in Half", lambda: self.sel_section() and self.split_section(
-            self.sel_section(), self.sel_section().bars // 2), "Ctrl+D")
-        act(m, "Import SynthDef…", self.import_synthdef)
+        again = act(m, "Duplicate Section", lambda: sec() and self.duplicate_section(sec()))
+        split = act(m, "Split Section in Half", lambda: sec() and self.split_section(sec(), sec().bars // 2), "Ctrl+D")
         m.addSeparator()
-        act(m, "Mute or Unmute the Track", lambda: self.toggle_flag("mute"), "Ctrl+Alt+M")
-        act(m, "Solo or Unsolo the Track", lambda: self.toggle_flag("solo"), "Ctrl+Alt+S")
-        act(m, "Fold or Unfold the Track's Voices", lambda: self.sel_track() and self.grid.fold(self.sel_track()), "Ctrl+Alt+V")
+        rename = act(m, "Rename Section…", lambda: sec() and self.rename(sec(), "Section name"))
+        remove = act(m, "Remove Section", lambda: sec() and self.remove_section(sec()))
         m.addSeparator()
-        act(m, "Roll the Cell Again", lambda: self.roll(1), "Ctrl+R")
-        act(m, "Roll Back to the Take Before", lambda: self.roll(-1), "Ctrl+Shift+R")
-        act(m, "Bake the Cell", lambda: self.bake("cell"), "Ctrl+B")
-        act(m, "Bake the Track's Generated Cells", lambda: self.bake("track"), "Ctrl+Shift+B")
         act(m, "Bake the Form", lambda: self.bake("form"), "Ctrl+Alt+B")
+        live(m, [(again, sec), (rename, sec), (split, lambda: sec() and sec().bars >= 2),
+                 (remove, lambda: sec() and len(self.project.sections) > 1)])
+
+        m = self.menus["Cell"] = mb.addMenu("Cell")
+        copy = act(m, "Copy Cell", lambda: cell() and self.copy_cell(t(), sec()), "Ctrl+Shift+C")
+        paste = act(m, "Paste Cell", lambda: cell() and self.paste_cell(t(), sec()), "Ctrl+Shift+V")
+        clear = act(m, "Clear Cell", lambda: cell() and self.set_cell_code(t(), sec(), ""))
         m.addSeparator()
-        act(m, "Zoom In", lambda: self.zoom(1.25), "Ctrl+=")
-        act(m, "Zoom Out", lambda: self.zoom(0.8), "Ctrl+-")
-        m = mb.addMenu("Transport")
+        roll = act(m, "Roll Again", lambda: self.roll(1), "Ctrl+R")
+        back = act(m, "Roll Back to the Take Before", lambda: self.roll(-1), "Ctrl+Shift+R")
+        m.addSeparator()
+        bake = act(m, "Bake the Cell", lambda: self.bake("cell"), "Ctrl+B")
+        live(m, [(copy, cell), (clear, cell), (roll, cell), (bake, cell), (paste, lambda: cell() and self.clipboard is not None),
+                 (back, lambda: cell() and self.project.take(t(), sec()) > 0)])
+
+        # Play: hearing it
+        m = self.menus["Play"] = mb.addMenu("Play")
         act(m, "Play / Stop", self.toggle_play, "Ctrl+Return")
-        act(m, "Loop Section", self.loop_box.toggle, "Ctrl+L")
+        loop = toggle(m, "Loop Section", self.loop_box.toggle, "Ctrl+L")
         m.addSeparator()
-        self.fresh_action = act(m, "A New Performance on Every Play", lambda: self.set_indeterminate(not self.project.indeterminate))
-        self.fresh_action.setCheckable(True)
+        self.fresh_action = toggle(m, "A New Performance on Every Play", lambda: self.set_indeterminate(not self.project.indeterminate))
         act(m, "Keep This Performance", lambda: self.set_indeterminate(False, keep=True))
+        live(m, ticked=[(loop, self.loop_box.isChecked)])
+
+        # Help: learning it. On a Mac this menu also searches every other one.
+        m = self.menus["Help"] = mb.addMenu("Help")
+        self.show_help = toggle(m, "Language Reference", self.reference_toggled, "Ctrl+/", self.settings.value("reference", False, type=bool))
+        m.addSeparator()
+        act(m, "Next Lesson", self.next_lesson, "Ctrl+Shift+E")
+        ex = self.examples_menu = m.addMenu("Lessons")       # a course: numbered lessons under the part each belongs to
+        ex.setToolTipsVisible(True)
+        self.lessons, self.lesson = [], None        # the lessons' files in order; which of them is open, if one is
+        try:
+            course = json.loads((EXAMPLES / "course.json").read_text())
+        except (OSError, ValueError):
+            course = []
+        for part in course:
+            if not ex.isEmpty():
+                ex.addSeparator()
+            ex.addAction(part["part"]).setEnabled(False)        # a heading; a menu's own section titles are not drawn on a Mac
+            for lesson in part["lessons"]:
+                p = EXAMPLES / (lesson["file"] + ".tesserae")
+                if p.exists():
+                    a = act(ex, f"{len(self.lessons) + 1}   {lesson['title']}", lambda i=len(self.lessons): self.open_lesson(i))
+                    a.setToolTip(lesson.get("about", ""))
+                    a.setStatusTip(lesson.get("about", ""))
+                    self.lessons.append(p)
+        others = [p for p in sorted(EXAMPLES.glob("*.tesserae")) if p not in self.lessons]     # any the course does not list
+        if others:
+            ex.addSeparator()
+        for p in others:
+            act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
+        self.reference_toggled()
+        self.flow_toggled(say=False)
 
         # names for screen readers: the painted panes describe themselves, and say what the keys do
         for widget, name, about in (
@@ -3572,7 +3654,7 @@ class Main(QMainWindow):
         self.fresh_action.setChecked(p.indeterminate)
         self.tempo.setValue(p.tempo)
         inst = self.library.get(t.instrument) if t else None
-        html = f"<p style='color:{BAD}'>{t.instrument} is not installed.</p>" if t else ""
+        html = f"<p style='color:{BAD}'>{t.instrument} is not installed. Drop its .scsyndef or .scd file on the window to bring it in.</p>" if t else ""
         if inst:
             rows = "".join(f"<tr><td><code>{k}</code></td><td style='color:{DIM};padding-left:14px'>{v:.4g}</td></tr>"
                            for k, v in inst.params.items())
@@ -3596,6 +3678,7 @@ class Main(QMainWindow):
     def restore(self, snap):
         seed = self.project.seed
         self.project.__dict__.update(Project.from_json(snap).__dict__)
+        self.use_synths()
         if self.project.indeterminate:      # its seed is not kept with it: stay with the performance that is showing
             self.project.seed = seed
         self.grid.resize_to_project()
@@ -3849,10 +3932,12 @@ class Main(QMainWindow):
         groups = {}
         for inst in self.library.values():
             groups.setdefault(inst.group, []).append(inst.name)
-        for group in sorted(groups):
+        for group in sorted(groups, key=lambda g: (g != instruments.OWN, g)):       # the project's own come first
             sub = menu.addMenu(group)
             for name in sorted(groups[group], key=str.lower):
                 sub.addAction(name).triggered.connect(lambda _=False, n=name: chosen(n))
+        menu.addSeparator()
+        menu.addAction("Import SynthDefs…").triggered.connect(lambda: self.import_synthdefs(chosen))
 
     def pick_instrument(self, chosen, where=None):
         menu = QMenu(self)
@@ -4002,6 +4087,7 @@ class Main(QMainWindow):
 
     def copy_cell(self, track, section):
         self.clipboard = self.project.cell(track, section)
+        self.announce(f"Copied {track.name}, {section.name}", force=True)
 
     def paste_cell(self, track, section):
         if self.clipboard is not None:
@@ -4062,27 +4148,121 @@ class Main(QMainWindow):
         self.grid.ppb = max(14.0, min(400.0, self.grid.ppb * factor))
         self.grid.resize_to_project()
 
-    def import_synthdef(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Import SynthDef", "", "Compiled SynthDefs (*.scsyndef)")
-        added = []
-        for p in paths:
-            try:
-                inst = instruments.load(p, "imported")
-            except Exception as e:
-                QMessageBox.warning(self, "Import SynthDef", f"{Path(p).name}: {e}")
-                continue
-            target = instruments.LIBRARY / "imported" / Path(p).name
-            target.parent.mkdir(exist_ok=True)
-            if Path(p).resolve() != target.resolve():
-                shutil.copyfile(p, target)
-            self.library[inst.name] = instruments.load(target, "imported")
-            if self.server:
-                self.server.loaded.discard(inst.name)
-            added.append(inst.name)
-        if added:
-            self.score.cache.clear()
-            self.statusBar().showMessage("Imported " + ", ".join(added) + ". Find them under Instrument → imported.", 8000)
-            self.refresh()
+    # -- the project's own SynthDefs ---------------------------------------------
+    def use_synths(self):
+        """Put the project's own SynthDefs in the library, if they are not the ones already there."""
+        if self.project.synths != self.own:
+            self.own = dict(self.project.synths)
+            library, effects = instruments.for_project(self.project, self.shipped)
+            self.library.clear()                # the score and the player hold this same library
+            self.library.update(library)
+            self.score.set_library(effects)
+
+    def import_synthdefs(self, chosen=None, folder=False):
+        """Ask for files and bring in their SynthDefs. chosen is given the first instrument among them."""
+        usual = Path.home() / "Library/Application Support/SuperCollider/synthdefs"      # where SuperCollider writes them
+        at = self.settings.value("synthdefs", str(usual) if usual.is_dir() else "")
+        if folder:
+            path = QFileDialog.getExistingDirectory(self, "Import a Folder of SynthDefs", at)
+            paths = [path] if path else []
+        else:
+            paths, _ = QFileDialog.getOpenFileNames(
+                self, "Import SynthDefs", at,
+                "SynthDefs and SuperCollider code (*.scsyndef *.scd);;Another project's SynthDefs (*.tesserae *.tessera)")
+        if paths:
+            self.settings.setValue("synthdefs", paths[0] if folder else str(Path(paths[0]).parent))
+            self.bring_in(paths, chosen)
+
+    def bring_in(self, paths, chosen=None):
+        """Read SynthDefs from files into the project, and say what came and what did not."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)       # SuperCollider takes a moment to compile code
+        try:
+            found, wrong = importing.read(paths)
+        finally:
+            QApplication.restoreOverrideCursor()
+        came, notes = [], []
+        if found:
+            self.checkpoint()
+            again = {n for n in found if n in self.project.synths}
+            self.project.synths.update({n: base64.b64encode(d).decode("ascii") for n, d in found.items()})
+            self.use_synths()
+            for name in found:
+                effect = self.score.effects.get(name)
+                inst = effect if effect and effect.group == instruments.OWN else self.library[name]
+                came.append((name, inst is effect))
+                why = self.server.plays(inst) if self.server else ""
+                if why:
+                    notes.append((name, f"came in, but scsynth cannot play it ({why}). It may need a plug-in that does not come with SuperCollider"))
+                elif inst is effect and not name.isidentifier():
+                    notes.append((name, "came in, but fx( ) cannot say a name with spaces or signs in it; rename the SynthDef"))
+                elif inst is not effect and not inst.routed:
+                    notes.append((name, "came in, but it has no control called out, so its track's effects and bus are passed by"))
+            sounds = [n for n, fx in came if not fx]
+            if chosen and sounds:
+                chosen(sounds[0])               # its own undo step, after the import's
+            self.changed()
+            self.load_editor()
+            words = lambda names: ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+            said = []
+            if sounds:
+                said.append("instruments " * (len(sounds) > 1) + words(sounds))
+            if len(sounds) < len(came):
+                said.append("for effects, " + words([f"fx(\\{n})" for n, fx in came if fx]))
+            self.announce(("Updated " if again == set(found) else "Imported ") + "; ".join(said) + ". Kept in this project.", force=True)
+        if wrong or notes:
+            lines = [f"{who}: {what}" for who, what in wrong + notes]
+            QMessageBox.warning(self, "Import SynthDefs", "\n\n".join(lines[:8]) + (f"\n\nand {len(lines) - 8} more" if len(lines) > 8 else ""))
+        return [n for n, _ in came]
+
+    def synth_used(self, name):
+        """Whether anything in the project plays a SynthDef or passes sound through it."""
+        p = self.project
+        code = [p.setup, *(x.code for x in p.tracks), *(x.code for x in p.sections), *p.cells.values()]
+        return any(t.instrument == name for t in p.tracks) or any(
+            re.search(r"fx\(\s*\\" + re.escape(name) + r"\b", c) for c in code)
+
+    def fill_own_menu(self):
+        menu = self.own_menu
+        menu.clear()
+        for name in sorted(self.project.synths, key=str.lower):
+            sub = menu.addMenu(name)
+            if name in self.library and self.library[name].group == instruments.OWN:
+                sub.addAction("Add a Track with It").triggered.connect(lambda _=False, n=name: self.add_track(n))
+            a = sub.addAction("Remove from This Project")
+            if self.synth_used(name):
+                a.setEnabled(False)
+                a.setText("Remove from This Project (it is in use)")
+            a.triggered.connect(lambda _=False, n=name: self.remove_synth(n))
+        if menu.isEmpty():
+            menu.addAction("None yet: import some, or drop their files on the window").setEnabled(False)
+
+    def remove_synth(self, name):
+        self.checkpoint()
+        self.project.synths.pop(name, None)
+        self.use_synths()
+        self.changed()
+        self.load_editor()
+        self.announce(f"Removed {name} from this project", force=True)
+
+    def dragEnterEvent(self, e):
+        if synthdef_files(e.mimeData()):
+            e.setDropAction(Qt.CopyAction)
+            e.accept()
+
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, e):
+        paths = synthdef_files(e.mimeData())
+        if not paths:
+            return
+        e.setDropAction(Qt.CopyAction)
+        e.accept()
+        track, port = None, self.grid.scroll.viewport()         # dropped on a track, it becomes that track's sound
+        at = port.mapFrom(self, e.position().toPoint())
+        if port.isVisible() and port.rect().contains(at):
+            track = self.grid.locate(QPointF(self.grid.mapFrom(port, at)))[1]
+        # once the drag is over, so that the window it came from is not held up
+        QTimer.singleShot(0, self, lambda: self.bring_in(paths, (lambda n: self.set_instrument(track, n)) if track else None))
 
     # -- files -----------------------------------------------------------------
     def confirm_discard(self):
@@ -4094,6 +4274,7 @@ class Main(QMainWindow):
     def adopt(self, project, path):
         self.stop()
         self.project.__dict__.update(project.__dict__)
+        self.use_synths()
         self.score.cache.clear()
         self.lesson = None
         self.path = path
@@ -4104,6 +4285,30 @@ class Main(QMainWindow):
         self.fit(True)
         p = self.project
         self.select(("cell", p.tracks[0].id, p.sections[0].id) if p.tracks and p.sections else ("setup",))
+
+    def recent(self):
+        """The projects last opened or saved, newest first."""
+        kept = self.settings.value("recent", []) or []
+        return [kept] if isinstance(kept, str) else [str(p) for p in kept]
+
+    def note_recent(self, path):
+        path = str(Path(path).resolve())
+        self.settings.setValue("recent", ([path] + [p for p in self.recent() if p != path])[:10])
+
+    def fill_recent(self):
+        menu = self.recent_menu
+        menu.clear()
+        menu.setToolTipsVisible(True)
+        for p in self.recent():
+            if Path(p).is_file():
+                a = menu.addAction(Path(p).name)
+                a.setToolTip(p)
+                a.triggered.connect(lambda _=False, p=p: self.open(p))
+        if menu.isEmpty():
+            menu.addAction("None yet").setEnabled(False)
+        else:
+            menu.addSeparator()
+            menu.addAction("Clear This List").triggered.connect(lambda: self.settings.setValue("recent", []))
 
     def new(self):
         if self.confirm_discard():
@@ -4123,6 +4328,8 @@ class Main(QMainWindow):
         except Exception as e:
             return QMessageBox.warning(self, "Open", f"{Path(path).name} could not be opened: {e}")
         self.adopt(project, None if example else str(path))
+        if not example:
+            self.note_recent(path)
         if example:
             self.select(("setup",))         # a lesson opens on its own words: what it shows, and what to try
 
@@ -4145,6 +4352,7 @@ class Main(QMainWindow):
         if not self.path:
             return self.save_as()
         self.project.save(self.path)
+        self.note_recent(self.path)
         self.saved = self.project.to_json()
         self.refresh()
 

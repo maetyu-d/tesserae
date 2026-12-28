@@ -39,6 +39,7 @@ class Project:
     sections: list = field(default_factory=list)
     cells: dict = field(default_factory=dict)  # (track id, section id) -> code
     takes: dict = field(default_factory=dict)  # (track id, section id) -> which take of its chance, where not the first
+    synths: dict = field(default_factory=dict)  # the project's own SynthDefs: name -> the compiled file, in base64
     next_id: int = 1
 
     # -- construction -----------------------------------------------------
@@ -156,6 +157,8 @@ class Project:
         takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
         if takes:               # left out of a project that has none, so older files are written as they were
             d["takes"] = takes
+        if not d["synths"]:
+            del d["synths"]
         if not d["indeterminate"]:
             del d["indeterminate"]
         else:                   # the seed is drawn afresh at every play, so it is no part of what is kept
@@ -175,6 +178,10 @@ class Project:
         sections = [Section(**s) for s in d.pop("sections")]
         cells = {(c["track"], c["section"]): c["code"] for c in d.pop("cells")}
         takes = {(c["track"], c["section"]): int(c["take"]) for c in d.pop("takes", [])}
+        synths = d.pop("synths", {})
+        if not isinstance(synths, dict) or not all(isinstance(x, str) for x in synths.values()):
+            raise ValueError("its SynthDefs are damaged")
+        d["synths"] = synths
         return cls(tracks=tracks, sections=sections, cells=cells, takes=takes, **d)
 
     def save(self, path):

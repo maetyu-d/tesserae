@@ -14,12 +14,13 @@ def main():
         from . import audio, instruments
         from .model import Project
         from .score import Score
-        project, library = Project.load(a.project), instruments.scan()
+        project = Project.load(a.project)
+        library, effects = instruments.for_project(project)
         if project.indeterminate:       # a new performance each time it is written out, too
             import random
             project.seed = random.randint(1, 99999)
             print(f"performance {project.seed}")
-        score = Score(project, library)
+        score = Score(project, library, effects)
         failed = False
         if score.form_result.error:
             failed = True
