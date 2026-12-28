@@ -129,6 +129,7 @@ class Context:
     # For edges(\cross): every track's code for this section, top to bottom, as (name, sources), and which is this one.
     boards: tuple = None
     at: int = 0
+    sounds: frozenset = frozenset()     # the project's named sounds, which cannot be recorded over
 
 
 # -- values ---------------------------------------------------------------------
@@ -2306,6 +2307,8 @@ class Machine:
         It takes no time itself, so the notes to be caught go after it, or on other tracks."""
         got = self.only(h, env, args, named, ["name", "beats"], 1)
         name = self.take_name(got["name"], "record")
+        if name in self.ctx.sounds:
+            raise Problem(f"\\{name} is the name of a sound kept in this project, so it cannot be recorded: use another name")
         length = self.span(h, got["beats"], "a recording") if "beats" in got else Fraction(self.ctx.beats_per_bar)
         if length > 256:
             raise Problem("a recording is 256 beats at most")

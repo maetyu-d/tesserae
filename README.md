@@ -793,7 +793,7 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 - **Long audio is read from disk** as it plays, so a song with a great deal of it does not fill the memory. Anything over ten seconds is.
 - **The files are kept beside the project**, in a folder named after it: `song.audio` for `song.tesserae`. Move the two together. If a file is missing the cell plays from its code, and is marked `audio missing`.
 
-It cannot be done for a cell that replays a recording the song makes with `record( )`, since its sound depends on the rest of the song, or for notes on an instrument with no `out` control. A playing the form had not got when the cell was rendered is played from code. The audio is not stretched to follow the tempo.
+It cannot be done for a cell that replays a recording the song makes with `record( )`, since its sound depends on the rest of the song, or for notes on an instrument with no `out` control. A playing the form had not got when the cell was rendered is played from code. The audio is not stretched to follow the tempo. What rings on after a cell's last note is kept for up to twelve seconds; an echo or a drone still sounding then is faded out.
 
 ### Named audio
 
@@ -809,7 +809,7 @@ replay(\drums, slice: 3, slices: 16, speed: -1, step: 1)
 - **It is ready from the start.** Unlike a recording, it does not have to have been played first.
 - **It is a copy.** Rendering the cell again, or going back to its code, does not change it. Give the same name again to replace it.
 - **A cell that replays named audio can itself be rendered**, and named, so sounds can be built up in layers.
-- A name cannot be one the song records with `record( )`. **File > This Project's Sounds** lists them, and removes any not in use.
+- A name cannot be one the song records with `record( )`, and `record( )` will not take the name of a sound that is kept. **File > This Project's Sounds** lists them, and removes any not in use.
 
 ### Shared code
 

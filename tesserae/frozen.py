@@ -21,6 +21,7 @@ from . import audio
 
 RATE = audio.TAKE_RATE
 RING = 12.0              # the longest a cell may ring on after its last note ends
+FADE = 2.0               # one still sounding then is faded out over this long, and not cut off
 QUIET = 10 ** (-90 / 20)     # under this, what is left of the ring is cut off
 MOST = 64                # different playings of one cell
 NAME = re.compile(r"[0-9a-f]{24}\.wav\Z")
@@ -86,9 +87,10 @@ def code_key(score, track, section, wet=False):
     plain = lambda code: re.sub(r"//.*", "", code).split()         # comments and spacing are not heard
     code = p.cell(track, section)
     more = [sorted((n, kept["file"]) for n, kept in p.sounds.items() if re.search(r"\\" + n + r"\b", code + track.code + p.setup + section.code))]
+    own = [sound_of(effect) for name, effect in sorted(score.effects.items()) if name in p.synths]      # an effect imported afresh
     return digest(plain(p.setup), plain(p.form), p.tempo, p.bar_beats(section), section.bars, plain(section.code), plain(track.code),
                   plain(code), p.take(track, section), sound_of(score.library.get(track.instrument)), *(more if more[0] else []),
-                  *(["wet"] if wet else []))
+                  *(["wet"] if wet else []), *(own if wet and own else []))
 
 
 # -- making takes ----------------------------------------------------------------
@@ -237,6 +239,16 @@ def trimmed(samples):
     return samples[:end]
 
 
+def faded(samples):
+    """Fade the end of a sound that has not died away by itself, in place."""
+    frames = min(int(FADE * RATE), len(samples) // 2)
+    first = len(samples) - frames * 2
+    for i in range(frames):
+        level = 1 - (i + 1) / frames
+        samples[first + 2 * i] *= level
+        samples[first + 2 * i + 1] *= level
+
+
 def run(job, folder):
     """Render a job's takes into a folder: what the project keeps about the cell. Can run in any thread."""
     takes = []
@@ -249,7 +261,10 @@ def run(job, folder):
                 out = Path(tmp) / "take.wav"
                 audio.nrt(osc, out, RATE, seconds + audio.PREROLL, "float")
                 samples = read(out)[1]
-            samples = trimmed(samples[int(audio.PREROLL * RATE) * 2:])
+            samples = samples[int(audio.PREROLL * RATE) * 2:]
+            whole, samples = len(samples), trimmed(samples)
+            if len(samples) == whole:
+                faded(samples)
         takes.append({"file": keep(samples, folder), "seconds": round(len(samples) / 2 / RATE, 5), "notes": key, "span": round(span, 6)})
     entry = {"takes": takes, "plays": job.plays, "source": job.source, "beats": job.beats}
     return dict(entry, wet=True) if job.wet else entry
@@ -354,6 +369,9 @@ class Store:
                 folder.rmdir()
             self.ours = names
         else:
+            for name in self.ours - names:      # Save As leaves the old folder as it is, but undo may still want what was in it
+                if (self.folder / name).is_file() and not (self.work / name).exists():
+                    shutil.copyfile(self.folder / name, self.work / name)
             self.folder, self.ours = folder, names
 
     def shape(self, name, points=800):

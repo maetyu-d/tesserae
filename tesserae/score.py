@@ -403,7 +403,8 @@ class Score:
         boards = (tuple((t.name, tuple(self.sources(t, section))) for t in p.tracks)
                   if any("\\cross" in text for _, text in self.sources(track, section)) else None)
         key = (p.setup, section.code, track.code, code, p.bar_beats(section),
-               tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards, p.take(track, section))
+               tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards, p.take(track, section),
+               frozenset(p.sounds))
         slot = self.slot(voice, section, part)
         hit = self.cache.get(slot)
         if hit and hit[0] == key and (hit[2] is None or hit[2] == self.stamp()):
@@ -419,7 +420,8 @@ class Score:
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
                                seed=p.seed, key=f"{track.id}/{section.id}" + (f"/take {p.take(track, section)}" if p.take(track, section) else ""), pitched=inst.pitched, gated=inst.gated, params=inst.params,
                                effects=self.fx_params, given=dict(given), read=self.reader(voice, section, part), taken=others,
-                               voice=voice.name if voice is not track else None, boards=boards, at=ti)
+                               voice=voice.name if voice is not track else None, boards=boards, at=ti,
+                               sounds=frozenset(p.sounds))
             self.reading.append(me)
             try:
                 res = lang.run(self.sources(track, section), ctx)

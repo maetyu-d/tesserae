@@ -141,6 +141,25 @@ class Sound(unittest.TestCase):
         with self.assertRaisesRegex(frozen.Refused, "no effects of its own"):
             frozen.plan(score, t, s, wet=True)
 
+    def test_a_ring_too_long_is_faded(self):
+        p, t, s = song("note(0, step: 1/4)", "A | @", code="fx(\\delay, beats: 1/2, feedback: 0.97)")
+        score = scored(p)
+        take = frozen.run(frozen.plan(score, t, s, wet=True), score.files.work)["takes"][0]
+        got = frozen.read(score.files.find(take["file"]))[1]
+        peak = lambda a, b: max(map(abs, got[int(a * 96000):int(b * 96000)]))
+        end = len(got) / 96000
+        self.assertGreater(peak(end - 3, end - 2), 0.05)        # still sounding
+        self.assertLess(peak(end - 0.01, end), 0.002)           # and brought down to nothing, not cut
+
+    def test_a_kept_name_cannot_be_recorded(self):
+        p, t, s = song("record(\\one) | note(0)")
+        score = scored(p)
+        self.assertIsNone(score.result(t, s).error)
+        p.sounds["one"] = {"file": "0" * 24 + ".wav", "seconds": 4.0}
+        self.assertIn("kept in this project", str(score.result(t, s).error))
+        del p.sounds["one"]
+        self.assertIsNone(score.result(t, s).error)
+
     def test_named_sounds(self):
         p, t, s = song("note(0, step: 1, hold: 1/2, amp: 0.2) | rest(3) | note(7, step: 4, hold: 8)")
         score = scored(p)
@@ -465,6 +484,27 @@ class Window(unittest.TestCase):
         self.assertEqual(p.audio, {})
         w.undo()
         self.assertEqual(len(w.project.audio), 1)
+
+    def test_undo_after_save_as(self):
+        w = self.w
+        w.render_cell()
+        self.settle()
+        folder = Path(tempfile.mkdtemp())
+        w.path = str(folder / "a.tesserae")
+        w.save()
+        w.open(folder / "a.tesserae", ask=False)
+        for f in w.files.work.iterdir():        # as if it had been opened another day
+            f.unlink()
+        w.cells_to_code([(t, s) for t in w.project.tracks for s in w.project.sections], "All")
+        self.assertEqual(w.project.audio, {})
+        w.path = str(folder / "b.tesserae")
+        w.save()
+        w.undo()
+        self.assertTrue(w.project.audio)
+        self.assertEqual(w.out_of_date(), [])           # its file is still to be found
+        w.save()
+        self.assertEqual(len(list((folder / "b.audio").iterdir())), len(w.project.audio_files()))
+        self.assertTrue((folder / "a.audio").is_dir())
 
     def test_effects_and_names(self):
         w, p = self.w, self.w.project

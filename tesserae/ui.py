@@ -4774,7 +4774,8 @@ class Main(QMainWindow):
         except OSError as e:
             return QMessageBox.warning(self, "Save", f"The project could not be saved: {e}")
         if lost:
-            self.announce("Saved, but some of its audio could not be found; those cells play from their code.", force=True)
+            self.announce("Saved, but some of its audio could not be found. Cells without theirs play from their code, "
+                          "and named sounds without theirs are silent.", force=True)
         self.note_recent(self.path)
         self.saved = self.project.to_json()
         self.refresh()
@@ -4932,7 +4933,8 @@ class Main(QMainWindow):
             if self.server.failures:
                 self.statusBar().showMessage("scsynth: " + self.server.failures[-1], 6000)
                 del self.server.failures[:]
-            missed = sorted(self.server.mix.missed - self.told)
+            found = self.score.sounds() if self.server.mix.missed - self.told else {}
+            missed = sorted(self.server.mix.missed - self.told - set(found))       # one of those is only still being read in
             if missed:              # said once for each name, each time the song is started
                 self.told |= set(missed)
                 gone = [n for n in missed if n in self.project.sounds]
