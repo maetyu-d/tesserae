@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, frozen, importing, instruments, lang
+from . import audio, bake, frozen, importing, instruments, lang, recovery
 from .model import Project
 from .score import FORM_BARS, Score
 
@@ -2965,7 +2965,8 @@ class Main(QMainWindow):
         self.workers = concurrent.futures.ThreadPoolExecutor(2)
         self.rendered.connect(self.take_in)
         self.server = self.player = None
-        self.path = None
+        self.path = self.source = None      # the file it is saved in; the file it came from, which a lesson is not saved over
+        self.recovery, self.unkept = recovery.Keeper(), False       # a copy of what is not saved; whether that has failed
         self.selection = ("setup",)
         self.clipboard = None
         self.undo_stack, self.redo_stack = [], []
@@ -3019,6 +3020,9 @@ class Main(QMainWindow):
         self.watch = QTimer(self, interval=90)        # keeps the focus outline on what has the keyboard
         self.watch.timeout.connect(lambda: self.ring.follow(QApplication.focusWidget()) if self.acc["focus"] else self.ring.hide())
         self.watch.start()
+        self.autosave = QTimer(self, interval=5000)
+        self.autosave.timeout.connect(self.keep)
+        self.autosave.start()
         self.ready = True
         self.sync_access()
         self.grid.setFocus()        # the keys start on the arrangement, not in the tempo field
@@ -3285,6 +3289,8 @@ class Main(QMainWindow):
         act(m, "Open…", self.open_dialog, QKeySequence.Open)
         self.recent_menu = m.addMenu("Open Recent")
         self.recent_menu.aboutToShow.connect(self.fill_recent)
+        self.left_menu = m.addMenu("Recover Unsaved Work")
+        self.left_menu.aboutToShow.connect(self.fill_left)
         m.addSeparator()
         act(m, "Save", self.save, QKeySequence.Save)
         act(m, "Save As…", self.save_as, QKeySequence.SaveAs)
@@ -4691,8 +4697,9 @@ class Main(QMainWindow):
         self.use_synths()
         self.score.cache.clear()
         self.lesson = None
-        self.path = path
+        self.path, self.source = path, source or path
         self.saved = self.project.to_json()
+        self.recovery.clear()           # what was here before was saved, or was not wanted
         self.use_audio()
         self.undo_stack.clear()
         self.redo_stack.clear()
@@ -4724,6 +4731,84 @@ class Main(QMainWindow):
         else:
             menu.addSeparator()
             menu.addAction("Clear This List").triggered.connect(lambda: self.settings.setValue("recent", []))
+
+    # -- unsaved work ------------------------------------------------------------
+    def keep(self):
+        """Every few seconds: keep a copy of what has changed since the project was saved, in case tesserae ends first."""
+        text = self.project.to_json()
+        if text == self.saved:
+            return self.recovery.clear()
+        try:
+            self.recovery.keep(text, self.saved, self.files, self.project.audio_files(), self.path, self.source)
+            self.unkept = False
+        except OSError as e:
+            if not self.unkept:         # said once, until it works again
+                self.unkept = True
+                self.announce(f"Unsaved work cannot be kept for recovery: {e.strerror or e}. Save often.", force=True)
+
+    def asked(self, text, more, yes, no, sure=True):
+        """Put a question: whether the answer was yes. sure: whether Return means yes."""
+        box = QMessageBox(QMessageBox.Question, "tesserae", text, QMessageBox.NoButton, self)
+        box.setInformativeText(more)
+        yes, no = box.addButton(yes, QMessageBox.AcceptRole), box.addButton(no, QMessageBox.RejectRole)
+        box.setDefaultButton(yes if sure else no)
+        box.setEscapeButton(no)
+        box.exec()
+        return box.clickedButton() is yes
+
+    def offer_recovery(self):
+        """At the start: say if tesserae ended before some work was saved, and offer it back."""
+        found = recovery.left()
+        if not found:
+            return
+        latest, more = found[0], len(found) - 1
+        if self.asked("tesserae closed before some work was saved.", f"Recover “{latest.name}”, last changed {latest.said}?\n\n" + (
+                f"{more} more {'is' if more == 1 else 'are'} in File > Recover Unsaved Work." if more else
+                "If not now, it stays in File > Recover Unsaved Work."), "Recover", "Not Now"):
+            self.recover(latest)
+
+    def recover(self, item):
+        """Open work that was left behind, as it was: changed, and not yet saved."""
+        if not self.confirm_discard():
+            return
+        lock = recovery.claim(item.folder)
+        if not lock:
+            return self.announce("That work is open in another window, or has been recovered already.", force=True)
+        with lock:
+            try:
+                project = item.project()
+                item.bring(self.files)
+            except Exception as e:
+                return QMessageBox.warning(self, "Recover", f"{item.name} could not be recovered: {e}")
+            before = item.on_disk()
+            self.adopt(project, str(item.path) if before else None, item.source)
+            self.saved = before.to_json() if before else ""        # so it shows as changed, and is asked about
+            if before:
+                self.files.ours |= before.audio_files()
+            self.keep()                 # this window's own copy, before the old one goes
+            if self.recovery.kept:
+                recovery.discard(item)
+        self.refresh()
+        self.announce(f"Recovered {item.name}. " + (
+            "Save to keep it." if before else
+            f"{item.path.name} has changed since, or has gone, so this is a separate copy: save it under a name of its own."
+            if item.path else "It has not been saved: choose Save to keep it."), force=True)
+
+    def fill_left(self):
+        menu = self.left_menu
+        menu.clear()
+        for item in recovery.left():
+            sub = menu.addMenu(f"{item.name}, {item.said}")
+            sub.addAction("Recover").triggered.connect(lambda _=False, i=item: self.recover(i))
+            sub.addAction("Delete…").triggered.connect(lambda _=False, i=item: self.discard_left(i))
+        if menu.isEmpty():
+            menu.addAction("Nothing to recover").setEnabled(False)
+
+    def discard_left(self, item):
+        if self.asked(f"Delete the unsaved work in “{item.name}”, last changed {item.said}?", "It cannot be brought back.",
+                      "Delete", "Cancel", sure=False):
+            recovery.discard(item)
+            self.announce(f"Deleted the unsaved work in {item.name}", force=True)
 
     def new(self):
         if self.confirm_discard():
@@ -4777,7 +4862,8 @@ class Main(QMainWindow):
             self.announce("Saved, but some of its audio could not be found. Cells without theirs play from their code, "
                           "and named sounds without theirs are silent.", force=True)
         self.note_recent(self.path)
-        self.saved = self.project.to_json()
+        self.source, self.saved = self.path, self.project.to_json()
+        self.recovery.clear()
         self.refresh()
 
     def save_as(self):
@@ -4802,6 +4888,8 @@ class Main(QMainWindow):
         if self.confirm_discard():
             self.tick.stop()               # nothing more is sent once the sound is shut
             self.watch.stop()
+            self.autosave.stop()
+            self.recovery.clear()
             self.rendering.clear()
             self.batches.clear()
             self.workers.shutdown(wait=False)
@@ -4965,4 +5053,5 @@ def launch(path=None):
     dark(app)
     window = Main(path)
     window.show()
+    QTimer.singleShot(400, window, window.offer_recovery)
     sys.exit(app.exec())

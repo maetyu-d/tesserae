@@ -186,7 +186,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 
 | Menu | What is in it |
 | --- | --- |
-| **File** | New, Open, **Open Recent**, Save; importing SynthDefs and the list of the project's own; its named sounds; Export WAV |
+| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; its named sounds; Export WAV |
 | **Edit** | Undo and Redo; Line Up Columns |
 | **View** | The cell grid and the signal flow; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
@@ -197,6 +197,14 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 | **Help** | The language reference; the next lesson and the whole course |
 
 In the arrangement, the usual copy and paste keys copy and paste the selected cell; **Cell > Copy Cell** (Ctrl+Shift+C) and **Paste Cell** (Ctrl+Shift+V) do the same from anywhere, including while typing in the code.
+
+### Unsaved work
+
+tesserae keeps a copy of whatever you have not saved, a few seconds behind you, with any audio rendered since. If it crashes, is force-quit or the Mac goes down, it offers that work back the next time it starts. **Recover** opens it as it was, still unsaved, so your file is not touched until you choose Save. **Not Now** leaves it in **File > Recover Unsaved Work**, where it stays until you recover or delete it.
+
+- If the file has been saved again since, or has gone, the work opens as a separate copy, so nothing newer is written over.
+- Saving, or closing and choosing to discard the changes, removes the copy. It is not a history of versions.
+- The copies are in `~/Library/Application Support/tesserae/recovery`.
 
 ### The View menu
 
@@ -844,6 +852,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
+| `tesserae/recovery.py` | The copy kept of unsaved work; `tests/test_recovery.py` kills the app and gets it back |
 | `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
 | `tests/test_space.py` | Pace, lattice, edges, crossing, the board view, the form map and the top bar |
 
