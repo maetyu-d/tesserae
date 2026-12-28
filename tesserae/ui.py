@@ -2,6 +2,7 @@
 
 import bisect
 import functools
+import json
 import os
 import random
 import tempfile
@@ -3139,9 +3140,28 @@ class Main(QMainWindow):
         m = mb.addMenu("File")
         act(m, "New", self.new, QKeySequence.New)
         act(m, "Open…", self.open_dialog, QKeySequence.Open)
-        ex = m.addMenu("Examples")
-        for p in sorted(EXAMPLES.glob("*.tesserae")):
-            act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
+        ex = self.examples_menu = m.addMenu("Examples")      # a course: numbered lessons under the part each belongs to
+        ex.setToolTipsVisible(True)
+        self.lessons, self.lesson = [], None        # the lessons' files in order; which of them is open, if one is
+        try:
+            course = json.loads((EXAMPLES / "course.json").read_text())
+        except (OSError, ValueError):
+            course = []
+        for part in course:
+            ex.addSeparator()
+            ex.addAction(part["part"]).setEnabled(False)        # a heading; a menu's own section titles are not drawn on a Mac
+            for lesson in part["lessons"]:
+                p = EXAMPLES / (lesson["file"] + ".tesserae")
+                if p.exists():
+                    a = act(ex, f"{len(self.lessons) + 1}   {lesson['title']}", lambda i=len(self.lessons): self.open_lesson(i))
+                    a.setToolTip(lesson.get("about", ""))
+                    a.setStatusTip(lesson.get("about", ""))
+                    self.lessons.append(p)
+        ex.addSeparator()
+        for p in sorted(EXAMPLES.glob("*.tesserae")):           # any the course does not list
+            if p not in self.lessons:
+                act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
+        act(ex, "Next Lesson", self.next_lesson, "Ctrl+Shift+E")
         m.addSeparator()
         act(m, "Save", self.save, QKeySequence.Save)
         act(m, "Save As…", self.save_as, QKeySequence.SaveAs)
@@ -4075,6 +4095,7 @@ class Main(QMainWindow):
         self.stop()
         self.project.__dict__.update(project.__dict__)
         self.score.cache.clear()
+        self.lesson = None
         self.path = path
         self.saved = self.project.to_json()
         self.undo_stack.clear()
@@ -4102,6 +4123,23 @@ class Main(QMainWindow):
         except Exception as e:
             return QMessageBox.warning(self, "Open", f"{Path(path).name} could not be opened: {e}")
         self.adopt(project, None if example else str(path))
+        if example:
+            self.select(("setup",))         # a lesson opens on its own words: what it shows, and what to try
+
+    def open_lesson(self, i):
+        before = self.project
+        self.open(self.lessons[i], example=True)
+        if self.project.to_json() != before.to_json() or self.lesson is None:
+            self.lesson = i
+
+    def next_lesson(self):
+        """The lesson after the one that is open; the first, if none is."""
+        if self.lessons:
+            i = 0 if self.lesson is None else self.lesson + 1
+            if i < len(self.lessons):
+                self.open_lesson(i)
+            else:
+                self.announce("That was the last lesson", force=True)
 
     def save(self):
         if not self.path:

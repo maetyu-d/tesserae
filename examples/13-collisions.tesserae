@@ -2,7 +2,7 @@
   "tempo": 96,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// Collisions: what is heard depends on where playheads run into each other.\nscale([0, 2, 3, 7, 9], root: A3)\n",
+  "setup": "// 13 · Collisions: what is heard depends on where playheads run into each other.\n// New here: several playheads on one board, meet( ), whenMet( ), turn( ), wander( ), take(visit)\n// Try: select the marbles track's Scatter cell and start a playhead somewhere else: change head 6\n//   0 <v to head 5 1 <v.\n// Next: 14 · Rules\n\nscale([0, 2, 3, 7, 9], root: A3)\n",
   "form": "// twice round; each track asks for a fresh take of its chance every time\nScatter | Gather | Scatter | Gather | @\n",
   "tracks": [
     {

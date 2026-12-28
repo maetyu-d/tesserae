@@ -11,7 +11,7 @@ from tesserae import instruments, lang                     # noqa: E402
 from tesserae.model import Project                         # noqa: E402
 from tesserae.score import Score                           # noqa: E402
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "rules.tesserae"
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "14-rules.tesserae"
 
 
 def run(cell, track="", setup="", section="", given=None, length=4):

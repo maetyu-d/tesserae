@@ -2,8 +2,8 @@
   "tempo": 108,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// Wander: the form chooses each next section by weighted chance, leaning on where it has just been.\nscale(\\minor, root: D3)\n",
-  "form": "// A chain: the three sections, and for each a row of weights for what may follow it, in the same order.\n// Still mostly rises; Rise goes either way; Peak mostly falls back. It opens on Still, and after twelve sections closes on one bar of it.\na: play(chain([\\Still, \\Rise, \\Peak], [[1, 5, 0], [2, 1, 4], [4, 2, 1]])) | if(n < 12, { jump(a) }, { > }) | Still(bars: 1) | @\n",
+  "setup": "// 16 · Wander: the form chooses each next section by weighted chance, leaning on where it has just\n//   been.\n// New here: chain( ) with rows of weights, choosing the form's next section\n// Try: in the form, change a row of weights: [1, 5, 0] is what may follow Still. Then change the\n//   Chance seed beside this code for another song.\n// Next: 17 · Hearsay\n\nscale(\\minor, root: D3)\n",
+  "form": "// A chain: the three sections, and for each a row of weights for what may follow it, in the same order.\n// Still mostly rises; Rise goes either way; Peak mostly falls back. It opens on Still, and after\n// twelve sections closes on one bar of it.\na: play(chain([\\Still, \\Rise, \\Peak], [[1, 5, 0], [2, 1, 4], [4, 2, 1]])) | if(n < 12, { jump(a) }, { > }) | Still(bars: 1) | @\n",
   "tracks": [
     {
       "id": 5,
@@ -27,7 +27,7 @@
       "id": 7,
       "name": "pad",
       "instrument": "apadMH",
-      "code": "// the harmony everything else follows: D minor at rest, B flat and C rising, D minor and B flat at the peak\nset(amp: 0.05)\n",
+      "code": "// the harmony everything else follows: D minor at rest, B flat and C rising, D minor and B flat at\n// the peak\nset(amp: 0.05)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
@@ -45,7 +45,7 @@
       "id": 9,
       "name": "lead",
       "instrument": "FMRhodes1",
-      "code": "// an electric piano. Each section has a tune of its own over the pad's chords, with passing notes between the chord notes,\n// and something in it changes each time the section comes back\nset(amp: 0.4, hold: 1/2)\ntake(visit)\n",
+      "code": "// an electric piano. Each section has a tune of its own over the pad's chords, with passing notes\n// between the chord notes,\n// and something in it changes each time the section comes back\nset(amp: 0.4, hold: 1/2)\ntake(visit)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false

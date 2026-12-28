@@ -50,7 +50,7 @@ codesign --verify --deep "$app"
 
 # The built app must find its own instruments and examples: write one example out as sound.
 check="$work/check.wav"
-"$app/Contents/MacOS/tesserae" "$(find "$app" -name first-light.tesserae | head -1)" --render "$check" > /dev/null
+"$app/Contents/MacOS/tesserae" "$(find "$app" -name 01-start.tesserae | head -1)" --render "$check" > /dev/null
 test -s "$check"
 
 ditto -c -k --keepParent "$app" "$zip"

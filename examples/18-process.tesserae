@@ -2,7 +2,7 @@
   "tempo": 132,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// Process: one pattern of eight notes, built up, phased against itself, added to and thinned out.\nscale(\\dorian, root: D4)\ndef tune = steps([0, 4, 2, 7, 4, 9, 7, 4], step: 1/2)\ndef tones = [0, 2, 4]\n",
+  "setup": "// 18 · Process: one pattern of eight notes, built up, phased against itself, added to and thinned out.\n// New here: build, phase( ), displace( ), with( ), top( ), times( )\n// Try: change the tune below: every process then works on the new one. In the form, change < 8 to < 4.\n// Next: 19 · Brackets\n\nscale(\\dorian, root: D4)\ndef tune = steps([0, 4, 2, 7, 4, 9, 7, 4], step: 1/2)\ndef tones = [0, 2, 4]\n",
   "form": "// Build comes round eight times, a note more each time; then the rest, once each\na: Build | if(times(\\Build) < 8, { jump(a) }) | Phase | Add | Still | @\n",
   "tracks": [
     {

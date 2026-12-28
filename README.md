@@ -13,12 +13,69 @@ python3 -m tesserae
 ```
 
 ```bash
-python3 -m tesserae examples/first-light.tesserae
+python3 -m tesserae examples/01-start.tesserae
 ```
 
 ```bash
-python3 -m tesserae examples/first-light.tesserae --render song.wav
+python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
+
+## A course in twenty-one examples
+
+The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **File > Examples**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
+
+A lesson opens on its setup, which begins with what the lesson shows, what is **new here**, something to **try**, and which lesson is **next**. Every other piece of code in it is commented where it does something for the first time. Nothing you change is saved over an example.
+
+**Start here**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 1 | `01-start` | A song is a grid. Tracks go down, sections go across, and each cell holds code that makes that track's notes for that section. | note( ), rest( ), `\|`, step:, hold:, amp:, chord( ), steps( ), def, play( ), set( ), scale( ), transpose( ), gain( ) |
+| 2 | `02-patterns` | One short line can make a long part, when what it plays depends on the bar, the beat or chance. | seq( ), bar, beat, if( ), chance( ), hits:, euclid( ) and mask( ), sectionLength, gain( ) that glides |
+| 3 | `03-form` | The same song as lesson 2, with a form: one line that says which sections play, in what order, and how. | the form, Section(bars:, only:, transpose:), labels and jump( ), n, @ |
+| 4 | `04-tempo` | The speed set from code: by the form, by a section, and by one track against the rest. | tempo( ) in the form, in a section's code and in a track's code; beats: to get there gradually |
+
+**Time and feel**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 5 | `05-feel` | The same bar of drums played straight, then swung and laid back, then cut up. | swing( ), late:, loose( ), rush:, cut( ), stutter( ) |
+| 6 | `06-stress` | The same notes all the way through; only where the weight falls changes. | accent( ) by the beat, accent: on notes, a section with its own beats to the bar |
+| 7 | `07-tape` | Pitch that wavers like a worn reel, a tune played through bent time, steps of uneven length, and a section in seven. | bend:, wow( ), warp( ), steps( ) with a list of step lengths |
+| 8 | `08-echoes` | A drone that breathes and beats, and a sequence whose echoes fall between its own notes. | over( ), echo( ), beating( ), morph( ), shift( ) |
+
+**Sound**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 9 | `09-rooms` | The same band all through; what changes is what its sound passes through. | fx( ), bus( ), to:, a setting that sweeps with over( ), beats: |
+| 10 | `10-resample` | The band plays, the tape track records it, and then the tape is the instrument. | record( ), replay( ) with speed:, slices: and order: |
+
+**Boards and rules**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 11 | `11-canon` | A cell can be a board: rows of tiles that a playhead walks. Here one playhead sends off a second, and the two play a canon. | rows of tiles, > and R to turn, fork( ) |
+| 12 | `12-boards` | Every cell here is a board, and where a playhead goes decides what is heard. | head, pace( ), lattice( ), edges( ), a playhead that crosses other tracks' boards, the form as a board |
+| 13 | `13-collisions` | What is heard depends on where playheads run into each other. | several playheads on one board, meet( ), whenMet( ), turn( ), wander( ), take(visit) |
+| 14 | `14-rules` | A track's code can hold a rule that every empty cell on the track plays, so one section and a form are a whole song. | rules, values the form passes, voice( ), from( ), count( ) |
+
+**Chance**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 15 | `15-clouds` | The notes are not written. Each part says how many there are and where they tend to lie. | cloud( ), gauss( ), uniform( ), expo( ), poisson( ), walk( ), from( ) |
+| 16 | `16-wander` | The form chooses each next section by weighted chance, leaning on where it has just been. | chain( ) with rows of weights, choosing the form's next section |
+| 17 | `17-hearsay` | One tune is written. Every other line is learnt from it, or from another part. | phrase( ), chain( ) learnt from a tune, order:, chain(last) |
+
+**Studies**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 18 | `18-process` | One pattern of eight notes, built up, phased against itself, added to and thinned out. | build, phase( ), displace( ), with( ), top( ), times( ) |
+| 19 | `19-brackets` | Nothing here says exactly when a note sounds. Each has a window to begin in and a window to end in. | bracket( ), deal( ), proportion( ), within( ) |
+| 20 | `20-overtones` | Every pitch is a partial of one low A, and one tune of six notes sets the whole song. | harmonics( ), formula( ), expand( ), stretch( ), sway( ) |
+| 21 | `21-pure` | Just intonation that follows the harmony, one tune passed between three players, and a lead that glides. | ratios( ), share( ), glide:, drift( ) |
 
 ## Dividing the grid
 
@@ -90,7 +147,7 @@ note() | .      | note() | .      | .      | note()
 note() | .      | .      | .      | note() | .
 ```
 
-Moving a `note()` to another cell changes both when it sounds and what it plays, and a second `head` line sends another playhead over the same board. `examples/boards.tesserae` is built this way.
+Moving a `note()` to another cell changes both when it sounds and what it plays, and a second `head` line sends another playhead over the same board. `examples/12-boards.tesserae` is built this way.
 
 **Meetings.** Two playheads on the same cell at the same moment have met, and code can act on it:
 
@@ -121,7 +178,7 @@ note(0) | . | meet({ note(4) }) | . | note(2)
 
 The status line counts a cell's meetings, and the board view and the cell grid ring a cell while two playheads are on it.
 
-`examples/collisions.tesserae` is built on this: four playheads cross a silent board and a note sounds only where two collide, a kick's two playheads strike in the middle and bounce apart, and the hat and bass use `chance:`, `take(visit)`, `wander` and `shuffle`.
+`examples/13-collisions.tesserae` is built on this: four playheads cross a silent board and a note sounds only where two collide, a kick's two playheads strike in the middle and bounce apart, and the hat and bass use `chance:`, `take(visit)`, `wander` and `shuffle`.
 
 ### The View menu
 
@@ -280,7 +337,7 @@ note(step: chain(from(\kick), learn: \rhythm))               // a drum that foll
 
 `order:` is how many notes back the chain remembers, from 1 to 4. `chain(tune, order: 2)` chooses by the last two notes, so it keeps the tune's turns of phrase and sounds closer to it; a short tune leaves a high order little to choose between, and it plays the tune again. A learnt note moved up or down, `chain(tune, learn: \both) + 7`, keeps its time.
 
-`examples/hearsay.tesserae` is built on learnt chains: one tune is written, a second voice retells it with `order: 2`, and a third learns each telling from its own last one with `chain(last, or: tune, learn: \both)`, so the tune drifts as it is passed on. Its bass and hat take their rhythms from the kick.
+`examples/17-hearsay.tesserae` is built on learnt chains: one tune is written, a second voice retells it with `order: 2`, and a third learns each telling from its own last one with `chain(last, or: tune, learn: \both)`, so the tune drifts as it is passed on. Its bass and hat take their rhythms from the kick.
 
 A chain with nothing to learn from rests: `chain(last)` on a section's first playing, or `chain(from(\lead))` where the lead is silent. `or:` names a tune to learn from instead, so `note(chain(last, or: tune), step: 1/4)` begins from `tune` and afterwards learns from what it played the time before, drifting further from the tune with each playing. A rest can be written as a pitch too: `note(_)` waits its step.
 
@@ -288,7 +345,7 @@ Each `chain` in the code remembers its own place, so the same chain written twic
 
 **Sieves.** `sieve( )` builds a scale from classes `[every, from]`: `scale(sieve([3, 0], [4, 1]), root: C3)` is every third semitone from C together with every fourth from C sharp. The scale repeats where the classes line up again, which need not be an octave: `sieve(5, [7, 2])` repeats every 35 semitones, so each register has different notes. A list can be given its own repeat too: `scale([0, 3, 7, 10], period: 14)`. These are for unfamiliar scales; for music in a key, use the named ones.
 
-`examples/clouds.tesserae` uses these in a key: a rain of notes whose density the form sets for each playing, a melody that is a walk with a drawn rhythm, and a hat whose strokes are counted by `poisson`.
+`examples/15-clouds.tesserae` uses these in a key: a rain of notes whose density the form sets for each playing, a melody that is a walk with a drawn rhythm, and a hat whose strokes are counted by `poisson`.
 
 **Roll again.** Chance is only useful if you can try it again. With a cell selected, **R** (Grid > Roll the Cell Again, Ctrl+R) gives that one cell the next take of its chance, and **Shift+R** goes back to the take before. The cell shows which take it is on, every take can be had again, and nothing else in the song changes. When one is right, **Bake the Cell** writes it out as plain notes. A cell that leaves nothing to chance says so and stays as it is. `take( )` in the code still works and combines with it.
 
@@ -322,7 +379,7 @@ proportion(series, [\A, \B, \C]) | @
 if(within(bar, series) == 0, { note(0, step: 4) }, { rest(4) })
 ```
 
-`examples/brackets.tesserae` uses all four: long tones in overlapping brackets, notes dealt from small packs, a form of 2 + 1 + 2 units whose bars the bass phrases by the same series, and a new performance on every play.
+`examples/19-brackets.tesserae` uses all four: long tones in overlapping brackets, notes dealt from small packs, a form of 2 + 1 + 2 units whose bars the bass phrases by the same series, and a new performance on every play.
 
 ### One thing makes the rest
 
@@ -348,7 +405,7 @@ note(centre, step: 1) | play(tune.stretch(1/4))
 
 **A scale of tempos.** `tempoStep(7)` is the song's tempo seven steps up a scale of twelve that doubles it, as pitches rise by semitones to the octave; `tempoStep(-5)` goes down, and `tempoStep(7, 60)` counts from 60. A track's `tempo(tempoStep(7))` against another's `tempo(tempoStep(4))` are tempos in the ratio of a minor third.
 
-`examples/overtones.tesserae` uses the first, third and fourth: every pitch is a partial of one low A, a tune of six notes sets the lengths of the sections and is heard inside them stretched, narrowed and upside down, and the voice and bells swing from side to side.
+`examples/20-overtones.tesserae` uses the first, third and fourth: every pitch is a partial of one low A, a tune of six notes sets the lengths of the sections and is heard inside them stretched, narrowed and upside down, and the voice and bells swing from side to side.
 
 ### Tuning, touch and uncertainty
 
@@ -366,7 +423,7 @@ Four things after Wendy Carlos and two after Suzanne Ciani.
 
 **Drift.** `drift(8)` wanders smoothly between -1 and 1 by chance and reaches somewhere new every 8 beats, like the Buchla's Source of Uncertainty: `pan: drift(8)`, `amp: 0.3 + drift(4) / 10`. It is the same each time the song plays, and another take rolls it again. `drift(8, 1)` is a second drift, apart from the first.
 
-`examples/pure.tesserae` uses most of these: a just scale whose root the form moves from C to F to G, a tune that three instruments play between them, a lead that glides from note to note, and bells whose notes and place are called up by drift.
+`examples/21-pure.tesserae` uses most of these: a just scale whose root the form moves from C to F to G, a tune that three instruments play between them, a lead that glides from note to note, and bells whose notes and place are called up by drift.
 
 ### One pattern, changed by a rule
 
@@ -388,7 +445,7 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 
 **Uneven breath.** `tune.pad(1)` adds a beat of silence after a phrase. `play(tune.pad(deal([0, 1/2, 3/2])))` leaves a different gap after each repeat.
 
-`examples/process.tesserae` puts one eight-note pattern through all of these: it is built up a note at a time over eight rounds, phased against itself while a third part plays what results, turned into arpeggios that grow by a note a bar, and at last slowed, scattered across the octaves and left with uneven silences.
+`examples/18-process.tesserae` puts one eight-note pattern through all of these: it is built up a note at a time over eight rounds, phased against itself while a third part plays what results, turned into arpeggios that grow by a note a bar, and at last slowed, scattered across the octaves and left with uneven silences.
 
 ### Long tones, echoes and beats
 
@@ -400,7 +457,7 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 
 **Phrases joined, morphed and shifted.** `a.then(b)` is one phrase after the other. `a.morph(b, 1/2)` is half way between them, note against note in time and pitch, so `tune.morph(other, bar / 8)` turns one tune into another over eight bars. `tune.shift(2)` moves a phrase up two steps of the scale, where `transpose` counts semitones: `tune.with(tune.shift(2))` is thirds that stay in the key, and a named note first takes the nearest step.
 
-`examples/echoes.tesserae` uses all of these: a drone that holds one beating tone through each section while its level moves, a sequence whose echoes fall between its own notes, and a tune that morphs into another over eight bars with a second part a third above it.
+`examples/08-echoes.tesserae` uses all of these: a drone that holds one beating tone through each section while its level moves, a sequence whose echoes fall between its own notes, and a tune that morphs into another over eight bars with a second part a third above it.
 
 ### Feel, rolls and cuts
 
@@ -416,7 +473,7 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 
 Notes moved by any of these stay inside their cell and on a grid of 1,920 to the beat.
 
-`examples/feel.tesserae` plays one bar of drums three ways: straight; then swung, with the snare a little late, the hats loose and a rushing roll every fourth bar; then cut into eight slices and replayed in another order. The form sets how far each section swings.
+`examples/05-feel.tesserae` plays one bar of drums three ways: straight; then swung, with the snare a little late, the hats loose and a rushing roll every fourth bar; then cut into eight slices and replayed in another order. The form sets how far each section swings.
 
 ### Accents
 
@@ -426,7 +483,7 @@ Notes moved by any of these stay inside their cell and on a grid of 1,920 to the
 
 On `play`, a list goes round the phrase's notes, one value a note: `play(tune, accent: [1, 0.5, 0.5])`.
 
-`examples/stress.tesserae` plays the same notes all the way through and moves only the weight: each section's code holds an accent pattern, in fours, in threes and in seven, and in the last the cells carry accents that slide across the bar.
+`examples/06-stress.tesserae` plays the same notes all the way through and moves only the weight: each section's code holds an accent pattern, in fours, in threes and in seven, and in the last the cells carry accents that slide across the bar.
 
 ### Wavering pitch and bending time
 
@@ -438,7 +495,7 @@ On `play`, a list goes round the phrase's notes, one value a note: `play(tune, a
 
 **Uneven steps.** `steps([0, 2, 4, 7], step: [3/8, 3/8, 1/4])` gives each step its own length, going round the list, for patterns that sit on no even grid.
 
-`examples/tape.tesserae` puts a pad and a lead on one wavering reel, plays the same tune as written and then through time bent two ways, runs a plucked figure in steps of three, three and two, and has a section in seven.
+`examples/07-tape.tesserae` puts a pad and a lead on one wavering reel, plays the same tune as written and then through time bent two ways, runs a plucked figure in steps of three, three and two, and has a section in seven.
 
 ### Sampling the song itself
 
@@ -468,7 +525,7 @@ The song can record its own sound while it plays and play that back, whole or in
 - Recordings live in the sound server, not in the project file: the file keeps the instructions, and the sound is made again each time the song plays. Up to 64 are kept at once, each a minute at most.
 - Replays are drawn in a cell as hits, and Bake leaves cells that record or replay alone.
 
-`examples/resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
+`examples/10-resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
 
 ### Effects
 
@@ -525,13 +582,13 @@ Below the grid, the line under the title is the path of the selected thing's sou
 
 **What to know.** An instrument with no `out` control plays straight to the song and passes through no track or bus effects, only those on the whole song. Four of the instruments that ship are like this: `pluck`, `pulseRisset`, `sawSynth` and `waveguideFlute`. Bake leaves a cell that asks for an effect alone, since plain notes would lose it.
 
-`examples/rooms.tesserae` keeps one band playing and changes what its sound passes through: a compressor on a drum bus and a room on the whole song throughout, with the form setting how much room each section gets; a filter opening over one section; echoes and bit-crushing on the drum bus for a section each; and a driven bass and a ring-modulated lead for one cell each.
+`examples/09-rooms.tesserae` keeps one band playing and changes what its sound passes through: a compressor on a drum bus and a room on the whole song throughout, with the form setting how much room each section gets; a filter opening over one section; echoes and bit-crushing on the drum bus for a section each; and a driven bass and a ring-modulated lead for one cell each.
 
 ## The form
 
 The sections across the top are a set of blocks, not a timeline. Which of them play, in what order, how long and with which tracks is decided by the **form**: code opened by clicking the form's map at the left of the strip above the arrangement. With no form, the sections play once each, left to right.
 
-**The map.** Beside the word `form`, the form is drawn as the board it is: one small tile for each cell, sections in their own colours with their first letters, arrows as arrows, `?` for a cell that decides, `↷` for a jump, `=` for one that sets a value. While the song plays, the tile each form playhead is on lights up, so you see the playhead travel the form, round its loops and down its branches, while the strip to the right shows the same thing played out in time. With the form selected, the cell grid below shows the same board at full size for editing, with section cells in their colours. `examples/boards.tesserae` writes its form as a ring.
+**The map.** Beside the word `form`, the form is drawn as the board it is: one small tile for each cell, sections in their own colours with their first letters, arrows as arrows, `?` for a cell that decides, `↷` for a jump, `=` for one that sets a value. While the song plays, the tile each form playhead is on lights up, so you see the playhead travel the form, round its loops and down its branches, while the strip to the right shows the same thing played out in time. With the form selected, the cell grid below shows the same board at full size for editing, with section cells in their colours. `examples/12-boards.tesserae` writes its form as a ring.
 
 The form is a grid like any cell, read by the same playheads, with the same arrows, mirrors, `branch`, `if`, `jump`, `flow`, `fork`, `head` lines and place names. The difference is what takes time: a section's name plays that section, and the playhead waits there until it ends.
 
@@ -561,7 +618,7 @@ In the form, a `chain` gives a song that wanders with tendencies: it takes the s
 a: play(chain([\Verse, \Chorus], [[1, 4], [4, 1]])) | if(n < 8, { jump(a) }, { @ })
 ```
 
-The song is the same every time until the project's chance seed changes, and **Bake the Form** writes the order out as plain code. `examples/wander.tesserae` is a whole song made this way, with three sections. For choices that depend on more than the last section, `was` is the section played last, to use in an `if` or to pick a row of weights yourself.
+The song is the same every time until the project's chance seed changes, and **Bake the Form** writes the order out as plain code. `examples/16-wander.tesserae` is a whole song made this way, with three sections. For choices that depend on more than the last section, `was` is the section played last, to use in an `if` or to pick a row of weights yourself.
 
 In a cell, `visit` is how many times the form has played that section before, so a cell can change each time round: `note(seq(visit, 0, 3, 5))`.
 
@@ -630,7 +687,7 @@ set(step: 1/4, amp: 0.1)                  // prepares, for every cell on the tra
 - A cell with anything written in it replaces the rule there; it still gets what the lines above the rule prepared. A comment alone is enough, and leaves the cell silent.
 - The rule reads `visit`, `bar`, the section's code and any values the form passed, so one rule can behave differently in each section and each playing.
 - Empty cells that play the rule are drawn fainter and marked `↳ rule`. A mistake in a rule is the track's: its header is outlined in red.
-- With rules and passed values together, a piece can be a handful of track rules and a form, with cells written only for the exceptions: see `examples/rules.tesserae`.
+- With rules and passed values together, a piece can be a handful of track rules and a form, with cells written only for the exceptions: see `examples/14-rules.tesserae`.
 
 ### Reading other cells
 

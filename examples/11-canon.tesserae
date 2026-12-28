@@ -2,7 +2,7 @@
   "tempo": 104,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "scale(\\minor, root: A3)\ndef tune = steps([0, 2, 4, 7, 6, 4, 2, 1], step: 1/2)\n",
+  "setup": "// 11 · Canon: a cell can be a board: rows of tiles that a playhead walks. Here one playhead sends\n//   off a second, and the two play a canon.\n// New here: rows of tiles, > and R to turn, fork( )\n// Try: in the canon track's cell, change rest(1) to rest(1/2): the second playhead's lap is\n//   shorter, so the two meet sooner.\n// Next: 12 · Boards\n\nscale(\\minor, root: A3)\ndef tune = steps([0, 2, 4, 7, 6, 4, 2, 1], step: 1/2)\n",
   "form": "",
   "tracks": [
     {

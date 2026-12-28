@@ -2,7 +2,7 @@
   "tempo": 72,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// Overtones: every pitch is a partial of one low A, and one tune of six notes sets the whole song.\n// partials 8 to 15: eight notes to the octave, tuned as they sound and not as a piano has them\nscale(harmonics(8), root: A3)\n// the formula: [beat, step of the scale]\ndef tune = phrase([0, 0], [1, 4], [3/2, 2], [2, 5], [3, 3], [7/2, 1], beats: 4, step: 1)\n// the note of the tune a section stands for, when the form does not say\ncentre = 0\n",
+  "setup": "// 20 · Overtones: every pitch is a partial of one low A, and one tune of six notes sets the whole song.\n// New here: harmonics( ), formula( ), expand( ), stretch( ), sway( )\n// Try: change a step in the tune below, as in [1, 4] to [1, 6]: the sections' order is made from it.\n// Next: 21 · Pure\n\n// partials 8 to 15: eight notes to the octave, tuned as they sound and not as a piano has them\nscale(harmonics(8), root: A3)\n// the formula: [beat, step of the scale]\ndef tune = phrase([0, 0], [1, 4], [3/2, 2], [2, 5], [3, 3], [7/2, 1], beats: 4, step: 1)\n// the note of the tune a section stands for, when the form does not say\ncentre = 0\n",
   "form": "// a section for each note of the tune, four bars for each of its beats: 4 2 2 4 2 2\nformula(tune, [\\Still, \\Moving], bars: 4) | @\n",
   "tracks": [
     {

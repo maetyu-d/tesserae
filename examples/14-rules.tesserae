@@ -2,14 +2,14 @@
   "tempo": 112,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// Shared by every cell. Numbers are steps of D minor.\nscale(\\minor, root: D3)\n// What a playing of a section gets when the form passes it nothing.\nenergy = 0.5\nlift = 0\ndef root = seq(bar, 0, 5, 3, 4) + lift\n",
-  "form": "// One section, played many ways. Each playing is passed its own values, and the tracks' rules read them.\n// The echo track is made from the arp, whatever the arp plays.\n// The loop is played with more and more energy until the hat is busy enough, however long that takes.\ne = 0.1 | more: Loop(energy: e) | e = e + 0.3 | if(count(\\hat) < 45, { jump(more) }) | Break | Loop(energy: 1, lift: 2) | Loop(energy: 0.3, bars: 2) | @\n",
+  "setup": "// 14 · Rules: a track's code can hold a rule that every empty cell on the track plays, so one\n//   section and a form are a whole song.\n// New here: rules, values the form passes, voice( ), from( ), count( )\n// Try: in the form, change e = e + 0.3 to e + 0.15: the loop takes more rounds to get busy. Then\n//   pass lift: 4 to a Loop.\n// Next: 15 · Clouds\n\n// Shared by every cell. Numbers are steps of D minor.\nscale(\\minor, root: D3)\n// What a playing of a section gets when the form passes it nothing.\nenergy = 0.5\nlift = 0\ndef root = seq(bar, 0, 5, 3, 4) + lift\n",
+  "form": "// One section, played many ways. Each playing is passed its own values, and the tracks' rules read\n// them.\n// The echo track is made from the arp, whatever the arp plays.\n// The loop is played with more and more energy until the hat is busy enough, however long that takes.\ne = 0.1 | more: Loop(energy: e) | e = e + 0.3 | if(count(\\hat) < 45, { jump(more) }) | Break | Loop(energy: 1, lift: 2) | Loop(energy: 0.3, bars: 2) | @\n",
   "tracks": [
     {
       "id": 4,
       "name": "arp",
       "instrument": "boustroTone",
-      "code": "soft = 1\n// The whole track again, a third up and quieter, once the form asks for enough.\nvoice(\\high, lift: lift + 2, soft: 0.5 * (energy > 0.5))\nset(step: 1/4, hold: 1/8, amp: (0.04 + 0.06 * energy) * soft)\n// A rule: every empty cell on this track plays it. The busier the form asks, the more of the lower row sounds.\n> | note(root)     | note(root + 2) | note(root + 4) | v\n^ | note(root + 7) | note(root + 4) | if(chance(energy * 100), { note(root + 9) }, { rest(1/4) }) | <\n",
+      "code": "soft = 1\n// The whole track again, a third up and quieter, once the form asks for enough.\nvoice(\\high, lift: lift + 2, soft: 0.5 * (energy > 0.5))\nset(step: 1/4, hold: 1/8, amp: (0.04 + 0.06 * energy) * soft)\n// A rule: every empty cell on this track plays it. The busier the form asks, the more of the lower\n// row sounds.\n> | note(root)     | note(root + 2) | note(root + 4) | v\n^ | note(root + 7) | note(root + 4) | if(chance(energy * 100), { note(root + 9) }, { rest(1/4) }) | <\n",
       "gain": 0.7,
       "mute": false,
       "solo": false
@@ -27,7 +27,7 @@
       "id": 6,
       "name": "kick",
       "instrument": "kick808",
-      "code": "// silent when the form asks for very little; a double stroke at the end of the bar when it asks for a lot\nif(energy < 0.3, { rest(1) }, { note(step: 1, hits: 1 + (energy > 0.8) * (beat % 4 == 3)) })\n",
+      "code": "// silent when the form asks for very little; a double stroke at the end of the bar when it asks\n// for a lot\nif(energy < 0.3, { rest(1) }, { note(step: 1, hits: 1 + (energy > 0.8) * (beat % 4 == 3)) })\n",
       "gain": 0.5,
       "mute": false,
       "solo": false

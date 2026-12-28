@@ -2,7 +2,7 @@
   "tempo": 96,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "scale(\\minor, root: A3)\n",
+  "setup": "// 4 · Tempo: the speed set from code: by the form, by a section, and by one track against the rest.\n// New here: tempo( ) in the form, in a section's code and in a track's code; beats: to get there\n//   gradually\n// Try: in the form, change tempo(132, beats: 16) to tempo(160, beats: 4). In the drift track's\n//   code, change 5/4 to 3/2.\n// Next: 5 · Feel\n\nscale(\\minor, root: A3)\n",
   "form": "// speed up over the first round, hold, slow section, then back up and stop\ntempo(132, beats: 16) | Round | Round | Slow | tempo(120) | Round(bars: 2) | @\n",
   "tracks": [
     {

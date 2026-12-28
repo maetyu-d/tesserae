@@ -1,0 +1,122 @@
+{
+  "tempo": 100,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// 1 · Start: a song is a grid. Tracks go down, sections go across, and each cell holds code that\n//   makes that track's notes for that section.\n// New here: note( ), rest( ), |, step:, hold:, amp:, chord( ), steps( ), def, play( ), set( ),\n//   scale( ), transpose( ), gain( )\n// Try: click the kick's first cell and change step: 1 to step: 1/2. Then change the bass's first\n//   note from 0 to 2.\n// Next: 2 · Patterns\n\n// The setup, where you are reading now, runs before every cell: the key, and anything more than\n// one cell uses.\n// Click any cell above to read and change its code. The space bar plays and stops.\n// Numbers for notes are steps of this scale: 0 is C, 1 is D, 2 is E.\nscale(\\major, root: C3)\n// def gives something a name. steps( ) is a row of notes, one every half beat here; _ is a gap\ndef tune = steps([4, 2, 1, 2, 4, 5, 4, _], step: 1/2)\n",
+  "form": "",
+  "tracks": [
+    {
+      "id": 4,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "// A track's code runs before each of its cells. set( ) gives every note here a level.\nset(amp: 0.28)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.05)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// This track has a scale of its own, two octaves down, in place of the setup's.\nscale(\\major, root: C1)\n// modRatio: 2 keeps the FM in tune with the note\nset(amp: 0.18, modRatio: 2, modIndex: 90)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "keys",
+      "instrument": "FMRhodes1",
+      "code": "set(amp: 0.35)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "lead",
+      "instrument": "kalimba",
+      "code": "scale(\\major, root: C4)\nset(amp: 0.1)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "First",
+      "bars": 4,
+      "code": ""
+    },
+    {
+      "id": 3,
+      "name": "Second",
+      "bars": 4,
+      "code": "// A section's code runs before every cell in the section. This makes the whole of this one a\n// little quieter.\ngain(-3)\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 4,
+      "section": 1,
+      "code": "// One note, and step: 1 says the next thing comes a beat later.\n// The cell is four bars long and this is one beat, so it goes round until the cell is full.\nnote(step: 1)\n"
+    },
+    {
+      "track": 4,
+      "section": 3,
+      "code": "// | puts one thing after another: a kick, a rest, two quick kicks, a rest. Four beats, going round.\nnote(step: 1) | rest(1) | note(step: 1/2) | note(step: 1/2) | rest(1)\n"
+    },
+    {
+      "track": 5,
+      "section": 1,
+      "code": "// every half beat\nnote(step: 1/2)\n"
+    },
+    {
+      "track": 5,
+      "section": 3,
+      "code": "// amp: on a note is for that note alone: soft on the beat, louder off it\nnote(step: 1/2, amp: 0.03) | note(step: 1/2, amp: 0.08)\n"
+    },
+    {
+      "track": 6,
+      "section": 1,
+      "code": "// The first number is the pitch, as a step of the scale. hold: is how long the note sounds.\n// C, F, G, C: a bar each.\nnote(0, step: 4, hold: 3) | note(3, step: 4, hold: 3) | note(4, step: 4, hold: 3) | note(0, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 6,
+      "section": 3,
+      "code": "// two beats each: A, F, G, G\nnote(5, step: 2, hold: 3/2) | note(3, step: 2, hold: 3/2) | note(4, step: 2, hold: 3/2) | note(4, step: 2, hold: 3/2)\n"
+    },
+    {
+      "track": 7,
+      "section": 1,
+      "code": "// chord( ) stacks every other step of the scale on a note: three voices make a triad\nchord(0, voices: 3, step: 4, hold: 3) | chord(3, voices: 3, step: 4, hold: 3) | chord(4, voices: 3, step: 4, hold: 3) | chord(0, voices: 3, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "// the same chords as the bass plays under them; the last has a fourth voice\nchord(5, voices: 3, step: 2, hold: 3/2) | chord(3, voices: 3, step: 2, hold: 3/2) | chord(4, voices: 3, step: 2, hold: 3/2) | chord(4, voices: 4, step: 2, hold: 3/2)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "// silent for two bars, then the tune from the setup, by its name\nrest(8) | play(tune) | play(tune)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "// the tune as written, then an octave up: transpose( ) counts in semitones\nplay(tune) | transpose(12, { play(tune) })\n"
+    }
+  ],
+  "next_id": 9,
+  "version": 2
+}

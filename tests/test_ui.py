@@ -137,7 +137,7 @@ class EffectRows(unittest.TestCase):
     def setUp(self):
         from tesserae import ui
         self.ui = ui
-        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "rooms.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "09-rooms.tesserae"), sound=False)
         self.w.resize(1400, 1000)
         self.w.show()
         self.app.processEvents()
@@ -336,6 +336,64 @@ class EffectRows(unittest.TestCase):
         w.show_flow.setChecked(False)
         w.flow_toggled()
         self.assertTrue(w.grid.scroll.isVisible() and not w.flow_scroll.isVisible())
+
+
+class Course(unittest.TestCase):
+    """The examples are lessons in an order, and the menu offers them that way."""
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_every_lesson_is_listed_runs_and_leads_on(self):
+        import json
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        folder = Path(__file__).resolve().parent.parent / "examples"
+        course = json.loads((folder / "course.json").read_text())
+        lessons = [l for part in course for l in part["lessons"]]
+        self.assertEqual(sorted(l["file"] for l in lessons), sorted(p.stem for p in folder.glob("*.tesserae")))
+        self.assertEqual([l["file"] for l in lessons], sorted(l["file"] for l in lessons))            # in the order of their numbers
+        library = instruments.scan()
+        for i, l in enumerate(lessons):
+            p = Project.load(str(folder / (l["file"] + ".tesserae")))
+            head = p.setup.split("\n")
+            self.assertTrue(head[0].startswith(f"// {i + 1} · {l['title']}: "), head[0])
+            said = [ln for ln in head if ln.startswith(("// New here: ", "// Try: ", "// Next: "))]
+            self.assertEqual(len(said), 3, l["file"])
+            if i + 1 < len(lessons):
+                self.assertEqual(said[2], f"// Next: {i + 2} · {lessons[i + 1]['title']}")
+            score = Score(p, library)
+            self.assertIsNone(score.form_result.error, l["file"])
+            for part in score.parts:
+                for t in p.tracks:
+                    self.assertIsNone(score.result(t, part.section, part).error, f"{l['file']}: {t.name}, {part.section.name}")
+
+    def test_the_menu_and_the_next_lesson(self):
+        from tesserae import ui
+        w = ui.Main(None, sound=False)
+        try:
+            self.assertEqual(len(w.lessons), 21)
+            menu = w.examples_menu
+            texts = [a.text() for a in menu.actions() if not a.isSeparator()]
+            self.assertEqual(texts[:3], ["Start here", "1   Start", "2   Patterns"])
+            self.assertIn("Boards and rules", texts)
+            self.assertFalse(next(a for a in menu.actions() if a.text() == "Start here").isEnabled())       # a heading
+            w.next_lesson()
+            self.assertEqual((w.lesson, w.selection), (0, ("setup",)))                  # opens on the lesson's own words
+            self.assertTrue(w.editor.toPlainText().startswith("// 1 · Start: "))
+            self.assertIsNone(w.path)                                                   # an example is not saved over
+            w.next_lesson()
+            self.assertTrue(w.editor.toPlainText().startswith("// 2 · Patterns: "))
+            w.lesson = 20
+            w.next_lesson()
+            self.assertEqual(w.lesson, 20)                                              # the last has no next
+        finally:
+            w.tick.stop()
+            w.watch.stop()
+            w.saved = w.project.to_json()
+            w.close()
+            w.deleteLater()
 
 
 if __name__ == "__main__":

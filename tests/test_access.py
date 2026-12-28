@@ -20,7 +20,7 @@ try:
 except ImportError:
     QT = False
 
-EXAMPLE = str(Path(__file__).resolve().parent.parent / "examples" / "first-light.tesserae")
+EXAMPLE = str(Path(__file__).resolve().parent / "fixtures" / "first-light.tesserae")     # the song as it was before the examples became a course
 
 
 def luminance(colour):
@@ -573,7 +573,7 @@ class Explorable(unittest.TestCase):
             w.deleteLater()
 
     def test_rules_and_passed_values_are_said(self):
-        w = Main(str(Path(EXAMPLE).parent / "rules.tesserae"), sound=False)
+        w = Main(str(Path(EXAMPLE).parent.parent.parent / "examples" / "14-rules.tesserae"), sound=False)
         try:
             w.resize(1280, 800)
             w.show()

@@ -1,0 +1,158 @@
+[
+ {
+  "part": "Start here",
+  "lessons": [
+   {
+    "file": "01-start",
+    "title": "Start",
+    "about": "A song is a grid. Tracks go down, sections go across, and each cell holds code that makes that track's notes for that section.",
+    "new": "note( ), rest( ), |, step:, hold:, amp:, chord( ), steps( ), def, play( ), set( ), scale( ), transpose( ), gain( )"
+   },
+   {
+    "file": "02-patterns",
+    "title": "Patterns",
+    "about": "One short line can make a long part, when what it plays depends on the bar, the beat or chance.",
+    "new": "seq( ), bar, beat, if( ), chance( ), hits:, euclid( ) and mask( ), sectionLength, gain( ) that glides"
+   },
+   {
+    "file": "03-form",
+    "title": "Form",
+    "about": "The same song as lesson 2, with a form: one line that says which sections play, in what order, and how.",
+    "new": "the form, Section(bars:, only:, transpose:), labels and jump( ), n, @"
+   },
+   {
+    "file": "04-tempo",
+    "title": "Tempo",
+    "about": "The speed set from code: by the form, by a section, and by one track against the rest.",
+    "new": "tempo( ) in the form, in a section's code and in a track's code; beats: to get there gradually"
+   }
+  ]
+ },
+ {
+  "part": "Time and feel",
+  "lessons": [
+   {
+    "file": "05-feel",
+    "title": "Feel",
+    "about": "The same bar of drums played straight, then swung and laid back, then cut up.",
+    "new": "swing( ), late:, loose( ), rush:, cut( ), stutter( )"
+   },
+   {
+    "file": "06-stress",
+    "title": "Stress",
+    "about": "The same notes all the way through; only where the weight falls changes.",
+    "new": "accent( ) by the beat, accent: on notes, a section with its own beats to the bar"
+   },
+   {
+    "file": "07-tape",
+    "title": "Tape",
+    "about": "Pitch that wavers like a worn reel, a tune played through bent time, steps of uneven length, and a section in seven.",
+    "new": "bend:, wow( ), warp( ), steps( ) with a list of step lengths"
+   },
+   {
+    "file": "08-echoes",
+    "title": "Echoes",
+    "about": "A drone that breathes and beats, and a sequence whose echoes fall between its own notes.",
+    "new": "over( ), echo( ), beating( ), morph( ), shift( )"
+   }
+  ]
+ },
+ {
+  "part": "Sound",
+  "lessons": [
+   {
+    "file": "09-rooms",
+    "title": "Rooms",
+    "about": "The same band all through; what changes is what its sound passes through.",
+    "new": "fx( ), bus( ), to:, a setting that sweeps with over( ), beats:"
+   },
+   {
+    "file": "10-resample",
+    "title": "Resample",
+    "about": "The band plays, the tape track records it, and then the tape is the instrument.",
+    "new": "record( ), replay( ) with speed:, slices: and order:"
+   }
+  ]
+ },
+ {
+  "part": "Boards and rules",
+  "lessons": [
+   {
+    "file": "11-canon",
+    "title": "Canon",
+    "about": "A cell can be a board: rows of tiles that a playhead walks. Here one playhead sends off a second, and the two play a canon.",
+    "new": "rows of tiles, > and R to turn, fork( )"
+   },
+   {
+    "file": "12-boards",
+    "title": "Boards",
+    "about": "Every cell here is a board, and where a playhead goes decides what is heard.",
+    "new": "head, pace( ), lattice( ), edges( ), a playhead that crosses other tracks' boards, the form as a board"
+   },
+   {
+    "file": "13-collisions",
+    "title": "Collisions",
+    "about": "What is heard depends on where playheads run into each other.",
+    "new": "several playheads on one board, meet( ), whenMet( ), turn( ), wander( ), take(visit)"
+   },
+   {
+    "file": "14-rules",
+    "title": "Rules",
+    "about": "A track's code can hold a rule that every empty cell on the track plays, so one section and a form are a whole song.",
+    "new": "rules, values the form passes, voice( ), from( ), count( )"
+   }
+  ]
+ },
+ {
+  "part": "Chance",
+  "lessons": [
+   {
+    "file": "15-clouds",
+    "title": "Clouds",
+    "about": "The notes are not written. Each part says how many there are and where they tend to lie.",
+    "new": "cloud( ), gauss( ), uniform( ), expo( ), poisson( ), walk( ), from( )"
+   },
+   {
+    "file": "16-wander",
+    "title": "Wander",
+    "about": "The form chooses each next section by weighted chance, leaning on where it has just been.",
+    "new": "chain( ) with rows of weights, choosing the form's next section"
+   },
+   {
+    "file": "17-hearsay",
+    "title": "Hearsay",
+    "about": "One tune is written. Every other line is learnt from it, or from another part.",
+    "new": "phrase( ), chain( ) learnt from a tune, order:, chain(last)"
+   }
+  ]
+ },
+ {
+  "part": "Studies",
+  "lessons": [
+   {
+    "file": "18-process",
+    "title": "Process",
+    "about": "One pattern of eight notes, built up, phased against itself, added to and thinned out.",
+    "new": "build, phase( ), displace( ), with( ), top( ), times( )"
+   },
+   {
+    "file": "19-brackets",
+    "title": "Brackets",
+    "about": "Nothing here says exactly when a note sounds. Each has a window to begin in and a window to end in.",
+    "new": "bracket( ), deal( ), proportion( ), within( )"
+   },
+   {
+    "file": "20-overtones",
+    "title": "Overtones",
+    "about": "Every pitch is a partial of one low A, and one tune of six notes sets the whole song.",
+    "new": "harmonics( ), formula( ), expand( ), stretch( ), sway( )"
+   },
+   {
+    "file": "21-pure",
+    "title": "Pure",
+    "about": "Just intonation that follows the harmony, one tune passed between three players, and a lead that glides.",
+    "new": "ratios( ), share( ), glide:, drift( )"
+   }
+  ]
+ }
+]

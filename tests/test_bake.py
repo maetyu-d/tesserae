@@ -26,7 +26,7 @@ class Bake(unittest.TestCase):
     def setUpClass(cls):
         cls.library = instruments.scan()
 
-    def load(self, name="rules"):
+    def load(self, name="14-rules"):
         self.p = Project.load(str(EXAMPLES / f"{name}.tesserae"))
         self.score = Score(self.p, self.library)
         self.tracks = {t.name: t for t in self.p.tracks}
@@ -49,7 +49,7 @@ class Bake(unittest.TestCase):
         self.assertIn(69, [e.pitch for e in sc.result(arp, loop).events])
 
     def test_a_swung_late_and_loose_cell_bakes_where_its_notes_fell(self):
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "05-feel.tesserae"))
         sc = Score(p, instruments.scan())
         by = {t.name: t for t in p.tracks}
         laid = next(s for s in p.sections if s.name == "Laid")
@@ -60,7 +60,7 @@ class Bake(unittest.TestCase):
             self.assertIn("swing(50) | loose(0) | accent(1) | set(late: 0)", p.cell(by[name], laid))
 
     def test_a_cell_on_an_accented_track_bakes_at_the_levels_heard(self):
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "05-feel.tesserae"))
         sc = Score(p, instruments.scan())
         kick = next(t for t in p.tracks if t.name == "kick")
         kick.code += "accent([1, 0.5])\n"
@@ -70,7 +70,7 @@ class Bake(unittest.TestCase):
         self.assertTrue(bake.same_notes(sc.result(kick, p.sections[0]).events, before))
 
     def test_a_cell_that_records_or_replays_is_left_alone(self):
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "05-feel.tesserae"))
         sc = Score(p, instruments.scan())
         kick = next(t for t in p.tracks if t.name == "kick")
         old = "record(\\x, beats: 4) | play(kicks) | replay(\\x, step: 4)\n"
@@ -89,7 +89,7 @@ class Bake(unittest.TestCase):
         self.assertEqual(notes(sc, echo, loop), before)
 
     def test_every_cell_of_every_example_bakes_exactly(self):
-        for name in ("rules", "form", "tempo", "first-light", "fork-canon"):
+        for name in ("14-rules", "03-form", "04-tempo", "02-patterns", "11-canon", "01-start"):
             sc = self.load(name)
             for t in self.p.tracks:
                 for s in self.p.sections:
@@ -173,7 +173,7 @@ class Bake(unittest.TestCase):
         self.assertEqual(len(sc.parts), 7)
 
     def test_forms_with_tempo_and_settings(self):
-        for name in ("form", "tempo"):
+        for name in ("03-form", "04-tempo"):
             sc = self.load(name)
             before, bpm = song(sc), [sc.tempo_map.bpm(b) for b in range(0, int(sc.length), 3)]
             bake.form(sc)
