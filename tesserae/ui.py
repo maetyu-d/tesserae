@@ -2,6 +2,7 @@
 
 import base64
 import bisect
+import concurrent.futures
 import functools
 import json
 import os
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, importing, instruments, lang
+from . import audio, bake, frozen, importing, instruments, lang
 from .model import Project
 from .score import FORM_BARS, Score
 
@@ -237,6 +238,13 @@ There, click a tile and the keys work inside the board: arrows move, typing writ
 Esc leaves (F2 goes back in). One past the last column or row is a new one. Drag a tile to another to change their
 places, and drag the small mark where a playhead sets out to move its start. A track's rule, shown in its empty
 cells, is edited the same way.</p>
+<p><b>Audio in place:</b> Cell &gt; Render to Audio has a cell play as a sound file instead of from its code, which is kept
+underneath and can still be edited. The sound is the instrument's alone, so the track's level, effects, <code>gain( )</code> and bus go on
+working. If its notes, tempo or instrument change, it is marked out of date and goes on playing the same audio until you choose
+Render Again or Back to Code. The Track and Section menus do the same for all their cells at once, and Cell &gt; Render Everything Out of
+Date brings the whole song up to date. Render with Its Track's Effects puts the track's own <code>fx( )</code> in the audio as well.</p>
+<p><b>Named audio:</b> Cell &gt; Name This Audio keeps a copy under a name, cut to the length of its section, and then
+<code>replay(\\drums)</code> plays it in any cell, with all of replay's slices, speeds and orders. File &gt; This Project's Sounds lists them.</p>
 <p>Bake, in the Cell, Track and Section menus, writes what a cell, a track's generated cells or the form plays as plain code to edit by hand.</p>
 <h4>TEMPO</h4>
 <p><code>tempo(90)</code> · <code>tempo(140, beats: 16)</code> glides there. In the form or a section's code it is
@@ -1218,6 +1226,8 @@ class Grid(QWidget):
                     gives += meetings_text(res)
                 if m.project.take(t, s):
                     gives += f", take {m.project.take(t, s) + 1}"
+                if m.audio_said(t, s):
+                    gives += ", " + m.audio_said(t, s)
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
                                  QRectF(x, y, w, ROW_H), spoken(code, "Code"), go("cell", t.id, s.id)))
             names = [v.name for v in m.score.voices(t)]
@@ -1398,7 +1408,7 @@ class Grid(QWidget):
                         p.setPen(QColor(DIM))
                         p.drawText(QRectF(r.x(), r.y() + 4, r.width() - 6, 14), Qt.AlignRight | Qt.AlignVCenter, tag)
                         p.setOpacity(0.75 if audible else 0.4)
-                    self.draw_roll(p, band.adjusted(4, 0, -4, -3), res.events + more, proj.section_beats(s),
+                    self.draw_sound(p, band.adjusted(4, 0, -4, -3), track, s, res.events + more, proj.section_beats(s),
                                    colour.lighter(120) if audible else QColor(DIM))
                     p.setOpacity(1.0)
                 elif code.strip():
@@ -1421,7 +1431,7 @@ class Grid(QWidget):
                                 x += char_w * len(text)
                         p.setOpacity(1.0)
                         band = QRectF(r.x(), r.y() + block + 6, r.width(), r.height() - block - 8)
-                        self.draw_roll(p, band.adjusted(4, 0, -4, -2), events, beats, colour.lighter(120) if audible else QColor(DIM))
+                        self.draw_sound(p, band.adjusted(4, 0, -4, -2), track, s, events, beats, colour.lighter(120) if audible else QColor(DIM))
                         events = []
                     lines = []
                     if show == "caption":
@@ -1432,20 +1442,22 @@ class Grid(QWidget):
                     for li, line in enumerate(lines):
                         p.drawText(QPointF(r.x() + 8, r.y() + 16 + li * 12), line)
                     top = 24 if lines else 6
-                    if events:
+                    if events or show not in ("over", "code") and proj.audio.get((track.id, s.id)):
                         band = QRectF(r.x(), r.y() + top, r.width(), r.height() - top - 2)
-                        self.draw_roll(p, band.adjusted(4, 0, -4, -4), events, beats, colour.lighter(120) if audible else QColor(DIM))
+                        self.draw_sound(p, band.adjusted(4, 0, -4, -4), track, s, events, beats, colour.lighter(120) if audible else QColor(DIM))
                 elif res.rule:              # nothing written here: the track's rule plays, drawn fainter and tagged
                     p.setFont(small)
                     p.setPen(QColor(DIM))
                     p.drawText(QPointF(r.x() + 8, r.y() + 16), "↳ rule")
                     band = QRectF(r.x(), r.y() + 24, r.width(), r.height() - 26)
                     p.setOpacity(0.75 if audible else 0.4)
-                    self.draw_roll(p, band.adjusted(4, 0, -4, -4), res.events + more, proj.section_beats(s),
+                    self.draw_sound(p, band.adjusted(4, 0, -4, -4), track, s, res.events + more, proj.section_beats(s),
                                    colour.lighter(120) if audible else QColor(DIM))
                     p.setOpacity(1.0)
                 else:
                     band = r
+                    if proj.audio.get((track.id, s.id)):        # its code has been cleared, and its audio still plays
+                        self.draw_sound(p, r.adjusted(4, 24, -4, -4), track, s, [], proj.section_beats(s), colour.lighter(120) if audible else QColor(DIM))
                 order = [t.name for t in proj.tracks]
                 crossed = sorted({v[3] for v in res.visits}, key=lambda n: order.index(n) if n in order else len(order)) \
                     if not res.error else []
@@ -1470,6 +1482,7 @@ class Grid(QWidget):
                     p.drawText(QPointF(r.x() + 9, r.bottom() - 7), words)
                 if trims.get(track.id) and s.id in firsts:
                     self.draw_trim(p, band, trims[track.id], float(firsts[s.id].start), proj.section_beats(s))
+                self.draw_audio_tag(p, r, track, s, small, res.error)
                 p.restore()
                 if res.error or chosen:
                     p.setBrush(Qt.NoBrush)
@@ -2122,6 +2135,45 @@ class Grid(QWidget):
                 w = max(2.0, min(e.hold / length * r.width(), r.right() - x) - 1)
                 p.drawRect(QRectF(x, y, w, h))
 
+    def draw_sound(self, p, r, track, section, events, beats, colour):
+        """A cell's notes, or the outline of the audio that plays in their place."""
+        take = self.main.audio_take(track, section)
+        shape = take and self.main.files.shape(take["file"])
+        if not shape:
+            return self.draw_roll(p, r, events, beats, colour)
+        if r.width() < 4 or r.height() < 6:
+            return
+        score, part = self.main.score, self.main.score.first(section)
+        start = part.start if part else self.project.section_start(section)
+        m = score.tempo_map
+        whole = m.seconds(start + beats) - m.seconds(start)         # the cell is as wide as its section is long
+        top = max(max(high, -low) for low, high in shape) or 1.0
+        step, mid = take["seconds"] / len(shape) / whole * r.width(), r.center().y()
+        up, down, x = [], [], r.x()
+        i, each = 0, max(1, int(1 / step)) if step else 1           # no finer than the screen
+        while i < len(shape) and x <= r.right():
+            some = shape[i:i + each]
+            up.append(QPointF(x, mid - max(h for _, h in some) / top * r.height() / 2 - 0.5))
+            down.append(QPointF(x, mid - min(low for low, _ in some) / top * r.height() / 2 + 0.5))
+            i, x = i + each, x + step * each
+        p.setPen(Qt.NoPen)
+        p.setBrush(colour)
+        p.drawPolygon(QPolygonF(up + down[::-1]))
+
+    def draw_audio_tag(self, p, r, track, section, font, error):
+        """The mark on a cell that plays audio, or is being rendered."""
+        words, tint = self.main.audio_words(track, section, short=r.width() < 150)
+        if not words:
+            return
+        p.setFont(font)
+        wide = p.fontMetrics().horizontalAdvance(words)
+        box = QRectF(r.right() - wide - (32 if error else 14), r.y() + 4, wide + 10, 16)
+        p.setPen(QPen(QColor(tint), 1))
+        p.setBrush(QColor(14, 15, 19, 235))
+        p.drawRoundedRect(box, 4, 4)
+        p.setPen(QColor(tint))
+        p.drawText(box, Qt.AlignCenter, words)
+
     # -- keys ------------------------------------------------------------------
     def spot(self):
         """(track index, section index) of the selection; -1 is the header row or column."""
@@ -2284,6 +2336,16 @@ class Grid(QWidget):
             a.triggered.connect(lambda: m.roll(-1, track, section))
             menu.addAction("Bake cell").triggered.connect(lambda: m.bake("cell", track, section))
             menu.addSeparator()
+            has = bool(m.project.audio.get((track.id, section.id)))
+            menu.addAction("Render again" if has else "Render to audio").triggered.connect(lambda: m.render_cell(track, section))
+            menu.addAction("Render with its track's effects").triggered.connect(lambda: m.render_cell(track, section, True))
+            a = menu.addAction("Back to code")
+            a.setEnabled(has)
+            a.triggered.connect(lambda: m.back_to_code(track, section))
+            a = menu.addAction("Name this audio…")
+            a.setEnabled(bool(m.audio_take(track, section)))
+            a.triggered.connect(lambda: m.name_audio(track, section))
+            menu.addSeparator()
         if kind in ("track", "mute", "solo", "cell"):
             sub = menu.addMenu("Instrument")
             m.fill_instrument_menu(sub, lambda name: m.set_instrument(track, name))
@@ -2291,6 +2353,12 @@ class Grid(QWidget):
             menu.addAction("Add track below…").triggered.connect(
                 lambda: m.pick_instrument(lambda name: m.add_track(name, track), where))
             menu.addAction("Remove track").triggered.connect(lambda: m.remove_track(track))
+            if kind != "cell":
+                menu.addSeparator()
+                menu.addAction("Render track to audio").triggered.connect(lambda: m.render_track(track))
+                b = menu.addAction("Track back to code")
+                b.setEnabled(m.has_audio(track=track))
+                b.triggered.connect(lambda: m.track_to_code(track))
             menu.addSeparator()
         if kind in ("section", "edge", "cell"):
             menu.addAction("Add section after").triggered.connect(lambda: m.add_section(section))
@@ -2306,6 +2374,12 @@ class Grid(QWidget):
             a = menu.addAction("Remove section")
             a.setEnabled(len(m.project.sections) > 1)
             a.triggered.connect(lambda: m.remove_section(section))
+            if kind != "cell":
+                menu.addSeparator()
+                menu.addAction("Render section to audio").triggered.connect(lambda: m.render_section(section))
+                b = menu.addAction("Section back to code")
+                b.setEnabled(m.has_audio(section=section))
+                b.triggered.connect(lambda: m.section_to_code(section))
         if not menu.isEmpty():
             menu.exec(where)
 
@@ -2876,6 +2950,8 @@ class Access(QDialog):
 
 
 class Main(QMainWindow):
+    rendered = Signal(object)       # a cell has been rendered to audio, or could not be, away from the window
+
     def __init__(self, path=None, sound=True):
         super().__init__()
         self.shipped = instruments.scan()       # what tesserae has itself; a project's own SynthDefs are added to it
@@ -2883,6 +2959,11 @@ class Main(QMainWindow):
         self.own = {}                           # the project's own SynthDefs, as last put in the library
         self.project = Project.blank()
         self.score = Score(self.project, self.library)
+        self.files = self.score.files = frozen.Store()     # the sound files of cells rendered to audio
+        self.rendering = {}       # (track id, section id) -> the number of the rendering under way
+        self.renderings, self.batches = 0, {}      # how many have been asked for; number -> what is known of one under way
+        self.workers = concurrent.futures.ThreadPoolExecutor(2)
+        self.rendered.connect(self.take_in)
         self.server = self.player = None
         self.path = None
         self.selection = ("setup",)
@@ -3108,6 +3189,26 @@ class Main(QMainWindow):
         self.code_split.splitterMoved.connect(lambda *_: setattr(self, "code_fitted", False))
         v.addLayout(head)
         v.addWidget(self.route)
+        self.audio_label = QLabel()         # said while the selected cell plays audio, with what can be done about it
+        self.audio_label.setFont(mono(11))
+        self.audio_label.setMinimumWidth(1)
+        self.audio_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.audio_again, self.audio_back = QPushButton("Render Again"), QPushButton("Back to Code")
+        self.audio_again.clicked.connect(lambda: self.render_cell())
+        self.audio_back.clicked.connect(lambda: self.back_to_code())
+        self.audio_box = QWidget()
+        h = QHBoxLayout(self.audio_box)
+        h.setContentsMargins(2, 0, 2, 4)
+        h.setSpacing(6)
+        h.addWidget(self.audio_label, 1)
+        self.audio_name = QPushButton("Name…")
+        self.audio_name.setToolTip("Name this audio, so that replay( ) can play and slice it in any cell")
+        self.audio_name.clicked.connect(lambda: self.name_audio())
+        h.addWidget(self.audio_name)
+        h.addWidget(self.audio_again)
+        h.addWidget(self.audio_back)
+        self.audio_box.hide()
+        v.addWidget(self.audio_box)
         self.strip = Strip(strip)
         v.addWidget(self.strip)
         v.addWidget(self.code_split, 1)
@@ -3192,6 +3293,8 @@ class Main(QMainWindow):
         act(m, "Import a Folder of SynthDefs…", lambda: self.import_synthdefs(folder=True))
         self.own_menu = m.addMenu("This Project's SynthDefs")
         self.own_menu.aboutToShow.connect(self.fill_own_menu)
+        self.sounds_menu = m.addMenu("This Project's Sounds")
+        self.sounds_menu.aboutToShow.connect(self.fill_sounds_menu)
         m.addSeparator()
         act(m, "Export WAV…", self.export, "Ctrl+E")
 
@@ -3256,7 +3359,9 @@ class Main(QMainWindow):
         fold = act(m, "Fold or Unfold Its Voices", lambda: t() and self.grid.fold(t()), "Ctrl+Alt+V")
         m.addSeparator()
         bake = act(m, "Bake the Track's Generated Cells", lambda: self.bake("track"), "Ctrl+Shift+B")
-        live(m, [(a, t) for a in (below, self.sound_menu.menuAction(), rename, remove, mute, solo, fold, bake)],
+        freeze = act(m, "Render the Track to Audio", self.render_track)
+        thaw = act(m, "Track Back to Code", self.track_to_code)
+        live(m, [(freeze, t), (thaw, lambda: t() and self.has_audio(track=t()))] + [(a, t) for a in (below, self.sound_menu.menuAction(), rename, remove, mute, solo, fold, bake)],
              [(mute, lambda: t() and t().mute), (solo, lambda: t() and t().solo)])
 
         m = self.menus["Section"] = mb.addMenu("Section")
@@ -3268,7 +3373,9 @@ class Main(QMainWindow):
         remove = act(m, "Remove Section", lambda: sec() and self.remove_section(sec()))
         m.addSeparator()
         act(m, "Bake the Form", lambda: self.bake("form"), "Ctrl+Alt+B")
-        live(m, [(again, sec), (rename, sec), (split, lambda: sec() and sec().bars >= 2),
+        freeze = act(m, "Render the Section to Audio", self.render_section)
+        thaw = act(m, "Section Back to Code", self.section_to_code)
+        live(m, [(freeze, sec), (thaw, lambda: sec() and self.has_audio(section=sec())), (again, sec), (rename, sec), (split, lambda: sec() and sec().bars >= 2),
                  (remove, lambda: sec() and len(self.project.sections) > 1)])
 
         m = self.menus["Cell"] = mb.addMenu("Cell")
@@ -3280,7 +3387,17 @@ class Main(QMainWindow):
         back = act(m, "Roll Back to the Take Before", lambda: self.roll(-1), "Ctrl+Shift+R")
         m.addSeparator()
         bake = act(m, "Bake the Cell", lambda: self.bake("cell"), "Ctrl+B")
-        live(m, [(copy, cell), (clear, cell), (roll, cell), (bake, cell), (paste, lambda: cell() and self.clipboard is not None),
+        m.addSeparator()
+        freeze = act(m, "Render to Audio", self.render_cell, "Ctrl+Shift+A")
+        fx = act(m, "Render with Its Track's Effects", lambda: self.render_cell(wet=True))
+        thaw = act(m, "Back to Code", self.back_to_code)
+        name = act(m, "Name This Audio…", self.name_audio)
+        m.addSeparator()
+        old = act(m, "Render Everything Out of Date", self.render_old, "Ctrl+Alt+E")
+        has = lambda: cell() and self.project.audio.get((t().id, sec().id))
+        m.aboutToShow.connect(lambda: freeze.setText("Render Again" if has() else "Render to Audio"))
+        live(m, [(copy, cell), (clear, cell), (roll, cell), (bake, cell), (freeze, cell), (fx, cell), (thaw, has), (old, self.out_of_date),
+                 (name, lambda: cell() and self.audio_take(t(), sec())), (paste, lambda: cell() and self.clipboard is not None),
                  (back, lambda: cell() and self.project.take(t(), sec()) > 0)])
 
         # Play: hearing it
@@ -3681,6 +3798,7 @@ class Main(QMainWindow):
         self.use_synths()
         if self.project.indeterminate:      # its seed is not kept with it: stay with the performance that is showing
             self.project.seed = seed
+        self.use_audio()
         self.grid.resize_to_project()
         self.fit()
         self.select(self.selection)
@@ -3734,6 +3852,8 @@ class Main(QMainWindow):
                 text += meetings_text(r)
             if self.project.take(t, s):
                 text += f". Take {self.project.take(t, s) + 1}"
+            if self.audio_said(t, s):
+                text += ". " + self.audio_said(t, s).capitalize()
         elif k == "form":
             r, parts = self.score.form_result, self.score.parts
             bars = round(self.score.where(self.score.length)[0], 3)
@@ -3765,6 +3885,7 @@ class Main(QMainWindow):
         self.route.setText(html)
         self.route.setToolTip(self.route_said)
         self.route.setVisible(bool(html))
+        self.show_audio()
         self.show_effects(self.player.position if self.player and self.player.playing else None)
         self.status.setText(text)             # mistakes go under the code; anything else beside the title
         self.status.setStyleSheet(f"color:{colour}")
@@ -4112,6 +4233,292 @@ class Main(QMainWindow):
         self.changed(structure=True)
         self.announce(said + ". Undo brings the code back.", force=True)
 
+    # -- cells rendered to audio -------------------------------------------------
+    def audio_take(self, track, section):
+        """What the project keeps of the audio in a cell's first playing, if there is any and it can be found."""
+        entry = self.project.audio.get((track.id, section.id))
+        if not entry or self.score.audio_state(track, section) == "lost":
+            return None
+        return entry["takes"][next((n for n in entry["plays"] if n is not None), 0)]
+
+    def audio_words(self, track, section, short=False):
+        """The mark for a cell's corner, and its colour."""
+        if (track.id, section.id) in self.rendering:
+            return "…" if short else "rendering…", TEXT
+        state = self.score.audio_state(track, section)
+        what = "audio + fx" if state and self.project.audio[(track.id, section.id)].get("wet") else "audio"
+        if state == "old":
+            return "audio !" if short else what + ", out of date", ACCENT
+        if state == "lost":
+            return "no audio" if short else "audio missing", BAD
+        return ("audio" if short else what, TEXT) if state else ("", TEXT)
+
+    def audio_said(self, track, section):
+        if (track.id, section.id) in self.rendering:
+            return "rendering to audio"
+        state = self.score.audio_state(track, section)
+        fx = " with its effects" if state and self.project.audio[(track.id, section.id)].get("wet") else ""
+        return {"audio": f"playing as audio{fx}", "old": f"playing as audio{fx}, out of date",
+                "lost": "its audio is missing, so its code plays", "": ""}[state]
+
+    def show_audio(self):
+        """The line above the code while the selected cell plays audio."""
+        t, s = (self.sel_track(), self.sel_section()) if self.selection[0] == "cell" else (None, None)
+        busy = bool(t and s) and (t.id, s.id) in self.rendering
+        state = self.score.audio_state(t, s) if t and s else ""
+        fx = ", its track's effects included" if state and self.project.audio[(t.id, s.id)].get("wet") else ""
+        words = ("Rendering to audio…" if busy else
+                 {"audio": f"This cell plays as audio{fx}. Its code is kept underneath.",
+                  "old": f"This cell plays as audio{fx}, and something it was made from has changed since.",
+                  "lost": "This cell's audio is missing, so its code plays."}.get(state, ""))
+        self.audio_label.setText(words)
+        self.audio_label.setToolTip(words)
+        self.audio_label.setStyleSheet(f"color:{BAD if state == 'lost' else ACCENT if state == 'old' and not busy else TEXT}")
+        self.audio_name.setVisible(state in ("audio", "old") and not busy)
+        self.audio_again.setVisible(bool(state) and not busy)
+        self.audio_back.setVisible(bool(state) and not busy)
+        self.audio_box.setVisible(bool(words))
+
+    def render_cell(self, track=None, section=None, wet=None):
+        """Have a cell play as audio: its notes are written to a file in the background, and its code is kept.
+        wet puts its track's own effects in the audio; left out, they stay as they were for this cell."""
+        given = track is not None and section is not None       # from a cell's own menu
+        track, section = track or self.sel_track(), section or self.sel_section()
+        if not (given or self.selection[0] == "cell") or not track or not section:
+            return self.announce("Select a cell to render to audio.", force=True)
+        self.render_cells([(track, section)], f"{track.name}, {section.name}", one=True, wet=wet)
+
+    def render_track(self, track=None):
+        track = track or self.sel_track()
+        if not track:
+            return self.announce("Select a track, or one of its cells, to render to audio.", force=True)
+        self.render_cells([(track, s) for s in self.project.sections], track.name)
+
+    def render_section(self, section=None):
+        section = section or self.sel_section()
+        if not section:
+            return self.announce("Select a section, or a cell in it, to render to audio.", force=True)
+        self.render_cells([(t, section) for t in self.project.tracks], section.name)
+
+    def out_of_date(self):
+        """The cells whose audio is not what their code would play now, or cannot be found."""
+        return [(t, s) for t in self.project.tracks for s in self.project.sections
+                if self.score.audio_state(t, s) in ("old", "lost")] if self.project.audio else []
+
+    def render_old(self):
+        cells = self.out_of_date()
+        if not cells:
+            return self.announce("No audio is out of date.", force=True)
+        self.render_cells(cells, "what was out of date")
+
+    def render_cells(self, cells, label, one=False, wet=None):
+        """Render cells in the background, and put their audio in place together, as one undo step. Of several, those
+        whose audio is already right are left alone. They are worked out one at a time, so the window goes on answering."""
+        todo = [(t.id, s.id) for t, s in cells if (one or self.score.audio_state(t, s) != "audio")
+                and (one or (t.id, s.id) not in self.rendering)]
+        if not todo:
+            return self.announce(f"Everything in {label} that can play as audio already does.", force=True)
+        self.renderings += 1
+        number = self.renderings
+        self.batches[number] = dict(label=label, one=one, wet=wet, todo=todo, asked=len(todo), out=0, made={}, refused=[], silent=[])
+        for key in todo:
+            self.rendering[key] = number
+        if not one:
+            self.announce(f"Rendering {label} to audio", force=True)
+        self.plan_next(number)
+
+    def plan_next(self, number):
+        """Work out the next cell of a batch, and hand it to be rendered."""
+        batch = self.batches.get(number)
+        if not batch:
+            return                      # another project has been opened
+        if batch["todo"]:
+            key = batch["todo"].pop(0)
+            track, section = self.by_id(self.project.tracks, key[0]), self.by_id(self.project.sections, key[1])
+            if self.rendering.get(key) == number and track and section:
+                try:
+                    wet = self.project.audio.get(key, {}).get("wet") if batch["wet"] is None else batch["wet"]
+                    job, folder = frozen.plan(self.score, track, section, wet), self.files.work
+                except frozen.Refused as e:
+                    del self.rendering[key]
+                    batch["silent" if isinstance(e, frozen.Silent) else "refused"].append((f"{track.name}, {section.name}", str(e)))
+                else:
+                    batch["out"] += 1
+
+                    def work():
+                        try:
+                            made, wrong = frozen.run(job, folder), ""
+                        except Exception as e:
+                            made, wrong = None, str(e) or type(e).__name__
+                        try:
+                            self.rendered.emit((job, number, made, wrong))
+                        except RuntimeError:
+                            pass                    # the window has gone
+                    self.workers.submit(work)
+                    if batch["one"]:
+                        self.announce(f"Rendering {job.label} to audio", force=True)
+            if batch["todo"]:
+                QTimer.singleShot(0, self, lambda: self.plan_next(number))
+        self.finish(number)
+        self.refresh()
+
+    def take_in(self, done):
+        """A cell's audio is ready: keep it until the rest of its batch is."""
+        job, number, made, wrong = done
+        batch, key = self.batches.get(number), (job.track, job.section)
+        if not batch:
+            return                      # another project is open
+        batch["out"] -= 1
+        if self.rendering.get(key) == number:       # else it was asked for again since, or sent back to code
+            if wrong:
+                del self.rendering[key]
+                batch["refused"].append((job.label, wrong))
+            else:
+                batch["made"][key] = made
+        self.finish(number)
+
+    def finish(self, number):
+        """Put a batch's audio in place once all of it is ready, and say what became of it."""
+        batch = self.batches[number]
+        if batch["todo"] or batch["out"]:
+            if not batch["one"]:
+                done = batch["asked"] - len(batch["todo"]) - batch["out"]
+                self.statusBar().showMessage(f"Rendering {batch['label']} to audio: {done} of {batch['asked']} cells")
+            return
+        del self.batches[number]
+        ready = []
+        for key, made in batch["made"].items():
+            track, section = self.by_id(self.project.tracks, key[0]), self.by_id(self.project.sections, key[1])
+            if self.rendering.get(key) == number:
+                del self.rendering[key]
+                if track and section:
+                    ready.append((track, section, made))
+        if ready:
+            self.checkpoint()
+            self.typing = False         # what is typed after this is an undo step of its own
+            for track, section, made in ready:
+                self.project.set_audio(track, section, made)
+            self.use_audio()
+        self.refresh()
+        label, refused, silent = batch["label"], batch["refused"], batch["silent"]
+        if batch["one"]:
+            if ready:
+                ways = len(ready[0][2]["takes"])
+                self.announce(f"{label} now plays as audio" + (" with its track's effects in it" if ready[0][2].get("wet") else "") + (f", in the {ways} ways it plays over the song" if ways > 1 else "")
+                              + ". Its code is kept; Back to Code returns to it.", force=True)
+            elif refused or silent:
+                self.announce(f"Not rendered: {(refused or silent)[0][1]}.", force=True)
+            return
+        said = (f"Rendered {label}: {len(ready)} cell{'s' if len(ready) != 1 else ''} now play{'s' if len(ready) == 1 else ''} as audio" if ready
+                else f"Nothing in {label} was rendered")
+        if refused:
+            said += ". Left as code: " + "; ".join(f"{who} ({why})" for who, why in refused[:3])
+            said += f"; and {len(refused) - 3} more" if len(refused) > 3 else ""
+        elif not ready and silent:
+            said += ": nothing plays there"
+        self.announce(said + ".", force=True)
+
+    def back_to_code(self, track=None, section=None):
+        given = track is not None and section is not None
+        track, section = track or self.sel_track(), section or self.sel_section()
+        if not (given or self.selection[0] == "cell") or not track or not section:
+            return self.announce("Select a cell that plays as audio.", force=True)
+        self.cells_to_code([(track, section)], f"{track.name}, {section.name}")
+
+    def track_to_code(self, track=None):
+        track = track or self.sel_track()
+        if track:
+            self.cells_to_code([(track, s) for s in self.project.sections], track.name)
+
+    def section_to_code(self, section=None):
+        section = section or self.sel_section()
+        if section:
+            self.cells_to_code([(t, section) for t in self.project.tracks], section.name)
+
+    def cells_to_code(self, cells, label):
+        """Have cells play from their code again, as one undo step, and call off any that are being rendered."""
+        busy = [self.rendering.pop((t.id, s.id), None) for t, s in cells]
+        had = [(t, s) for t, s in cells if (t.id, s.id) in self.project.audio]
+        if had:
+            self.checkpoint()
+            for t, s in had:
+                self.project.set_audio(t, s, None)
+        elif not any(busy):
+            return self.announce(f"{label} already plays from its code.", force=True)
+        self.refresh()
+        self.announce(f"{label} plays from its code.", force=True)
+
+    def has_audio(self, track=None, section=None):
+        """Whether any cell of a track, or of a section, plays as audio or is about to."""
+        return any((track is None or t == track.id) and (section is None or s == section.id)
+                   for t, s in [*self.project.audio, *self.rendering])
+
+    def use_audio(self):
+        """Have the server read in the files the song now needs, ahead of when they sound."""
+        if self.server and self.project.audio:
+            self.server.prepare(list(self.score.takes_in_use()))
+        if self.player and self.project.sounds:
+            self.player.hear_sounds()
+
+    # -- named sounds ------------------------------------------------------------
+    def all_code(self):
+        p = self.project
+        return [p.setup, *(x.code for x in p.tracks), *(x.code for x in p.sections), *p.cells.values()]
+
+    def name_audio(self, track=None, section=None, name=None):
+        """Keep a cell's audio under a name, for replay( ) to play and slice in any cell. It is a copy: rendering the
+        cell again, or going back to its code, leaves it as it is until the name is given again."""
+        given = track is not None and section is not None
+        track, section = track or self.sel_track(), section or self.sel_section()
+        if not (given or self.selection[0] == "cell") or not track or not section or not self.audio_take(track, section):
+            return self.announce("Select a cell that plays as audio.", force=True)
+        if name is None:
+            usual = re.sub(r"\W+", "", track.name.title().replace("_", "")) or "Sound"
+            usual = (usual[0].lower() + usual[1:] if usual[0].isalpha() else "sound")
+            name, ok = QInputDialog.getText(self, "Name This Audio", "A name for replay( ) to play it by:", text=usual)
+            if not ok:
+                return
+        name = name.strip().lstrip("\\")
+        if not frozen.SAID.match(name):
+            return self.announce("A sound's name is letters and numbers, starting with a letter.", force=True)
+        if any(re.search(r"record\(\s*(?:name:\s*)?\\" + name + r"\b", code) for code in self.all_code()):
+            return self.announce(f"The song already records something as \\{name}; choose another name.", force=True)
+        try:
+            kept = frozen.named(self.project.audio[(track.id, section.id)], self.files)
+        except (frozen.Refused, OSError, ValueError) as e:
+            return self.announce(f"Not named: {e}.", force=True)
+        again = name in self.project.sounds
+        self.checkpoint()
+        self.typing = False
+        self.project.sounds[name] = kept
+        self.use_audio()
+        self.refresh()
+        self.announce(f"{'Replaced' if again else 'Named'} \\{name}. In any cell, replay(\\{name}) plays it, and "
+                      f"replay(\\{name}, slices: 8, order: [0, 3, 2, 1]) slices it.", force=True)
+
+    def sound_used(self, name):
+        return any(re.search(r"replay\(\s*(?:name:\s*)?\\" + re.escape(name) + r"\b", code) for code in self.all_code())
+
+    def fill_sounds_menu(self):
+        menu = self.sounds_menu
+        menu.clear()
+        for name in sorted(self.project.sounds, key=str.lower):
+            sub = menu.addMenu(name)
+            sub.addAction(f"{self.project.sounds[name]['seconds']:.1f} seconds").setEnabled(False)
+            a = sub.addAction("Remove from This Project")
+            if self.sound_used(name):
+                a.setEnabled(False)
+                a.setText("Remove from This Project (it is in use)")
+            a.triggered.connect(lambda _=False, n=name: self.remove_sound(n))
+        if menu.isEmpty():
+            menu.addAction("None yet: render a cell to audio, then Cell > Name This Audio").setEnabled(False)
+
+    def remove_sound(self, name):
+        self.checkpoint()
+        self.project.sounds.pop(name, None)
+        self.refresh()
+        self.announce(f"Removed the sound {name} from this project", force=True)
+
     def roll(self, step=1, track=None, section=None):
         """Another take of a cell's chance, or the one before. Every take can be had again; Bake keeps one as written notes."""
         given = track is not None and section is not None       # from a cell's own menu
@@ -4136,11 +4543,15 @@ class Main(QMainWindow):
             del self.undo_stack[steps:]
             return self.announce(f"Nothing in {track.name}, {section.name} is left to chance, so every take is the same.", force=True)
         self.changed()
-        self.announce(f"{track.name}, {section.name}: take {new + 1}." + ("" if new else " The first."), force=True)
+        heard_as = " It plays as audio: Render Again to hear this take." if self.score.audio_state(track, section) == "old" else ""
+        self.announce(f"{track.name}, {section.name}: take {new + 1}." + ("" if new else " The first.") + heard_as, force=True)
 
     def set_cell_code(self, track, section, code):
+        """Clear a cell, or paste over it: all that was there goes, its audio too."""
         self.checkpoint()
         self.project.set_cell(track, section, code)
+        self.project.set_audio(track, section, None)
+        self.rendering.pop((track.id, section.id), None)
         self.load_editor()
         self.refresh()
 
@@ -4217,9 +4628,8 @@ class Main(QMainWindow):
     def synth_used(self, name):
         """Whether anything in the project plays a SynthDef or passes sound through it."""
         p = self.project
-        code = [p.setup, *(x.code for x in p.tracks), *(x.code for x in p.sections), *p.cells.values()]
         return any(t.instrument == name for t in p.tracks) or any(
-            re.search(r"fx\(\s*\\" + re.escape(name) + r"\b", c) for c in code)
+            re.search(r"fx\(\s*\\" + re.escape(name) + r"\b", c) for c in self.all_code())
 
     def fill_own_menu(self):
         menu = self.own_menu
@@ -4271,14 +4681,19 @@ class Main(QMainWindow):
         return QMessageBox.question(self, "tesserae", "Discard the changes to this project?",
                                     QMessageBox.Discard | QMessageBox.Cancel) == QMessageBox.Discard
 
-    def adopt(self, project, path):
+    def adopt(self, project, path, source=None):
+        """Take on another project. source is the file it came from, if it has one, even when it is not to be saved over."""
         self.stop()
+        self.rendering.clear()
+        self.batches.clear()
+        self.files.opened(source or path, project.audio_files())
         self.project.__dict__.update(project.__dict__)
         self.use_synths()
         self.score.cache.clear()
         self.lesson = None
         self.path = path
         self.saved = self.project.to_json()
+        self.use_audio()
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.grid.resize_to_project()
@@ -4327,7 +4742,7 @@ class Main(QMainWindow):
             project = Project.load(path)
         except Exception as e:
             return QMessageBox.warning(self, "Open", f"{Path(path).name} could not be opened: {e}")
-        self.adopt(project, None if example else str(path))
+        self.adopt(project, None if example else str(path), path)
         if not example:
             self.note_recent(path)
         if example:
@@ -4351,7 +4766,15 @@ class Main(QMainWindow):
     def save(self):
         if not self.path:
             return self.save_as()
-        self.project.save(self.path)
+        names = self.project.audio_files()
+        try:
+            lost = self.files.save(self.path, names)
+            self.project.save(self.path)
+            self.files.saved(self.path, names)
+        except OSError as e:
+            return QMessageBox.warning(self, "Save", f"The project could not be saved: {e}")
+        if lost:
+            self.announce("Saved, but some of its audio could not be found; those cells play from their code.", force=True)
         self.note_recent(self.path)
         self.saved = self.project.to_json()
         self.refresh()
@@ -4378,6 +4801,9 @@ class Main(QMainWindow):
         if self.confirm_discard():
             self.tick.stop()               # nothing more is sent once the sound is shut
             self.watch.stop()
+            self.rendering.clear()
+            self.batches.clear()
+            self.workers.shutdown(wait=False)
             if self.player and self.player.playing:
                 self.player.stop()
             if self.server:
@@ -4395,6 +4821,7 @@ class Main(QMainWindow):
         try:
             self.server = audio.Server()
             self.player = audio.Player(self.project, self.score, self.library, self.server)
+            self.use_audio()
             self.sound_state("ready")
         except Exception as e:
             self.server = self.player = None
@@ -4508,6 +4935,11 @@ class Main(QMainWindow):
             missed = sorted(self.server.mix.missed - self.told)
             if missed:              # said once for each name, each time the song is started
                 self.told |= set(missed)
+                gone = [n for n in missed if n in self.project.sounds]
+                if gone:
+                    self.announce(f"The audio named {' and '.join(gone)} is missing, so replaying it is silent.", force=True)
+                missed = [n for n in missed if n not in gone]
+            if missed:
                 names = " and ".join("replay(\\" + n + ")" for n in missed)
                 self.announce(f"{names} has nothing recorded yet, so it is silent. Play from the cell that records it.", force=True)
         if was and not pl.playing:

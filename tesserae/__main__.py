@@ -11,7 +11,7 @@ def main():
     if a.render:
         if not a.project:
             p.error("--render needs a project")
-        from . import audio, instruments
+        from . import audio, frozen, instruments
         from .model import Project
         from .score import Score
         project = Project.load(a.project)
@@ -21,6 +21,11 @@ def main():
             project.seed = random.randint(1, 99999)
             print(f"performance {project.seed}")
         score = Score(project, library, effects)
+        score.files = frozen.Store(a.project)
+        for t in project.tracks:
+            for s in project.sections:
+                if score.audio_state(t, s) == "lost":
+                    print(f"{t.name} × {s.name}: its audio is missing, so its code plays", file=sys.stderr)
         failed = False
         if score.form_result.error:
             failed = True

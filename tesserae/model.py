@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
+from . import frozen
+
 VERSION = 2       # 1 held Python cells
 
 
@@ -40,6 +42,8 @@ class Project:
     cells: dict = field(default_factory=dict)  # (track id, section id) -> code
     takes: dict = field(default_factory=dict)  # (track id, section id) -> which take of its chance, where not the first
     synths: dict = field(default_factory=dict)  # the project's own SynthDefs: name -> the compiled file, in base64
+    audio: dict = field(default_factory=dict)   # (track id, section id) -> the sound files that play in place of a cell: see frozen
+    sounds: dict = field(default_factory=dict)  # name -> a sound file replay( ) can play by that name, and its length
     next_id: int = 1
 
     # -- construction -----------------------------------------------------
@@ -76,11 +80,13 @@ class Project:
         self.tracks.remove(track)
         self.cells = {k: v for k, v in self.cells.items() if k[0] != track.id}
         self.takes = {k: v for k, v in self.takes.items() if k[0] != track.id}
+        self.audio = {k: v for k, v in self.audio.items() if k[0] != track.id}
 
     def remove_section(self, section):
         self.sections.remove(section)
         self.cells = {k: v for k, v in self.cells.items() if k[1] != section.id}
         self.takes = {k: v for k, v in self.takes.items() if k[1] != section.id}
+        self.audio = {k: v for k, v in self.audio.items() if k[1] != section.id}
 
     def split_section(self, section, bar):
         """Divide a section at a bar line. The cells stay with the first part."""
@@ -101,6 +107,8 @@ class Project:
                 self.cells[(t.id, new.id)] = self.cells[(t.id, section.id)]
             if (t.id, section.id) in self.takes:
                 self.takes[(t.id, new.id)] = self.takes[(t.id, section.id)]
+            if (t.id, section.id) in self.audio:
+                self.audio[(t.id, new.id)] = self.audio[(t.id, section.id)]
         return new
 
     # -- time --------------------------------------------------------------
@@ -147,6 +155,17 @@ class Project:
         else:
             self.takes.pop((track.id, section.id), None)
 
+    def set_audio(self, track, section, entry):
+        """The sound that plays in place of a cell's code, or None to go back to its code."""
+        if entry:
+            self.audio[(track.id, section.id)] = entry
+        else:
+            self.audio.pop((track.id, section.id), None)
+
+    def audio_files(self):
+        """The names of every sound file the project uses."""
+        return {take["file"] for entry in self.audio.values() for take in entry["takes"]} | {s["file"] for s in self.sounds.values()}
+
     # -- files -------------------------------------------------------------
     def to_json(self):
         d = asdict(self)
@@ -157,6 +176,11 @@ class Project:
         takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
         if takes:               # left out of a project that has none, so older files are written as they were
             d["takes"] = takes
+        rendered = [{"track": t, "section": s, **entry} for (t, s), entry in sorted(d.pop("audio").items())]
+        if rendered:
+            d["audio"] = rendered
+        if not d["sounds"]:
+            del d["sounds"]
         if not d["synths"]:
             del d["synths"]
         if not d["indeterminate"]:
@@ -182,6 +206,11 @@ class Project:
         if not isinstance(synths, dict) or not all(isinstance(x, str) for x in synths.values()):
             raise ValueError("its SynthDefs are damaged")
         d["synths"] = synths
+        # What is said of a rendered cell but makes no sense is dropped: its code plays.
+        d["audio"] = {(a["track"], a["section"]): {k: a[k] for k in ("takes", "plays", "source", "beats", "wet") if k in a}
+                      for a in d.pop("audio", []) if frozen.well_formed(a)}
+        d["sounds"] = {name: {k: kept[k] for k in ("file", "seconds")} for name, kept in dict(d.pop("sounds", {})).items()
+                       if frozen.sound_formed(name, kept)}
         return cls(tracks=tracks, sections=sections, cells=cells, takes=takes, **d)
 
     def save(self, path):

@@ -12,15 +12,24 @@ from pathlib import Path
 DEFS = Path(__file__).resolve().parent / "defs"
 STRIP, LIMITER = "tesseraeStrip", "tesseraeLimiter"
 RECORD, REPLAY = "tesseraeRecord", "tesseraeReplay"
-OWN = (STRIP, LIMITER, RECORD, REPLAY)
+TAKE, STREAM = "tesseraeTake", "tesseraeStream"
+OWN = (STRIP, LIMITER, RECORD, REPLAY, TAKE, STREAM)
 TAPE = 1003           # the group the recorders run in: after everything else, before the limiter
 # Between the notes and the limiter, in this order: each track's effects, the track strips, each bus's
 # effects, the bus strips, and the effects on the whole song.
 FXS, BUSFX, BUSSTRIPS, ALLFX = 1004, 1005, 1006, 1007
+WET = 1008            # cells rendered with their track's effects in them: after those effects, before the strips
 FIRST_SHARED = 512    # the first bus that tracks share
 FX_TAIL = 8.0         # seconds an effect is left to ring after its code stops playing
 BUFFERS = 64          # recordings kept at once; the oldest is written over
 LONGEST = 60.0        # seconds in one recording
+FIRST_TAKE, MOST_BUFFERS = 64, 8192      # buffers after the recordings' hold cells rendered to audio
+TAKE_RATE = 48000     # frames a second in their files
+LONG = 10.0           # seconds: one longer than this is read from disk as it plays, not held in memory
+CUE = 65536           # frames read ahead of one that is
+AHEAD = 2.0           # seconds before one starts that it is made ready
+JOIN = 0.25           # seconds it takes to join one part-way
+PREROLL = 3200 / 48000      # seconds before the first note of a cell being rendered: a whole number of blocks
 NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
 FIRST_BUS = 32
@@ -112,6 +121,7 @@ class Mix:
         self.rate = 48000  # the server's frames a second, for the size of a recording
         self.takes = {}    # name -> [(buffer, seconds long, the clock time it is complete), ...], newest last
         self.taken = 0
+        self.sounds = {}   # name -> (buffer, seconds long): the project's own named sounds, for replay( )
         self.missed = set()     # names replayed before any recording of them was complete
         self.routes = {}   # track id -> the name of the bus it plays into, for tracks that share one
         self.sent_to = {}  # track id -> the bus name its strip was last pointed at
@@ -124,7 +134,7 @@ class Mix:
 
     def opening(self):
         return [message("/g_new", ROOT, 0, 0),
-                *(message("/g_new", group, 1, ROOT) for group in (SOURCES, FXS, STRIPS, BUSFX, BUSSTRIPS, ALLFX, TAPE)),
+                *(message("/g_new", group, 1, ROOT) for group in (SOURCES, FXS, WET, STRIPS, BUSFX, BUSSTRIPS, ALLFX, TAPE)),
                 message("/s_new", LIMITER, self.node(), 1, ROOT, "out", 0)]
 
     def ensure(self, track, level, msgs):
@@ -190,6 +200,19 @@ class Mix:
             args += [k, float(v)]
         return args
 
+    def changes(self, effect, node, run, m, spb):
+        """What moves an effect through the stretches of a run, once it has begun with the first: [(seconds, messages)]."""
+        timed = []
+        for a, b, values in run:
+            if a > run[0][0]:
+                timed.append((m.seconds(a), [message("/n_set", node, *self.settings(effect, values, 0.0, spb(a)))]))
+            moving = {k: v for k, v in values.items() if isinstance(v, tuple)}
+            if moving:                          # a control with a shape moves across its stretch, in small steps
+                steps = max(2, min(960, round((b - a) * 24)))
+                timed += [(m.seconds(a + (b - a) * i / steps),
+                           [message("/n_set", node, *self.settings(effect, moving, i / steps, spb(a)))]) for i in range(1, steps + 1)]
+        return timed
+
     @staticmethod
     def closing(effect, node):
         """(messages when its code stops playing, messages once it has rung out or None)."""
@@ -220,7 +243,10 @@ class Mix:
             start.append(message("/s_new", RECORD, self.node(), 1, TAPE, "buf", buffer, "in", 0))
             self.takes[name] = (self.takes.get(name, []) + [(buffer, seconds, when + seconds)])[-2:]
             return ahead, start
-        ready = [t for t in self.takes.get(name, []) if t[2] <= when + 1e-6]
+        if name in self.sounds:
+            ready = [(*self.sounds[name], 0)]
+        else:
+            ready = [t for t in self.takes.get(name, []) if t[2] <= when + 1e-6]
         if not ready:
             self.missed.add(name)
             return ahead, start
@@ -234,6 +260,24 @@ class Mix:
                              "rate", float(speed), "dur", float(min(seconds, span / abs(speed))),
                              "amp", float(event.controls.get("amp", 1.0)), "pan", float(event.controls.get("pan", 0.0))))
         return ahead, start
+
+    def take(self, track, buffer, level, at, seconds, wet=False):
+        """Play a rendered cell from `at` seconds in, to `seconds`: (its node, the messages)."""
+        msgs = []
+        bus, group, _ = self.ensure(track, level, msgs)
+        node = self.node()
+        msgs.append(message("/s_new", TAKE, node, 0, WET if wet else group, "out", bus, "buf", buffer, "from", float(at),
+                            "dur", float(max(seconds - at, 0.001)), "fade", 0.01 if at > 0 else 0.0))
+        return node, msgs
+
+    def stream(self, track, buffer, level, seconds, fade=0.0, wet=False):
+        """Play a long rendered cell for `seconds`, from where its buffer was cued: (its node, the messages)."""
+        msgs = []
+        bus, group, _ = self.ensure(track, level, msgs)
+        node = self.node()
+        msgs.append(message("/s_new", STREAM, node, 0, WET if wet else group, "out", bus, "buf", buffer, "rate", TAKE_RATE / float(self.rate),
+                            "dur", float(max(seconds, 0.001)), "fade", float(fade)))
+        return node, msgs
 
     def note(self, track, inst, event, level, spb):
         """([messages at the start], [messages when the hold ends] or None)."""
@@ -287,6 +331,48 @@ def definition_messages(paths):
     return [message("/d_recv", Path(p).read_bytes()) for p in paths]
 
 
+def is_long(path):
+    """Whether a rendered cell's file is one to read from disk as it plays."""
+    try:
+        return Path(path).stat().st_size > LONG * TAKE_RATE * 8
+    except OSError:
+        return False
+
+
+def cueing(buffer, path, frame=0):
+    """Messages that make a file ready to be read from disk, from a frame on."""
+    return [message("/b_alloc", buffer, CUE, 2), message("/b_read", buffer, str(path), int(frame), CUE, 0, 1)]
+
+
+def uncueing(buffer):
+    return [message("/b_close", buffer), message("/b_free", buffer)]
+
+
+def osc_score(first, timed, total, preroll=PREROLL):
+    """A score for scsynth's offline mode, as bytes: `first` at the start, then [(seconds, messages)] in order."""
+    out = []
+    for when, msgs in [(0.0, first), *((w + preroll, m) for w, m in timed), (total + preroll, [message("/c_set", 0, 0)])]:
+        data = bundle(when, msgs, epoch=0)
+        out.append(struct.pack(">i", len(data)) + data)
+    return b"".join(out)
+
+
+def nrt(osc, path, rate, total, kind="int16"):
+    """Run a score offline, into a stereo WAV of `total` seconds."""
+    with tempfile.TemporaryDirectory() as tmp:
+        written = Path(tmp) / "score.osc"
+        written.write_bytes(osc)
+        binary = scsynth_binary()
+        run = subprocess.run([binary, "-N", str(written), "_", str(path), str(rate), "WAV", kind,
+                              "-o", "2", "-m", "262144", "-b", str(MOST_BUFFERS), *plugin_args(binary)], capture_output=True)
+    # scsynth can crash while unloading extension plug-ins after the file is complete,
+    # so judge the render by the file and the server's own complaints.
+    log = (run.stdout + run.stderr).decode("utf8", "replace")
+    problems = [line for line in log.splitlines() if "FAILURE" in line or "*** ERROR" in line]
+    if not Path(path).is_file() or Path(path).stat().st_size < total * rate * (8 if kind == "float" else 4) * 0.98:
+        raise AudioError("scsynth could not render: " + " ".join(problems or log.splitlines()[-3:])[:400])
+
+
 def render(project, score, library, path, rate=48000):
     """Write the whole song to a stereo WAV with scsynth's offline mode."""
     m = score.tempo_map
@@ -297,6 +383,9 @@ def render(project, score, library, path, rate=48000):
                                  *(library[n].path for n in sorted(used))]) + mix.opening()
     loaded = set()
     timed = []
+    for i, (name, (found, seconds)) in enumerate(sorted(score.sounds().items())):
+        mix.sounds[name] = (MOST_BUFFERS // 2 + i, seconds)
+        timed.append((-0.05, [message("/b_allocRead", MOST_BUFFERS // 2 + i, str(found))]))
     for track in project.tracks:
         moves = score.trims(track)
         if moves:
@@ -316,14 +405,7 @@ def render(project, score, library, path, rate=48000):
         spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
         node, msgs = mix.effect(scope, effect, run[0][2], tracks, lambda t: strip_level(project, t), spb(start))
         timed.append((m.seconds(start), msgs))
-        for a, b, values in run:
-            if a > start:
-                timed.append((m.seconds(a), [message("/n_set", node, *mix.settings(effect, values, 0.0, spb(a)))]))
-            moving = {k: v for k, v in values.items() if isinstance(v, tuple)}
-            if moving:                          # a control with a shape moves across its stretch, in small steps
-                steps = max(2, min(960, round((b - a) * 24)))
-                timed += [(m.seconds(a + (b - a) * i / steps),
-                           [message("/n_set", node, *mix.settings(effect, moving, i / steps, spb(a)))]) for i in range(1, steps + 1)]
+        timed += mix.changes(effect, node, run, m, spb)
         if end < score.length - 1e-9:
             off, free = mix.closing(effect, node)
             timed.append((m.seconds(end), off))
@@ -343,24 +425,23 @@ def render(project, score, library, path, rate=48000):
         timed += [(m.seconds(beat + after), msgs) for after, msgs in mix.bends]
         if end:
             timed.append((m.seconds(beat + event.hold), end))
+    buffers = {}            # cells rendered to audio, each file read once, unless it is long
+    streams = MOST_BUFFERS
+    for part, track, found, seconds, wet in score.takes_between(0, score.length):
+        if is_long(found):
+            streams -= 1
+            at, level = m.seconds(part.start), strip_level(project, track)
+            timed += [(at, cueing(streams, found)), (at, mix.stream(track, streams, level, seconds, wet=wet)[1]),
+                      (at + seconds + 0.1, uncueing(streams))]
+            continue
+        if found not in buffers:
+            buffers[found] = FIRST_TAKE + len(buffers)
+            timed.append((-0.05, [message("/b_allocRead", buffers[found], str(found))]))
+        timed.append((m.seconds(part.start), mix.take(track, buffers[found], strip_level(project, track), 0.0, seconds, wet)[1]))
     timed.sort(key=lambda x: x[0])
     render.missed = sorted(mix.missed)
     total = m.seconds(score.length) + TAIL
-    with tempfile.TemporaryDirectory() as tmp:
-        osc = Path(tmp) / "score.osc"
-        with open(osc, "wb") as f:
-            for when, msgs in [(0.0, first), *((w + 0.05, m) for w, m in timed), (total, [message("/c_set", 0, 0)])]:
-                data = bundle(when, msgs, epoch=0)
-                f.write(struct.pack(">i", len(data)) + data)
-        binary = scsynth_binary()
-        run = subprocess.run([binary, "-N", str(osc), "_", str(path), str(rate), "WAV", "int16",
-                              "-o", "2", "-m", "262144", *plugin_args(binary)], capture_output=True, text=True)
-    # scsynth can crash while unloading extension plug-ins after the file is complete,
-    # so judge the render by the file and the server's own complaints.
-    log = run.stdout + run.stderr
-    problems = [line for line in log.splitlines() if "FAILURE" in line or "*** ERROR" in line]
-    if not Path(path).is_file() or Path(path).stat().st_size < total * rate * 4 * 0.98:
-        raise AudioError("scsynth could not render: " + " ".join(problems or log.splitlines()[-3:])[:400])
+    nrt(osc_score(first, timed, total, 0.05), path, rate, total)
     return total
 
 
@@ -376,9 +457,11 @@ class Server:
         binary = scsynth_binary()
         self.process = subprocess.Popen(
             [binary, "-u", str(self.port), "-B", "127.0.0.1", "-i", "0", "-D", "0", "-R", "0",
-             "-m", "131072", *plugin_args(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             "-m", "131072", "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         atexit.register(self.close)
         self.loaded = {}       # SynthDef name -> the file it was loaded from
+        self.held = {}         # a rendered cell's file -> [its buffer, whether it is read in]
+        self.streams = {}      # buffer -> what it is cued for: {"path", "frame", "ready", "until": the clock time it is done with}
         self.failures = []     # /fail replies, newest last
         deadline = time.monotonic() + 15
         while True:
@@ -413,19 +496,88 @@ class Server:
                 continue
             except (OSError, ValueError):
                 return None
-            if got == "/fail":
-                self.failures.append(" ".join(str(a) for a in args))
-            if got == address:
+            self.hear(got, args)
+            if got == address and not (got == "/done" and args and str(args[0]).startswith("/b_")):
                 return args
         return None
+
+    def hear(self, address, args):
+        if address == "/fail":
+            self.failures.append(" ".join(str(a) for a in args))
+        elif address == "/done" and args[:1] == ["/b_allocRead"]:
+            for held in self.held.values():
+                if held[0] == args[1]:
+                    held[1] = True
+        elif address == "/done" and args[:1] == ["/b_read"] and args[1] in self.streams:
+            self.streams[args[1]]["ready"] = True
+
+    def spare(self):
+        """The number of a buffer nothing is using, or None."""
+        used = {held[0] for held in self.held.values()} | set(self.streams)
+        return next((n for n in range(FIRST_TAKE, MOST_BUFFERS) if n not in used), None)
+
+    def cue(self, path, frame=0):
+        """Begin to make a long file ready to play from a frame on: its buffer, or None if there are none left."""
+        buffer = self.spare()
+        if buffer is not None:
+            self.streams[buffer] = {"path": str(path), "frame": int(frame), "ready": False, "until": None}
+            for msg in cueing(buffer, path, frame):
+                self.send(msg)
+        return buffer
+
+    def cues(self, path, ready=False):
+        """The buffers cued at the start of a file and not yet spoken for."""
+        return [b for b, c in self.streams.items() if c["path"] == str(path) and c["frame"] == 0 and c["until"] is None
+                and (c["ready"] or not ready)]
+
+    def prepare(self, paths):
+        """See that each file is ready to play, as many times over as it is named: True once all are."""
+        done = True
+        for path in set(map(str, paths)):
+            if is_long(path):
+                many = sum(str(p) == path for p in paths)
+                for _ in range(many - len(self.cues(path))):
+                    self.cue(path)
+                done = done and len(self.cues(path, ready=True)) >= many
+            else:
+                done = self.hold(path) is not None and done
+        return done
+
+    def reap(self, everything=False):
+        """Let go of the buffers of streams that have finished. `everything`: of all that have played, finished or not."""
+        now = time.time()
+        for buffer in [b for b, c in self.streams.items() if c["until"] is not None and (everything or c["until"] < now)]:
+            del self.streams[buffer]
+            for msg in uncueing(buffer):
+                self.send(msg)
+
+    def hold(self, path):
+        """The buffer a rendered cell's file is in, or None while it is still being read."""
+        path = str(path)
+        if path not in self.held:
+            free = self.spare()
+            if free is None:
+                return None
+            self.held[path] = [free, False]
+            self.send(message("/b_allocRead", free, path))
+        buffer, ready = self.held[path]
+        return buffer if ready else None
+
+    def let_go(self, wanted):
+        """Forget the files that are not among those wanted. Only while nothing plays."""
+        for path in [p for p in self.held if p not in wanted and self.held[p][1]]:
+            self.send(message("/b_free", self.held.pop(path)[0]))
+        for cue in self.streams.values():
+            if cue["path"] not in wanted:
+                cue["until"] = 0
+        self.reap()
 
     def drain(self):
         self.sock.settimeout(0)
         try:
             while True:
                 got, args = decode(self.sock.recv(65536))
-                if got == "/fail":
-                    self.failures.append(" ".join(str(a) for a in args))
+                self.hear(got, args)
         except (BlockingIOError, OSError, ValueError):
             pass
         finally:
@@ -466,7 +618,7 @@ class Server:
 
     def silence(self):
         self.send(message("/clearSched"))
-        for group in (SOURCES, FXS, BUSFX, ALLFX):
+        for group in (SOURCES, FXS, WET, BUSFX, ALLFX):
             self.send(message("/g_deepFree", group))
 
     def close(self):
@@ -488,6 +640,8 @@ class Player:
         self.levels = {}
         self.joined, self.trimmed = None, set()
         self.fx = {}           # (scope, effect name) -> (node, the settings last sent), for effects now running
+        self.joining = {}      # the same keys -> (buffer, seconds in, clock time), for long ones being made ready part-way
+        self.rendered, self.rendered_to = {}, None      # (track, section, start) -> (node, file, when it ends, the part's end)
 
     # Beats run on a line that never wraps; `where` folds it into the song. The clock
     # time of each stretch sent comes from the score's tempo map.
@@ -495,16 +649,110 @@ class Player:
         self.loop = loop if loop and loop[1] > loop[0] else None
         self.origin = float(beat)
         self.sent = 0.0                    # beats sent since the origin
-        self.t_sent = time.time() + 0.05   # the clock time those beats end at
         self.chunks = []                   # (clock start, clock end, first beat) of stretches sent
         self.joined = None     # the beat the last sent stretch ended on
+        self.rendered, self.rendered_to, self.joining = {}, None, {}
+        self.server.reap()
+        self.server.let_go({str(path) for path in self.score.files_in_use()})
+        if self.project.audio or self.project.sounds:
+            patience = time.time() + 0.6            # for what sounds first to be read in: a moment, and only if it is not yet
+            while not self.make_ready(self.origin) and time.time() < patience:
+                time.sleep(0.005)
+                self.server.drain()
+        self.t_sent = time.time() + 0.05   # the clock time those beats end at
         self.playing = True
         self.sync_levels(force=True)
 
     def stop(self):
         self.playing = False
-        self.fx = {}
+        self.fx, self.rendered, self.joining = {}, {}, {}
         self.server.silence()
+        for cue in self.server.streams.values():
+            if cue["frame"]:                # one that was to be joined part-way
+                cue["until"] = 0
+        self.server.reap(everything=True)
+
+    def make_ready(self, beat):
+        """Have the rendered cells that start soon after a beat ready to play: True once they are."""
+        m = self.score.tempo_map
+        until = m.beat(m.seconds(beat) + AHEAD)
+        spans = [(beat, until)]
+        if self.loop and beat <= self.loop[1] < until:      # round to the start of the loop
+            spans = [(beat, self.loop[1]), (self.loop[0], min(self.loop[1], m.beat(m.seconds(self.loop[0]) + until - self.loop[1])))]
+        heard = self.hear_sounds()
+        return self.server.prepare([path for a, z in spans for part, _, path, _, _ in self.score.takes_between(a, z)
+                                    if a <= float(part.start) < z]) and heard
+
+    def hear_sounds(self):
+        """Give replay( ) the project's named sounds, those that have been read in: True if that is all of them."""
+        found = self.score.sounds()
+        buffers = {name: (self.server.hold(path), seconds) for name, (path, seconds) in found.items()}
+        self.server.mix.sounds = {name: got for name, got in buffers.items() if got[0] is not None}
+        return len(self.server.mix.sounds) == len(found)
+
+    def send_takes(self, b, end, when, m):
+        """Keep the cells rendered to audio playing over this stretch. One that starts here is begun; one that should
+        already be sounding, because its cell has just been rendered, is joined part-way; one whose cell has gone back
+        to code is faded out."""
+        mix, base = self.server.mix, m.seconds(b)
+        close = lambda node, until: node and until > when and self.server.send(bundle(when, [message("/n_set", node, "gate", 0)]))
+        if self.rendered_to is None or abs(self.rendered_to - b) > 1e-9:        # the start, or round the loop again
+            for node, _, until, last in self.rendered.values():
+                if last > (self.rendered_to or 0) + 1e-9:      # cut off before its section was over
+                    close(node, until)
+            self.rendered = {}
+        self.rendered_to = end
+        wanted = {(track.id, part.section.id, float(part.start)): (part, track, str(path), seconds, wet)
+                  for part, track, path, seconds, wet in self.score.takes_between(b, end)}
+        for key in [k for k in self.rendered if k not in wanted or self.rendered[k][1] != wanted[k][2]]:
+            node, _, until, last = self.rendered.pop(key)
+            if last > b + 1e-9:         # its section is still going, so the cell itself has changed; else it is ringing on
+                close(node, until)
+        for key, (part, track, path, seconds, wet) in wanted.items():
+            if key in self.rendered:
+                continue
+            at = max(b, key[2])
+            inside, clock = m.seconds(at) - m.seconds(key[2]), when + m.seconds(at) - base
+            level, node = strip_level(self.project, track), None
+            ends = clock + seconds - inside
+            if inside >= seconds - 0.01:
+                pass                    # it has already rung out
+            elif not is_long(path):
+                buffer = self.server.hold(path)
+                if buffer is None:
+                    continue            # still being read: it is joined as soon as it is ready
+                node, msgs = mix.take(track, buffer, level, inside if inside > 1e-6 else 0.0, seconds, wet)
+                self.server.send(bundle(clock, msgs))
+            else:
+                ready = self.server.cues(path, ready=True) if inside <= 1e-6 else []
+                if ready:
+                    buffer = ready[0]
+                    node, msgs = mix.stream(track, buffer, level, seconds, wet=wet)
+                else:                   # part-way in: cue it a little further on, and start it when the song gets there
+                    buffer, into, clock = self.joining.get(key, (None, 0.0, 0.0))
+                    if buffer is None or clock < time.time() + 0.01:
+                        if buffer is not None:
+                            self.server.streams[buffer]["until"] = 0
+                        into = inside + JOIN
+                        if into < seconds - 0.05:
+                            buffer = self.server.cue(path, max(1, int(into * TAKE_RATE)))
+                            if buffer is not None:
+                                self.joining[key] = (buffer, into, when + m.seconds(at) - base + JOIN)
+                            continue
+                        self.joining.pop(key, None)
+                    elif not self.server.streams[buffer]["ready"]:
+                        continue
+                    else:
+                        del self.joining[key]
+                        node, msgs = mix.stream(track, buffer, level, seconds - into, 0.01, wet)
+                if node:
+                    self.server.send(bundle(clock, msgs))
+                    self.server.streams[buffer]["until"] = ends + 0.3
+            self.levels.setdefault(track.id, level)
+            self.rendered[key] = (node, path, ends, float(part.end))
+        for key in [k for k in self.joining if k not in wanted or k in self.rendered]:
+            self.server.streams[self.joining.pop(key)[0]]["until"] = 0
+        self.make_ready(end)
 
     def send_effects(self, b, end, when, m):
         """Keep the effects running that the score asks for over this stretch: start those that begin, move those
@@ -613,6 +861,7 @@ class Player:
         if not self.playing:
             return
         self.server.drain()
+        self.server.reap()
         self.sync_levels()
         m = self.score.tempo_map
         target = time.time() + LOOKAHEAD
@@ -627,6 +876,11 @@ class Player:
             end = min(limit, max(b + 1e-4, m.beat(base + target - self.t_sent)))
             self.send_trims(b, end, self.t_sent, m)
             self.send_effects(b, end, self.t_sent, m)
+            if self.project.audio or self.rendered or self.joining:
+                self.send_takes(b, end, self.t_sent, m)
+            else:
+                self.rendered_to = end
+            self.hear_sounds()
             for beat, track, event in self.score.between(b, end):
                 if event.sample:        # the song's own sound, recorded or played back
                     when = self.t_sent + m.seconds(beat) - base

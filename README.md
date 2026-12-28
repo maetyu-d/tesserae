@@ -186,13 +186,13 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 
 | Menu | What is in it |
 | --- | --- |
-| **File** | New, Open, **Open Recent**, Save; importing SynthDefs and the list of the project's own; Export WAV |
+| **File** | New, Open, **Open Recent**, Save; importing SynthDefs and the list of the project's own; its named sounds; Export WAV |
 | **Edit** | Undo and Redo; Line Up Columns |
 | **View** | The cell grid and the signal flow; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
-| **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells |
-| **Section** | Add, duplicate, split, rename, remove; bake the form |
-| **Cell** | Copy, paste, clear; roll its chance again or back; bake it |
+| **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells; render it all to audio, or go back to code |
+| **Section** | Add, duplicate, split, rename, remove; bake the form; render it all to audio, or go back to code |
+| **Cell** | Copy, paste, clear; roll its chance again or back; bake it; render it to audio, with or without its track's effects, or go back to its code; name its audio; render everything out of date |
 | **Play** | Play and stop, loop the section; a new performance on every play, or keep this one |
 | **Help** | The language reference; the next lesson and the whole course |
 
@@ -779,6 +779,37 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 - A cell is baked as the section's first playing, which is what the arrangement draws. If it played differently on later visits or with other passed values, it no longer does.
 - A baked cell no longer follows the cells it read or the rule it played. Its track's voices still play it, with these same notes.
 - Not baked: fades that start part-way through a cell (those at its start are kept), pitches between semitones, and a form where sections sound together.
+
+### Render to audio
+
+**Cell > Render to Audio** (Ctrl+Shift+A, or right-click a cell) has a cell play as a sound file in place of its code. The code is kept underneath, and **Back to Code** returns to it. It frees the processor from a heavy sound, and keeps a take of chance exactly as it was heard.
+
+- **What is captured is the instrument alone.** The track's effects, level, mute, solo and bus come after it and stay live, and so do any `fx( )`, `gain( )` and `record( )` the cell's code asks for. Voices are included, and a note that rings past the end of the section goes on ringing.
+- **A cell that plays differently each time the form comes round** has a file for each way it plays, and each playing uses its own.
+- **The cell shows its sound's outline** in place of its notes, and is marked `audio`. When its notes, the tempo or the instrument change, it is marked `audio, out of date` and goes on playing the same audio until you choose **Render Again**. Changing something that makes no difference to its notes leaves it as it is.
+- **Rendering goes on in the background**, while the song plays too: the audio takes over as soon as it is ready. Rendering and going back are each one undo step. Clearing a cell, or pasting over it, removes its audio.
+- **Many at once.** **Track > Render the Track to Audio** and **Section > Render the Section to Audio** do every cell there, and **Cell > Render Everything Out of Date** (Ctrl+Alt+E) brings the whole song up to date. Cells whose audio is already right are left alone, and any that cannot be rendered stay as code and are named. The audio is put in place when all of it is ready, as one undo step; **Track Back to Code** and **Section Back to Code** go back, or call it off while it is under way.
+- **With the effects included.** **Cell > Render with Its Track's Effects** puts the track's own `fx( )` in the audio too, whether the setup, section, track or cell asks for them. The cell then plays past those effects, so nothing is treated twice, and is marked `audio + fx`. Effects on a bus or the whole song are never included. Render Again keeps to whichever way the cell was rendered; to change back, go Back to Code and render it. The track's effects go on running for its other cells.
+- **Long audio is read from disk** as it plays, so a song with a great deal of it does not fill the memory. Anything over ten seconds is.
+- **The files are kept beside the project**, in a folder named after it: `song.audio` for `song.tesserae`. Move the two together. If a file is missing the cell plays from its code, and is marked `audio missing`.
+
+It cannot be done for a cell that replays a recording the song makes with `record( )`, since its sound depends on the rest of the song, or for notes on an instrument with no `out` control. A playing the form had not got when the cell was rendered is played from code. The audio is not stretched to follow the tempo.
+
+### Named audio
+
+**Cell > Name This Audio…** (or **Name…** above the code) keeps a copy of a cell's audio under a name, and `replay( )` then plays it in any cell, on any track, just as it plays a recording:
+
+```text
+replay(\drums, step: 16)
+replay(\drums, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)
+replay(\drums, slice: 3, slices: 16, speed: -1, step: 1)
+```
+
+- **It is cut to the length of its section**, or filled out with silence, so its slices fall on the beat. What rang on after the section is not in it. Where a cell plays in several ways over the song, it is the first of them.
+- **It is ready from the start.** Unlike a recording, it does not have to have been played first.
+- **It is a copy.** Rendering the cell again, or going back to its code, does not change it. Give the same name again to replace it.
+- **A cell that replays named audio can itself be rendered**, and named, so sounds can be built up in layers.
+- A name cannot be one the song records with `record( )`. **File > This Project's Sounds** lists them, and removes any not in use.
 
 ### Shared code
 

@@ -446,7 +446,7 @@ class Menus(unittest.TestCase):
         cell, track = self.items(menus["Cell"]), self.items(menus["Track"])
         w.select(("setup",))
         menus["Cell"].aboutToShow.emit()
-        self.assertEqual([a.isEnabled() for a in cell.values()], [False] * 6)
+        self.assertEqual([a.isEnabled() for a in cell.values()], [False] * 11)
         menus["Cell"].aboutToHide.emit()
         self.assertTrue(all(a.isEnabled() for a in cell.values()))     # so that its keys work whatever was chosen
         menus["Track"].aboutToShow.emit()
@@ -455,7 +455,7 @@ class Menus(unittest.TestCase):
         w.select(("cell", t.id, s.id))
         w.project.set_cell(t, s, "note(0)")
         menus["Cell"].aboutToShow.emit()
-        self.assertEqual([k for k, a in cell.items() if not a.isEnabled()], ["Paste Cell", "Roll Back to the Take Before"])
+        self.assertEqual([k for k, a in cell.items() if not a.isEnabled()], ["Paste Cell", "Roll Back to the Take Before", "Back to Code", "Name This Audio…", "Render Everything Out of Date"])
         menus["Cell"].aboutToHide.emit()
         menus["Track"].aboutToHide.emit()
         cell["Copy Cell"].trigger()

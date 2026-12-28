@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from fractions import Fraction
 
-from . import instruments, lang
+from . import frozen, instruments, lang
 
 FORM_BARS = 256        # a form that never stops is played this far
 
@@ -111,6 +111,8 @@ class TempoMap:
 class Score:
     def __init__(self, project, library, effects=None):
         self.project, self.library = project, library
+        self.files = None          # where the sound files of cells rendered to audio are found: a frozen.Store
+        self.matched = {}          # (track id, section id) -> (what it was worked out from, whether its audio is its code's)
         self.gone = {}             # effects that were in use here and have been taken out, until they are closed
         self.effects = {}
         self.set_effects(instruments.effects() if effects is None else effects)
@@ -135,6 +137,7 @@ class Score:
         self.set_effects(effects)
         self.cache.clear()
         self.routed.clear()
+        self.matched.clear()
         self.made.clear()
         self.asked.clear()
         self.plan = self.form = self.tempo = None
@@ -584,17 +587,128 @@ class Score:
         found.sort(key=lambda x: x[0])
         return found
 
+    def sounding(self, track, part):
+        """What a cell sounds in one playing, its voices with it, moved as the form asks: events, with beats from its start."""
+        found = []
+        for who in (track, *self.voices(track)):
+            if part.plays(who):
+                found += [self.moved(e, part) for e in self.result(who, part.section, part).events]
+        return found
+
+    @staticmethod
+    def moved(e, part):
+        if part.transpose and e.pitch is not None:
+            return dataclasses.replace(e, pitch=max(0, min(127, e.pitch + part.transpose)), glide=e.glide and (
+                max(0, min(127, e.glide[0] + part.transpose)), e.glide[1]))
+        return e
+
+    # -- cells rendered to audio ---------------------------------------------------
+    def take_of(self, track, part):
+        """The sound file that plays in place of a cell's notes in one playing: (path, seconds, whether
+        its track's effects are in it already), or None for its code.
+        A file that cannot be found, or a playing the form had not got when it was rendered, is played from code."""
+        entry = self.project.audio.get((track.id, part.section.id))
+        if not entry or not self.files or part.visit >= len(entry["plays"]) or entry["plays"][part.visit] is None:
+            return None
+        if not any(part.plays(who) for who in (track, *self.voices(track))):
+            return None
+        take = entry["takes"][entry["plays"][part.visit]]
+        path = self.files.find(take["file"])
+        if path is None:
+            return None
+        # A section made shorter since is let ring for as long as it did past its end, and no longer.
+        whole, m = float(take["seconds"]), self.tempo_map
+        if float(part.beats) < entry["beats"]:
+            whole = min(whole, m.seconds(part.end) - m.seconds(part.start) + 1.0)
+        return path, whole, bool(entry.get("wet"))
+
+    def takes_between(self, start, end):
+        """The rendered cells sounding in a section that covers any of [start, end) beats: [(part, track, path, seconds, wet)]."""
+        found = []
+        if self.project.audio:
+            for part in self.parts:
+                if part.start < end and part.end > start:
+                    for track in self.project.tracks:
+                        got = self.take_of(track, part)
+                        if got:
+                            found.append((part, track, *got))
+        return found
+
+    def takes_in_use(self):
+        return {path for _, _, path, _, _ in self.takes_between(0, self.length)}
+
+    def sounds(self):
+        """The project's named sounds that can be found: {name: (path, seconds)}."""
+        found = {name: (self.files.find(kept["file"]), float(kept["seconds"])) for name, kept in self.project.sounds.items()} \
+            if self.files else {}
+        return {name: got for name, got in found.items() if got[0]}
+
+    def files_in_use(self):
+        return self.takes_in_use() | {path for path, _ in self.sounds().values()}
+
+    def track_effects(self, track, part):
+        """The effects a cell asks of its own track in one playing: [(name, [(start, end, settings), ...])], in the order
+        they are asked for, with beats from its start and the stretches of each run touching."""
+        asked, length = {}, float(part.beats)
+        for who in (track, *self.voices(track)):
+            if not part.plays(who):
+                continue
+            wanted = [x for x in self.result(who, part.section, part).effects if x[1] is None]
+            for i, (beat, _, name, values) in enumerate(wanted):
+                later = next((b for b, _, n, _ in wanted[i + 1:] if n == name), None)
+                start, end = float(beat), min(length, float(later)) if later is not None else length
+                if end > start and name in self.effects:
+                    asked.setdefault(name, []).append((start, end, dict(values)))
+        runs = []
+        for name, found in asked.items():
+            mine = []
+            for start, end, values in sorted(found, key=lambda x: (x[0], x[1])):
+                if mine and start < mine[-1][-1][1] - 1e-9:
+                    continue
+                if mine and abs(start - mine[-1][-1][1]) < 1e-9:
+                    mine[-1].append((start, end, values))
+                else:
+                    mine.append([(start, end, values)])
+            runs += [(name, run) for run in mine]
+        return runs
+
+    def audio_state(self, track, section):
+        """How a cell stands: "" for code, "audio", "old" for audio that its code no longer matches, or "lost" for audio
+        whose file cannot be found, so that its code plays."""
+        entry = self.project.audio.get((track.id, section.id))
+        if not entry:
+            return ""
+        with self.steady():
+            stamp = (self.stamp(), entry["source"], tuple(entry["plays"]), tuple(take["notes"] for take in entry["takes"]), self.project.indeterminate,
+                     tuple(sorted((name, kept["file"]) for name, kept in self.project.sounds.items())))
+            hit = self.matched.get((track.id, section.id))
+            if not hit or hit[0] != stamp:
+                hit = self.matched[(track.id, section.id)] = (stamp, self.matches(track, section, entry))
+        if not self.files or any(self.files.find(take["file"]) is None for take in entry["takes"]):
+            return "lost"
+        return "audio" if hit[1] else "old"
+
+    def matches(self, track, section, entry):
+        if self.project.indeterminate:          # its notes are meant to differ from the ones rendered
+            return entry["source"] == frozen.code_key(self, track, section, entry.get("wet"))
+        parts = [part for part in self.parts if part.section is section]
+        plays = [None] * (max((part.visit for part in parts), default=-1) + 1)
+        for part in parts:
+            if any(part.plays(who) for who in (track, *self.voices(track))):
+                plays[part.visit] = frozen.notes_key(self, track, part, entry.get("wet"))
+        return plays == [n if n is None else entry["takes"][n]["notes"] for n in entry["plays"]]
+
     def gather(self, found, start, end):
         for part in self.parts:
             if part.start < end and part.end > start:
                 at = float(part.start)
+                audio = {t.id for t in self.project.tracks if self.take_of(t, part)} if self.project.audio else ()
                 for who in self.players():
                     if not part.plays(who):
                         continue
                     track = getattr(who, "parent", who)        # a voice sounds on its track's channel
                     for e in self.result(who, part.section, part).events:
                         if start <= at + e.beat < end:
-                            if part.transpose and e.pitch is not None:
-                                e = dataclasses.replace(e, pitch=max(0, min(127, e.pitch + part.transpose)), glide=e.glide and (
-                                    max(0, min(127, e.glide[0] + part.transpose)), e.glide[1]))
-                            found.append((at + e.beat, track, e))
+                            if track.id in audio and not (e.sample and e.sample[0] == "record"):
+                                continue            # its audio plays instead; what it records of the song it still does
+                            found.append((at + e.beat, track, self.moved(e, part)))

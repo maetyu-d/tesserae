@@ -22,5 +22,21 @@ SynthDef(\tesseraeReplay, { |out=0, buf=0, from=0, to=1, rate=1, dur=1, amp=1, p
     var whole = EnvGen.ar(Env([0, 1, 1, 0], [0.002, (dur - 0.004).max(0.001), 0.002]), doneAction: 2);
     Out.ar(out, Balance2.ar(sig[0], sig[1], pan, 2.sqrt) * amp * whole)
 }).writeDefFile(thisProcess.nowExecutingPath.dirname);
+// A cell rendered to audio: a stereo buffer played as it is, from `from` seconds in, for `dur` seconds, into its
+// track's bus. fade is a fade-in for one joined part-way; closing the gate fades it out quickly.
+SynthDef(\tesseraeTake, { |out=0, buf=0, from=0, dur=1, fade=0, gate=1|
+    var sig = PlayBuf.ar(2, buf, BufRateScale.kr(buf), 1, from * BufSampleRate.kr(buf), 0, doneAction: 2);
+    var whole = EnvGen.ar(Env([1, 1, 0], [dur, 0.02]), doneAction: 2);
+    var held = EnvGen.ar(Env.asr(fade, 1, 0.03, \lin), gate, doneAction: 2);
+    Out.ar(out, sig * whole * held)
+}).writeDefFile(thisProcess.nowExecutingPath.dirname);
+// The same for a long one, read from disk as it plays, through a small buffer cued at the place it begins.
+// rate is the file's frames a second over the server's.
+SynthDef(\tesseraeStream, { |out=0, buf=0, rate=1, dur=1, fade=0, gate=1|
+    var sig = VDiskIn.ar(2, buf, rate);
+    var whole = EnvGen.ar(Env([1, 1, 0], [dur, 0.02]), doneAction: 2);
+    var held = EnvGen.ar(Env.asr(fade, 1, 0.03, \lin), gate, doneAction: 2);
+    Out.ar(out, sig * whole * held)
+}).writeDefFile(thisProcess.nowExecutingPath.dirname);
 0.exit;
 )
