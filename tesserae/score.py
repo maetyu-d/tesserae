@@ -257,6 +257,33 @@ class Score:
             self.plan = (stamp, uses)
             return uses
 
+    def effects_in(self, section):
+        """The effects running in a section's first playing, for drawing: (its length in beats, [(scope, name,
+        [(start, end, {control: value or shape}), ...])]) with beats counted from where it starts."""
+        with self.steady():
+            part = self.first(section)
+            length = float(part.beats if part else self.project.section_beats(section))
+            asked = {}
+            for who in self.players():
+                if part and not part.plays(who):
+                    continue
+                track = getattr(who, "parent", who)
+                wanted = self.result(who, section, part).effects
+                for i, (beat, to, name, values) in enumerate(wanted):
+                    scope = ("track", track.id) if to is None else ("all",) if to == "all" else ("bus", to)
+                    later = next((b for b, t, n, _ in wanted[i + 1:] if t == to and n == name), None)
+                    start, end = float(beat), min(length, float(later)) if later is not None else length
+                    if end > start:
+                        asked.setdefault((scope, name), []).append((start, end, dict(values)))
+            uses = []
+            for (scope, name), found in asked.items():
+                run = []
+                for start, end, values in sorted(found, key=lambda x: (x[0], x[1])):
+                    if not run or start >= run[-1][1] - 1e-9:        # asked for by several tracks at once: once is enough
+                        run.append((start, end, values))
+                uses.append((scope, name, run))
+            return length, uses
+
     def voiced(self, track, section, part=None):
         """What a track's voices add to a cell: (their notes, the first mistake among them, their names)."""
         events, error, names = [], None, []

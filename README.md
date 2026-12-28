@@ -510,6 +510,13 @@ Effects on one thing run in the order they were first asked for, and each thing 
 | `\tremolo` | the level wavering | `mix` 1, `rate` 6, `depth` 0.6 |
 | `\width` | wider, or narrowed to mono at 0 | `mix` 1, `amount` 1.5 |
 
+**In the window.** Effects are drawn as bars along time, each named with its settings and coloured by the kind of thing it does: space, time, filter, dirt, movement, level or pitch.
+- **A track's effects** are a band under its cells.
+- **A bus** has a row of its own under the last of its tracks, with a line down the edge of the headers marking the tracks that play into it.
+- **The whole song** has a row at the bottom.
+
+A bar that runs through several sections is drawn as one. Where its settings change there is a mark and the new values; a setting that sweeps is drawn as a shape along the bar. Click a bar and the code that asks for it is selected. The rows are read-only, and each section is drawn as it first plays, as its cells are.
+
 **Your own.** Any compiled SynthDef in the `effects` folder that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. `effects/compile.scd` builds the ones above and shows the pattern.
 
 **What to know.** An instrument with no `out` control plays straight to the song and passes through no track or bus effects, only those on the whole song. Four of the instruments that ship are like this: `pluck`, `pulseRisset`, `sawSynth` and `waveguideFlute`. Bake leaves a cell that asks for an effect alone, since plain notes would lose it.

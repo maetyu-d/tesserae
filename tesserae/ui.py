@@ -23,6 +23,15 @@ from .model import Project
 from .score import FORM_BARS, Score
 
 HEADER_W, HEADER_H, ROW_H = 184, 62, 106
+LANE_H, BUS_H = 20, 44  # one effect's bar; the least height of a bus's row, or the song's
+# Effects are coloured by what kind of thing they do, and always named as well.
+FX_FAMILY = {"reverb": "space", "hall": "space", "width": "space", "delay": "time", "ping": "time",
+             "lowpass": "filter", "highpass": "filter", "bandpass": "filter", "drive": "dirt", "crush": "dirt", "ring": "dirt",
+             "chorus": "movement", "phaser": "movement", "tremolo": "movement", "pan": "movement",
+             "compress": "level", "shift": "pitch"}
+FX_COLOURS = {"space": "#5aa9ff", "time": "#b98cff", "filter": "#3fd0b0", "dirt": "#ff7a59", "movement": "#f2c94c",
+              "level": "#aab3c2", "pitch": "#ff7fc0", "": "#8a909c"}
+BUS_COLOURS = ["#d7dbe4", "#a8e6cf", "#ffd3a8", "#c3b8ff"]
 VOICE_H = 56            # a voice's row under its track: read-only, so shorter
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LINE_H = 15            # a line of code in an arrangement cell
@@ -178,6 +187,8 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <p><code>fx(\\reverb, mix: 0.3)</code> an effect on this track: for the song in a track's code, for a section in its code, for a cell in the cell ·
 <code>bus(\\drums)</code> in a track's code plays it into a bus · <code>fx(\\compress, to: \\drums)</code> on the bus ·
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
+Effects are drawn as bars, named and coloured by kind: under a track's cells, on a row for each bus under its tracks,
+and on a row for the whole song. Each section is shown as it first plays. Click a bar to go to the code that asks for it.
 There are: bandpass, chorus, compress, crush, delay, drive, hall, highpass, lowpass, pan, phaser, ping, reverb, ring, shift, tremolo, width.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
@@ -945,6 +956,8 @@ class Grid(QWidget):
         self.drag = None         # (section, start x, start bars) while resizing
         self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
         self.trim_memo = None    # each track's fades, until something changes
+        self.fx_memo = None      # the effects to draw, likewise
+        self.extra = ({}, [], None)     # where the effect rows are: see layout()
         self.visitors = {}       # per part: the tracks whose playheads cross to other boards; cleared likewise
         self.folded = set()      # ids of tracks whose voices are drawn in the track's own cells, not on rows
         self.tall = None         # the height last laid out, to notice voices coming and going
@@ -980,18 +993,112 @@ class Grid(QWidget):
             x += w
         return spans
 
+    def fx(self):
+        """The effects to draw, worked out once per change: ({scope: its effects' names, in order}, {(scope, name):
+        [(section id, from, to, settings)]} with from and to as fractions of the section, {bus: its tracks}).
+        A scope is ("track", id), ("bus", name) or ("all",). Each section is shown as it first plays."""
+        if self.fx_memo is None:
+            score, proj = self.main.score, self.project
+            lanes, bars, buses = {}, {}, {}
+            for t in proj.tracks:
+                if score.bus_of(t):
+                    buses.setdefault(score.bus_of(t), []).append(t)
+            for s in proj.sections:
+                length, uses = score.effects_in(s)
+                for scope, name, run in uses:
+                    if name not in lanes.setdefault(scope, []):
+                        lanes[scope].append(name)
+                    bars.setdefault((scope, name), []).extend((s.id, a / length, b / length, v) for a, b, v in run if length > 0)
+                    if scope[0] == "bus":
+                        buses.setdefault(scope[1], [])
+            self.fx_memo = (lanes, bars, buses)
+        return self.fx_memo
+
     def layout(self):
-        """Where each row is: ([(track, y, [(voice, y), ...])], the y below the last row)."""
+        """Where each row is: ([(track, y, [(voice, y), ...])], the y below the last row). It also notes in
+        self.extra where effects are drawn: ({track id: y of the band under its cells}, [(bus, y, height)] with
+        each bus's row under the last of its tracks, and (y, height) of the song's row or None)."""
         y, rows = HEADER_H, []
-        for t in self.project.tracks:
+        lanes, _, buses = self.fx()
+        tracks = self.project.tracks
+        band, bus_rows, song = {}, [], None
+        last = {name: max((tracks.index(t) for t in members), default=None) for name, members in buses.items()}
+
+        def tall(scope):
+            return max(BUS_H, 8 + len(lanes.get(scope, ())) * LANE_H)
+        for i, t in enumerate(tracks):
             top, y = y, y + ROW_H
+            if ("track", t.id) in lanes:
+                band[t.id], y = y, y + len(lanes["track", t.id]) * LANE_H + 4
             voices = []
             if t.id not in self.folded:
                 for v in self.main.score.voices(t):
                     voices.append((v, y))
                     y += VOICE_H
             rows.append((t, top, voices))
+            for name in buses:
+                if last[name] == i:
+                    bus_rows.append((name, y, tall(("bus", name))))
+                    y += bus_rows[-1][2]
+        for name in buses:              # a bus that effects are asked for on, with no track playing into it
+            if last[name] is None:
+                bus_rows.append((name, y, tall(("bus", name))))
+                y += bus_rows[-1][2]
+        if ("all",) in lanes:
+            song, y = (y, tall(("all",))), y + tall(("all",))
+        self.extra = (band, bus_rows, song)
         return rows, y
+
+    def lane_tops(self):
+        """Each thing that has effects drawn, as (scope, the y of its first bar, the height they have)."""
+        lanes = self.fx()[0]
+        band, bus_rows, song = self.extra
+        return ([(("track", tid), y + 2, len(lanes["track", tid]) * LANE_H + 2) for tid, y in band.items()]
+                + [(("bus", name), y + 4, h - 4) for name, y, h in bus_rows]
+                + ([(("all",), song[0] + 4, song[1] - 4)] if song else []))
+
+    def lane_at(self, y):
+        """The effect row at a height: (scope, the effect's name or None between bars), or None."""
+        lanes = self.fx()[0]
+        for scope, top, h in self.lane_tops():
+            if top - 4 <= y < top + h:
+                names, i = lanes.get(scope, []), int((y - top) // LANE_H)
+                return scope, names[i] if 0 <= i < len(names) and y >= top else None
+        return None
+
+    def fx_label(self, scope):
+        if scope[0] == "track":
+            return next((t.name for t in self.project.tracks if t.id == scope[1]), "a track")
+        return f"the {scope[1]} bus" if scope[0] == "bus" else "the whole song"
+
+    def fx_source(self, scope, name, section):
+        """Where an effect is asked for, as a selection: the nearest code that names it."""
+        proj = self.project
+        track = next((t for t in proj.tracks if scope == ("track", t.id)), None)
+        if not name:
+            members = self.fx()[2].get(scope[1], []) if scope[0] == "bus" else []
+            return ("track", (track or members[0]).id) if track or members else ("setup",)
+        places = []
+        if track:
+            places += [(("cell", track.id, section.id), proj.cell(track, section)), (("section", section.id), section.code)] if section else []
+            places += [(("track", track.id), track.code), (("setup",), proj.setup)]
+        else:
+            places += [(("section", section.id), section.code)] if section else []
+            places += [(("setup",), proj.setup)]
+            for t in proj.tracks:
+                places += [(("track", t.id), t.code)] + ([(("cell", t.id, section.id), proj.cell(t, section))] if section else [])
+        asks = re.compile(r"fx\(\s*\\" + re.escape(name) + r"\b")
+        return next((key for key, text in places if asks.search(text)), None)
+
+    def pick_fx(self, scope, name, section):
+        """A bar was pressed: go to the code that asks for it, and say what it is."""
+        key = self.fx_source(scope, name, section) or self.fx_source(scope, None, section)
+        self.main.select(key)
+        self.setFocus()
+        if name:
+            where = {"setup": "the setup", "section": "the section's code", "track": "the track's code", "cell": "the cell"}[key[0]]
+            found = self.fx_source(scope, name, section)
+            self.main.announce(f"{name} on {self.fx_label(scope)}" + (f", asked for in {where}" if found else ""), force=True)
 
     def track_y(self, track):
         return next((y for t, y, _ in self.layout()[0] if t is track), HEADER_H)
@@ -1013,6 +1120,7 @@ class Grid(QWidget):
         self.tiles_key.clear()
         self.visitors.clear()
         self.trim_memo = None
+        self.fx_memo = None
         if self.bottom() != self.tall:
             self.resize_to_project()
             self.main.fit()
@@ -1101,6 +1209,26 @@ class Grid(QWidget):
                                      QRectF(x, vy, w, VOICE_H), "Read-only. Pressing this selects the track's cell.",
                                      go("cell", t.id, s.id)))
                 rows.append(item(("voice row", v.id), "group", f"Voice {v.name} of {t.name}", QRectF(0, vy, width, VOICE_H), kids=kids))
+        lanes = self.fx()[0]
+        for scope, top, h in self.lane_tops():      # effects: a row for each thing that has them, a button for each bar
+            on = self.fx_label(scope)
+            kids = []
+            if scope[0] != "track":
+                members = self.fx()[2].get(scope[1], []) if scope[0] == "bus" else []
+                kids.append(item(("fx row", scope), "button",
+                                 (f"Bus {scope[1]}: " + (" and ".join(t.name for t in members) or "no tracks") + " play into it")
+                                 if scope[0] == "bus" else "The whole song, after its tracks and buses",
+                                 QRectF(ox, top - 4, HEADER_W, h + 4), "Read-only. Pressing this selects the code that sets it up.",
+                                 lambda scope=scope: self.pick_fx(scope, None, None)))
+            for i, name in enumerate(lanes.get(scope, ())):
+                for run in self.fx_runs(scope, name, spans):
+                    for x0, x1, values, s in run:
+                        kids.append(item(("fx", scope, name, s.id, round(x0)), "button",
+                                         f"{name} on {on}, {s.name}: {self.fx_words(values, spoken=True) or 'as it comes'}",
+                                         QRectF(x0, top + i * LANE_H, x1 - x0, LANE_H),
+                                         "An effect. Read-only. Pressing this selects the code that asks for it.",
+                                         lambda scope=scope, name=name, s=s: self.pick_fx(scope, name, s)))
+            rows.append(item(("fx rows", scope), "group", f"Effects on {on}", QRectF(0, top - 4, width, h + 4), kids=kids))
         rows.append(item(("add track",), "button", "Add a track", QRectF(ox, below, HEADER_W, 36),
                          press=lambda: m.pick_instrument(lambda name: m.add_track(name), self.mapToGlobal(self.centre()))))
         return rows
@@ -1119,8 +1247,9 @@ class Grid(QWidget):
         if not in_top:
             rows, below = self.layout()
             for t, ty, voices in rows:         # a voice's row counts as its track: that is where its code is
-                if ty <= y < ty + ROW_H + len(voices) * VOICE_H:
+                if ty <= y < ty + ROW_H or any(vy <= y < vy + VOICE_H for _, vy in voices):
                     track, own_row, top = t, y < ty + ROW_H, ty
+            lane = self.lane_at(y)
             if track is None and below <= y < below + 36 and in_left:
                 return ("add track", None, None, None)
         end = HEADER_W
@@ -1135,6 +1264,8 @@ class Grid(QWidget):
                     return ("add section", None, None, None)
         if in_left and in_top:
             return ("setup", None, None, None)
+        if not in_top and lane:               # an effect's bar, or the row it is on
+            return ("fx", None, section, lane)
         if in_left and track:
             lx, ly = x - ox, y - top
             if own_row and ROW_H - 30 <= ly <= ROW_H - 6 and 12 <= lx < 36:
@@ -1323,6 +1454,8 @@ class Grid(QWidget):
                     if res.error:
                         badge(p, r.right() - 16, r.y() + 4)
 
+        self.draw_effects(p, spans, ox, oy, view, tiny)
+
         # bar lines over the cells
         bottom = below
         for s, sx, w in spans:
@@ -1482,6 +1615,7 @@ class Grid(QWidget):
             p.drawRoundedRect(g, 2, 2)
             p.setBrush(hue)
             p.drawRoundedRect(QRectF(g.x(), g.y(), g.width() * min(track.gain, 1.5) / 1.5, 5), 2, 2)
+        self.draw_effect_headers(p, rows_at, ox, small, bold)
         p.setPen(QColor(DIM))
         p.setFont(small)
         p.drawText(QRectF(ox + 13, below, HEADER_W, 36), Qt.AlignVCenter, "+ track")
@@ -1499,6 +1633,128 @@ class Grid(QWidget):
         p.setPen(QColor(DIM))
         p.drawText(QPointF(r.x() + 10, r.y() + 32), f"{proj.tempo:g} bpm · {proj.beats_per_bar}/4")
 
+
+    @staticmethod
+    def fx_words(values, before=None, spoken=False):
+        """An effect's settings in a few words; given the settings before, only what changed."""
+        def number(x):
+            return f"{round(x, 3):g}"
+        return (", " if spoken else " · ").join(
+            f"{k} " + ((" to " if spoken else "→").join(number(x) for x in (v[0], v[-1])) if isinstance(v, tuple) else number(v))
+            for k, v in values.items() if before is None or before.get(k) != v)
+
+    def fx_runs(self, scope, name, spans):
+        """An effect's bars across the sections, joined where they touch: [[(x from, x to, settings, section), ...], ...]."""
+        column = {s.id: (s, sx, w) for s, sx, w in spans}
+        pieces = sorted(((column[sid][1] + a * column[sid][2], column[sid][1] + b * column[sid][2], v, column[sid][0])
+                         for sid, a, b, v in self.fx()[1].get((scope, name), ()) if sid in column), key=lambda x: x[:2])
+        runs = []
+        for piece in pieces:
+            if runs and abs(piece[0] - runs[-1][-1][1]) < 0.5:
+                runs[-1].append(piece)
+            else:
+                runs.append([piece])
+        return runs
+
+    def draw_effects(self, p, spans, ox, oy, view, font):
+        """The bars: one row of them for each effect on a track, a bus or the song, named and coloured by kind."""
+        lanes = self.fx()[0]
+        band, bus_rows, song = self.extra
+        end = spans[-1][1] + spans[-1][2] if spans else HEADER_W
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 9))
+        for y, h in [(y, h) for _, y, h in bus_rows] + ([song] if song else []):      # these rows have no cells behind them
+            p.drawRoundedRect(QRectF(HEADER_W + 1, y + 1, end - HEADER_W - 2, h - 2), 5, 5)
+        left = ox + HEADER_W
+        p.setFont(font)
+        fm = p.fontMetrics()
+        for scope, top, _ in self.lane_tops():
+            quiet = scope[0] == "track" and not any(t.id == scope[1] and self.project.audible(t) for t in self.project.tracks)
+            for i, name in enumerate(lanes.get(scope, ())):
+                y = top + i * LANE_H
+                if y + LANE_H < oy or y > oy + view.height():
+                    continue
+                colour = QColor(FX_COLOURS[FX_FAMILY.get(name, "")])
+                fill, edge = QColor(colour), QColor(colour)
+                fill.setAlpha(30 if quiet else 66)
+                edge.setAlpha(110 if quiet else 215)
+                for run in self.fx_runs(scope, name, spans):
+                    if run[-1][1] < ox or run[0][0] > ox + view.width():
+                        continue
+                    r = QRectF(run[0][0] + 1, y + 1, run[-1][1] - run[0][0] - 2, LANE_H - 3)
+                    p.setPen(QPen(edge, 1))
+                    p.setBrush(fill)
+                    p.drawRoundedRect(r, 4, 4)
+                    before = None
+                    for k, (x0, x1, values, _) in enumerate(run):
+                        moved = next((v for v in values.values() if isinstance(v, tuple) and max(v) > min(v)), None)
+                        if moved:               # a setting that sweeps: its shape, drawn along the bar
+                            lo, hi = min(moved), max(moved)
+                            under = QColor(colour)
+                            under.setAlpha(40 if quiet else 95)
+                            p.setPen(Qt.NoPen)
+                            p.setBrush(under)           # filled, so the words over it stay readable
+                            p.drawPolygon(QPolygonF([QPointF(x0 + 2, y + LANE_H - 3)] + [
+                                QPointF(x0 + 2 + j / (len(moved) - 1) * (x1 - x0 - 4),
+                                        y + LANE_H - 4 - (v - lo) / (hi - lo) * (LANE_H - 7)) for j, v in enumerate(moved)]
+                                + [QPointF(x1 - 2, y + LANE_H - 3)]))
+                        fresh = before is None or values != before
+                        if k and fresh:         # its settings change here
+                            p.setPen(QPen(edge, 1))
+                            p.drawLine(QPointF(x0, y + 3), QPointF(x0, y + LANE_H - 5))
+                        if fresh or x0 < left < x1:         # named where it starts, and again at the left edge once that scrolls off
+                            named = before is None or x0 < left < x1
+                            words = (name + "  " if named else "") + self.fx_words(values, None if named else before)
+                            x = max(x0, left) + 6
+                            room = next((q[0] for q in run[k + 1:] if q[2] != values), run[-1][1]) - x - 4      # until it changes
+                            if room > 16:
+                                p.setPen(QColor(TEXT) if not quiet else QColor(DIM))
+                                p.drawText(QRectF(x, y, room, LANE_H - 2), Qt.AlignLeft | Qt.AlignVCenter,
+                                           fm.elidedText(words, Qt.ElideRight, int(room)))
+                        before = values
+
+    def draw_effect_headers(self, p, rows_at, ox, small, bold):
+        """Beside the bars: what each row of them is on, and a bracket joining a bus to its tracks."""
+        lanes, _, buses = self.fx()
+        band, bus_rows, song = self.extra
+        tops = {t.id: y for t, y, _ in rows_at}
+        p.setFont(small)
+        for tid, y in band.items():
+            p.setPen(QColor(DIM))
+            p.drawText(QRectF(ox + 13, y, HEADER_W - 40, len(lanes["track", tid]) * LANE_H + 4), Qt.AlignLeft | Qt.AlignVCenter, "↳ effects")
+        for i, (name, y, h) in enumerate(bus_rows):
+            hue = QColor(BUS_COLOURS[i % len(BUS_COLOURS)])
+            members = buses.get(name, [])
+            self.effect_header(p, ox, y, h, hue, name, "bus of " + ", ".join(t.name for t in members) if members else "bus with no tracks",
+                               small, bold)
+            if members:                 # the bracket: down the edge of the headers, with a mark at each of its tracks
+                x = ox + HEADER_W - 7 - 6 * (i % 4)
+                p.setPen(QPen(hue, 2))
+                p.drawLine(QPointF(x, tops[members[0].id] + ROW_H / 2), QPointF(x, y + h / 2))
+                p.setPen(Qt.NoPen)
+                p.setBrush(hue)
+                for t in members:
+                    p.drawEllipse(QPointF(x, tops[t.id] + ROW_H / 2), 3.5, 3.5)
+                p.drawEllipse(QPointF(x, y + h / 2), 3.5, 3.5)
+        if song:
+            self.effect_header(p, ox, song[0], song[1], QColor(TEXT), "song", "everything together", small, bold)
+
+    @staticmethod
+    def effect_header(p, ox, y, h, hue, name, about, small, bold):
+        r = QRectF(ox + 1, y + 1, HEADER_W - 3, h - 2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(PANEL))
+        p.drawRoundedRect(r, 5, 5)
+        p.setBrush(hue)
+        p.drawRoundedRect(QRectF(ox + 1, y + 1, 6, h - 2), 2, 2)
+        p.setPen(hue)
+        p.setFont(bold)
+        p.drawText(QRectF(ox + 13, y + 4, HEADER_W - 28, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(name, Qt.ElideRight, HEADER_W - 30))
+        p.setPen(QColor(DIM))
+        p.setFont(small)
+        p.drawText(QRectF(ox + 13, y + 22, HEADER_W - 28, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(about, Qt.ElideRight, HEADER_W - 30))
 
     @staticmethod
     def draw_code(p, x, y, code, font, char_w):
@@ -1932,6 +2188,8 @@ class Grid(QWidget):
     def mousePressEvent(self, e):
         kind, track, section, extra = self.locate(e.position())
         m = self.main
+        if e.button() == Qt.RightButton and kind == "fx":
+            return                          # read-only: its code is where it is changed
         if e.button() == Qt.RightButton:
             return self.menu("track" if kind == "fold" else kind, track, section, extra, e.globalPosition().toPoint())
         if kind == "edge":
@@ -1953,6 +2211,8 @@ class Grid(QWidget):
             m.select(("track", track.id))
         elif kind == "section":
             m.select(("section", section.id))
+        elif kind == "fx":
+            self.pick_fx(*extra, section)
         elif kind == "cell":
             hit = self.tile_at(e.position())
             if hit:                 # a tile of its board: the cursor goes there, and a drag may begin
@@ -1972,7 +2232,7 @@ class Grid(QWidget):
             self.main.rename(track, "Track name")
         elif kind == "section":
             self.main.rename(section, "Section name")
-        elif kind == "cell":
+        elif kind in ("cell", "fx"):
             self.main.editor.setFocus()
 
     def menu(self, kind, track, section, extra, where):

@@ -128,5 +128,92 @@ class CellGrid(unittest.TestCase):
         self.assertFalse(self.c.hasFocus())
 
 
+class EffectRows(unittest.TestCase):
+    """Effects are drawn as bars: under a track's cells, on a row for each bus and on one for the song."""
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from tesserae import ui
+        self.ui = ui
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "rooms.tesserae"), sound=False)
+        self.w.resize(1400, 1000)
+        self.w.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.w.tick.stop()
+        self.w.watch.stop()
+        self.w.saved = self.w.project.to_json()
+        self.w.close()
+        self.w.deleteLater()
+
+    def test_rows_bars_and_where_they_lead(self):
+        from PySide6.QtCore import QPointF
+        ui, w = self.ui, self.w
+        g, p = w.grid, w.project
+        by = {t.name: t for t in p.tracks}
+        sec = {s.name: s for s in p.sections}
+        lanes, bars, buses = g.fx()
+        self.assertEqual(lanes["bus", "drums"], ["compress", "ping", "crush"])
+        self.assertEqual(lanes["all",], ["reverb", "lowpass"])
+        self.assertEqual(lanes["track", by["lead"].id], ["delay", "ring"])
+        self.assertNotIn(("track", by["kick"].id), lanes)
+        self.assertEqual([t.name for t in buses["drums"]], ["kick", "snare", "hat"])
+        rows, below = g.layout()
+        band, bus_rows, song = g.extra
+        tops = {t.name: y for t, y, _ in rows}
+        self.assertEqual(band[by["hat"].id], tops["hat"] + ui.ROW_H)               # under its cells
+        self.assertEqual(bus_rows[0][:2], ("drums", band[by["hat"].id] + ui.LANE_H + 4))     # under the last of its tracks
+        self.assertEqual(tops["bass"], bus_rows[0][1] + bus_rows[0][2])
+        self.assertEqual(song[0] + song[1], below)                                 # the song's row is the last
+        # a bar that carries on through sections is one bar; one that lasts a section stops with it
+        spans = g.section_spans()
+        end = spans[-1][1] + spans[-1][2]
+        whole = g.fx_runs(("all",), "reverb", spans)
+        self.assertEqual((len(whole), whole[0][0][0], whole[0][-1][1]), (1, ui.HEADER_W, end))
+        x = {s.name: (sx, sx + sw) for s, sx, sw in spans}
+        ping = g.fx_runs(("bus", "drums"), "ping", spans)
+        self.assertEqual([(run[0][0], run[-1][1]) for run in ping], [x["Dub"]])
+        delay = g.fx_runs(("track", by["lead"].id), "delay", spans)[0]
+        turned = [q for q in delay if q[3].name == "Dub"]
+        self.assertEqual([q[2]["feedback"] for q in turned], [0.45, 0.8])          # turned up half way through the cell
+        self.assertAlmostEqual(turned[1][0], sum(x["Dub"]) / 2)
+        self.assertEqual(g.fx_words(turned[1][2], turned[0][2]), "feedback 0.8 · mix 0.45")
+        self.assertEqual(g.fx_words({"cutoff": (250.0, 600.0, 9000.0)}), "cutoff 250→9000")
+        # a press goes to the code that asks
+        def press(scope, name, section):
+            top = next(t for s, t, _ in g.lane_tops() if s == scope) + lanes[scope].index(name) * ui.LANE_H + 8
+            at = QPointF((sum(x[section]) / 2 + 20) * ui.Z, top * ui.Z)
+            self.assertEqual(g.locate(at)[0], "fx")
+            self.assertEqual(g.locate(at)[3], (scope, name))
+            g.pick_fx(*g.locate(at)[3], g.locate(at)[2])
+            return w.selection
+        self.assertEqual(press(("all",), "reverb", "Dub"), ("setup",))
+        self.assertEqual(press(("all",), "lowpass", "Open"), ("section", sec["Open"].id))
+        self.assertEqual(press(("bus", "drums"), "crush", "Wear"), ("section", sec["Wear"].id))
+        self.assertEqual(press(("track", by["keys"].id), "chorus", "Plain"), ("track", by["keys"].id))
+        self.assertEqual(press(("track", by["bass"].id), "drive", "Dub"), ("cell", by["bass"].id, sec["Dub"].id))
+        self.assertEqual(g.locate(QPointF((tops["bass"] and 400) * ui.Z, (tops["bass"] + 30) * ui.Z))[0], "cell")     # cells as before
+        # what a screen reader meets
+        said = []
+        def walk(items):
+            for it in items:
+                said.append(it["name"])
+                walk(it["kids"])
+        walk(g.access_items())
+        self.assertIn("Effects on the drums bus", said)
+        self.assertIn("Bus drums: kick and snare and hat play into it", said)
+        self.assertIn("lowpass on the whole song, Open: cutoff 250 to 9000, res 0.35", said)
+        self.assertIn("highpass on hat, Plain: cutoff 5000", said)
+        w.grab()                                                                   # and it draws
+        # rows come and go with the code
+        by["hat"].code = by["hat"].code.replace("fx(", "// fx(")
+        w.changed(structure=True)
+        self.assertNotIn(by["hat"].id, g.extra[0])
+        self.assertEqual(g.layout()[1], below - ui.LANE_H - 4)
+
+
 if __name__ == "__main__":
     unittest.main()
