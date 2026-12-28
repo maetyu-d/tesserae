@@ -57,7 +57,17 @@ class Bake(unittest.TestCase):
             before = list(sc.result(by[name], laid).events)
             self.assertIn("Baked", bake.cell(sc, by[name], laid))
             self.assertTrue(bake.same_notes(sc.result(by[name], laid).events, before))
-            self.assertIn("swing(50) | loose(0) | set(late: 0)", p.cell(by[name], laid))
+            self.assertIn("swing(50) | loose(0) | accent(1) | set(late: 0)", p.cell(by[name], laid))
+
+    def test_a_cell_on_an_accented_track_bakes_at_the_levels_heard(self):
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "feel.tesserae"))
+        sc = Score(p, instruments.scan())
+        kick = next(t for t in p.tracks if t.name == "kick")
+        kick.code += "accent([1, 0.5])\n"
+        before = list(sc.result(kick, p.sections[0]).events)
+        self.assertEqual(len({e.controls["amp"] for e in before}), 2)
+        self.assertIn("Baked", bake.cell(sc, kick, p.sections[0]))
+        self.assertTrue(bake.same_notes(sc.result(kick, p.sections[0]).events, before))
 
     def test_a_cell_that_reads_stops_following(self):
         sc = self.load()

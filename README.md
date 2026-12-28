@@ -418,6 +418,16 @@ Notes moved by any of these stay inside their cell and on a grid of 1,920 to the
 
 `examples/feel.tesserae` plays one bar of drums three ways: straight; then swung, with the snare a little late, the hats loose and a rushing roll every fourth bar; then cut into eight slices and replayed in another order. The form sets how far each section swings.
 
+### Accents
+
+**Against the track's level.** `accent:` makes a note louder or softer than the level its track already has, where `amp:` replaces that level: `note(0, hits: 4, accent: [1, 0.5])` is loud, soft, loud, soft whatever the track's `set(amp: …)` says, so a track's level can change in one place. It takes a list to go round, or a `curve` across a run of hits.
+
+**By place in the bar.** `accent([1, 0.5, 0.7, 0.5])` says how loud each beat of the bar is. It goes by where a note falls and not by how many notes there have been, so rests and rolls do not shift it, and it starts again at every bar line in the section's own metre: `accent([1, 0.6, 1, 0.6, 1, 0.6, 0.6])` stresses a bar of seven two, two and three. `accent([1, 0.6], 1/2)` counts half-beats, and `accent(1)` is even again. In a track's code it covers every cell of the track, and it multiplies with a note's own `accent:`.
+
+On `play`, a list goes round the phrase's notes, one value a note: `play(tune, accent: [1, 0.5, 0.5])`.
+
+`examples/stress.tesserae` plays the same notes all the way through and moves only the weight: each section's code holds an accent pattern, in fours, in threes and in seven, and in the last the cells carry accents that slide across the bar.
+
 ### Wavering pitch and bending time
 
 **Bend.** `bend:` moves a note off its pitch, in semitones. A number is a fixed detuning (`bend: drift(8) / 5` leaves every note a little out, differently each time); `bend: over([0, -0.3, 0])` dips and returns while the note sounds; and it adds to a `glide`.

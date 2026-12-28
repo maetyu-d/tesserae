@@ -245,6 +245,8 @@ class Metre(unittest.TestCase):
         self.assertEqual([(e.beat, e.pitch) for e in sc.result(lead, b).events], [(0, 63), (3, 71)])
         self.assertEqual([sc.where(x) for x in (0, 4, 7, 9.5, 10, 13, 16, 17)],
                          [(0, 0), (1, 0), (2, 0), (2, 2.5), (3, 0), (4, 0), (4, 3), (5, 0)])
+        p.set_cell(p.tracks[1], b, "accent([1, 0.5, 0.5]) | set(amp: 0.2) | note(40, step: 1)")
+        self.assertEqual([round(e.controls["amp"], 2) for e in sc.result(p.tracks[1], b).events], [0.2, 0.1, 0.1] * 2)   # accents follow the metre
         b.beats = 5                                             # and the song follows a change
         self.assertEqual([float(q.beats) for q in sc.parts], [4, 10, 5, 4])
         self.assertEqual([(e.beat, e.pitch) for e in sc.result(lead, b).events], [(0, 65), (5, 71)])

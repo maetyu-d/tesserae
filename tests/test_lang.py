@@ -827,6 +827,27 @@ class Stochastic(unittest.TestCase):
         self.assertEqual([(e.beat, e.pitch, e.hold) for e in uneven.events], [(0, 60, 0.375), (0.375, 62, 0.375), (1, 65, 0.375), (1.375, 67, 0.375)])
         self.fails("play(steps([0], step: []))", "a list of them to go round")
 
+    def test_accents_against_the_track_level(self):
+        P = {"amp": 0.1}
+        amps = lambda code, **kw: [round(e.controls.get("amp", -1), 3) for e in self.run_cell(code, params=P, **kw).events]
+        self.assertEqual(amps("set(amp: 0.2) | note(0, hits: 4, step: 4, accent: [1, 0.5])"), [0.2, 0.1, 0.2, 0.1])
+        self.assertEqual(amps("note(0, hits: 2, step: 4, accent: [1.5, 0.5])"), [0.15, 0.05])           # the sound's own level, if none is set
+        self.assertEqual(amps("note(0, hits: 3, step: 4, accent: curve([0.5, 1]))"), [0.05, 0.075, -1])
+        tune = "def tune = steps([0, 2, 4], step: 1)\n"                    # on play, a list goes round the notes
+        self.assertEqual(amps(tune + "play(tune, beats: 5, accent: [1, 0.5])", length=5), [-1, 0.05, -1, 0.05, -1])
+        self.assertEqual(amps(tune + "play(tune, beats: 4, amp: [0.3, 0.2, 0.1])"), [0.3, 0.2, 0.1, 0.3])
+        # by place in the bar: the list goes round within the bar, and rests do not move it
+        self.assertEqual(amps("accent([1, 0.5, 0.7, 0.5]) | set(amp: 0.2) | note(0, step: 1)", length=6), [0.2, 0.1, 0.14, 0.1, 0.2, 0.1])
+        self.assertEqual(amps("accent([2, 1]) | play(steps([0, _, 0, 0, _, 0, 0, 0], step: 1/2))"), [0.2, -1, -1, 0.2, -1, -1])
+        self.assertEqual(amps("accent([1, 0.5], 1/2) | note(0, step: 1/2)", length=2), [-1, 0.05, -1, 0.05])
+        self.assertEqual(amps("accent([2, 1]) | note(0, step: 1, accent: 0.5, amp: 0.4)", length=2), [0.4, 0.2])    # the two multiply
+        self.assertEqual(amps("accent([2, 1]) | accent(1) | note(0, step: 2)"), [-1, -1])
+        self.assertEqual(amps("note(0, step: 1)", track="accent([1, 0.5])\nset(amp: 0.3)"), [0.3, 0.15, 0.3, 0.15])
+        self.assertIsNone(self.run_cell("", track="accent([1, 0.5])\nset(amp: 0.3)", params=P).error)  # it prepares, as set does
+        self.fails("accent([9])", "from 0 to 8")
+        self.fails("accent([])", "how loud each beat")
+        self.fails("note(0, accent: \\a)", "accent needs a number")
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
@@ -1258,6 +1279,35 @@ class TapeExample(unittest.TestCase):
         self.assertEqual([e.beat for e in got("kick", 2).events][:6], [0, 2, 4, 7, 9, 11])     # two, two and three
         self.assertEqual([e.beat for e in got("pad", 2).events][::3], [0, 7, 14, 21])
         self.assertEqual(score.where(48 + 7)[0] - score.where(48)[0], 1)            # a bar of seven on the counter
+
+
+class StressExample(unittest.TestCase):
+    """The example where the notes stay the same and each section's code says where the weight falls."""
+    def test_where_the_weight_falls(self):
+        from tesserae import instruments
+        from tesserae.model import Project
+        from tesserae.score import Score
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "stress.tesserae"))
+        score = Score(p, instruments.scan())
+        self.assertIsNone(score.form_result.error)
+        self.assertEqual([q.section.name for q in score.parts], ["Even", "Fours", "Threes", "Seven", "Drift", "Fours"])
+        by = {t.name: t for t in p.tracks}
+        own = {t.name: float(t.code.split("set(amp: ")[1].split(")")[0]) for t in p.tracks}
+        def weights(name, i, count):
+            r = score.result(by[name], score.parts[i].section, score.parts[i])
+            self.assertIsNone(r.error, f"{name}, part {i}")
+            return [round(e.controls.get("amp", own[name]) / own[name], 2) for e in r.events][:count]
+        for i in range(6):
+            self.assertEqual(set(weights("kick", i, 99)), {1})                      # the kick's own code keeps it out
+        self.assertEqual(set(weights("bass", 0, 99)), {1})
+        self.assertEqual(weights("bass", 1, 8), [1.3, 1.3, 0.4, 0.4, 0.8, 0.8, 0.4, 0.4])
+        self.assertEqual(weights("bass", 2, 8), [1.3, 0.4, 0.4, 1.3, 0.4, 0.4, 1.3, 0.4])
+        self.assertEqual(weights("hat", 2, 8), [1.3, 1.3, 0.4, 0.4, 0.4, 0.4, 1.3, 1.3])
+        self.assertEqual(weights("bass", 3, 16)[::2], [1.3, 0.4, 1.3, 0.4, 1.3, 0.4, 0.4, 1.3])     # seven, then the next bar
+        self.assertEqual(weights("hat", 4, 6), [1.3, 0.3, 0.3, 0.3, 0.3, 1.3])
+        self.assertEqual(weights("mallet", 4, 9), [1.3, 0.4, 0.4, 0.8, 0.4, 0.4, 0.4, 1.3, 0.4])    # eight notes under seven accents
+        pitches = lambda i: [e.pitch for e in score.result(by["mallet"], score.parts[i].section, score.parts[i]).events][:8]
+        self.assertEqual(pitches(0), pitches(4))                                    # the notes themselves never change
 
 
 if __name__ == "__main__":

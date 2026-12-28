@@ -1,0 +1,182 @@
+{
+  "tempo": 112,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// Stress: the same notes all the way through. Only where the weight falls changes,\n// and each section's code says where: select a section's header to read it.\nscale(\\minor, root: E3)\ndef figure = steps([0, 2, 4, 7, 4, 2, 4, 2], step: 1/2)\n",
+  "form": "Even | Fours | Threes | Seven | Drift | Fours | @\n",
+  "tracks": [
+    {
+      "id": 7,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "// the kick keeps out of it: a track's code runs after the section's\naccent(1)\nset(amp: 0.22)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.045)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\minor, root: E1)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.085)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "mallet",
+      "instrument": "marimba1",
+      "code": "scale(\\minor, root: E4)\nset(amp: 0.25)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Even",
+      "bars": 4,
+      "code": "// no accents: every note at its track's own level\n"
+    },
+    {
+      "id": 3,
+      "name": "Fours",
+      "bars": 4,
+      "code": "// how loud each beat of the bar is, against each track's own level\naccent([1.3, 0.4, 0.8, 0.4])\n"
+    },
+    {
+      "id": 4,
+      "name": "Threes",
+      "bars": 4,
+      "code": "// by half-beats: three, three and two\naccent([1.3, 0.4, 0.4, 1.3, 0.4, 0.4, 1.3, 0.4], 1/2)\n"
+    },
+    {
+      "id": 5,
+      "name": "Seven",
+      "bars": 4,
+      "code": "// this section is in seven, and the accents start again at each of its bar lines: two, two and three\naccent([1.3, 0.4, 1.3, 0.4, 1.3, 0.4, 0.4])\n",
+      "beats": 7
+    },
+    {
+      "id": 6,
+      "name": "Drift",
+      "bars": 8,
+      "code": "// no bar accents here: the cells carry their own, which go by note and so slide across the bar\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 7,
+      "section": 1,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 1,
+      "code": "note(0, step: 1/4)\n"
+    },
+    {
+      "track": 9,
+      "section": 1,
+      "code": "note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 10,
+      "section": 1,
+      "code": "play(figure)\n"
+    },
+    {
+      "track": 7,
+      "section": 3,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 3,
+      "code": "note(0, step: 1/4)\n"
+    },
+    {
+      "track": 9,
+      "section": 3,
+      "code": "note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 10,
+      "section": 3,
+      "code": "play(figure)\n"
+    },
+    {
+      "track": 7,
+      "section": 4,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 4,
+      "code": "note(0, step: 1/4)\n"
+    },
+    {
+      "track": 9,
+      "section": 4,
+      "code": "note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 10,
+      "section": 4,
+      "code": "play(figure)\n"
+    },
+    {
+      "track": 7,
+      "section": 5,
+      "code": "note(0, step: 2) | note(0, step: 2) | note(0, step: 3)\n"
+    },
+    {
+      "track": 8,
+      "section": 5,
+      "code": "note(0, step: 1/4)\n"
+    },
+    {
+      "track": 9,
+      "section": 5,
+      "code": "note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 10,
+      "section": 5,
+      "code": "play(figure)\n"
+    },
+    {
+      "track": 7,
+      "section": 6,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 8,
+      "section": 6,
+      "code": "// one loud hat in every five\nnote(0, step: 32, hits: 128, accent: [1.3, 0.3, 0.3, 0.3, 0.3])\n"
+    },
+    {
+      "track": 9,
+      "section": 6,
+      "code": "// one in three\nnote([0, 0, 3, 5][bar % 4], hits: 3, step: 3/2, hold: 1/3, accent: [1.3, 0.4, 0.4])\n"
+    },
+    {
+      "track": 10,
+      "section": 6,
+      "code": "// eight notes under seven accents: the stress moves back a note each time round\nplay(figure, beats: 32, accent: [1.3, 0.4, 0.4, 0.8, 0.4, 0.4, 0.4])\n"
+    }
+  ],
+  "next_id": 11,
+  "version": 2
+}

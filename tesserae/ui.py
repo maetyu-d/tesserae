@@ -170,6 +170,8 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <p><code>bend: 0.2</code> a note that much sharp, in semitones · <code>bend: over([0, -0.3, 0])</code> the pitch moves while it sounds ·
 <code>bend: wow(0.2, 3)</code> wavers every 3 beats · <code>cutoff: wow(400, 2, 1200)</code> any control, round a centre ·
 <code>tune.warp([0, 0.7, 1])</code> time bent: early notes spread, late ones crowd · <code>steps([0, 2, 4], step: [3/8, 3/8, 1/4])</code> uneven steps.</p>
+<p><code>accent([1, 0.5, 0.7, 0.5])</code> how loud each beat of the bar is, against the track's own level ·
+<code>accent([1, 0.6], 1/2)</code> by half-beats · <code>note(0, hits: 4, accent: [1, 0.5])</code> by note · <code>accent(1)</code> even again.</p>
 <h4>THE FORM</h4>
 <p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
 <code>beatsPerBar</code> then count in that metre.</p>

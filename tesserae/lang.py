@@ -735,6 +735,7 @@ class Head:
         self.rng = Dice(self.key)
         self.voiced = None      # the pitches it sounded last, for the next to glide from
         self.echoes = []        # (how many, how far apart, how much quieter): each note it plays comes again
+        self.accent = None      # (how loud each slot of the bar is, against the track's level; the length of a slot)
         self.swing = None       # (how far through each pair of steps the second falls, the length of a step)
         self.loose = 0.0        # how far, in beats, chance may move each note either way
         self.drifts = {}        # the points a drift has passed through, so each is drawn once
@@ -754,12 +755,12 @@ class Head:
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
-INSTRUCTIONS = {"swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+INSTRUCTIONS = {"accent", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
@@ -1644,7 +1645,7 @@ class Machine:
                 continue
             if k == "bend" and isinstance(v, Over):
                 continue
-            if k in ("glide", "late", "rush", "bend"):      # the language's own, not the instrument's
+            if k in ("glide", "late", "rush", "bend", "accent"):      # the language's own, not the instrument's
                 for one in flat(v) if isinstance(v, list) else [v]:
                     number(one, k)
                 continue
@@ -1723,7 +1724,15 @@ class Machine:
                 continue
             values = {c: float(0 if isinstance(v, Wow) else v[0] if isinstance(v, Over) else along(v, k / (hits - 1) if hits > 1 else 0) if isinstance(v, Curve)
                                else v[k % len(v)] if isinstance(v, list) else v) for c, v in merged.items()}
-            moves = [(c, tuple(v)) for c, v in merged.items() if isinstance(v, Over)]
+            stress = values.pop("accent", 1.0)       # louder or softer than the track's own level, not instead of it
+            if h.accent:                            # and by where in the bar the note falls
+                weights, unit = h.accent
+                stress *= weights[int(float(at) % self.ctx.beats_per_bar / unit + 1e-9) % len(weights)]
+            if stress != 1:
+                level = values.get("amp", self.ctx.params.get("amp") if isinstance(self.ctx.params, dict) else None)
+                if level is not None:
+                    values["amp"] = level * min(max(stress, 0.0), 8.0)
+            moves = [(c, tuple(v)) for c, v in merged.items() if isinstance(v, Over) and c != "accent"]
             length = float((max(round(gaps[k] * 1920), 1) / 1920 if starts else stroke) if hold is None else hold)
 
             def waver(w):                           # its shape across this note, in step with the song and not the note
@@ -2231,6 +2240,22 @@ class Machine:
         but the form keeps its own time and edges unless its own code says otherwise."""
         return self.ctx.sections is not None and self.where[0] != "form"
 
+    def do_accent(self, h, env, args, named):
+        """accent([1, 0.5, 0.7, 0.5]): how loud each beat of the bar is, against the track's own level; the list goes round
+        within the bar and starts again at each bar line. accent([1, 0.6], 1/2) counts half-beats; accent(1) is even again."""
+        got = self.only(h, env, args, named, ["weights", "step"], 1)
+        weights = got["weights"] if isinstance(got["weights"], list) else [got["weights"]]
+        if not 1 <= len(weights) <= 64:
+            raise Problem("accent takes how loud each beat of the bar is, as in accent([1, 0.5, 0.7, 0.5])")
+        weights = tuple(float(number(w, "accent")) for w in weights)
+        if any(not 0 <= w <= 8 for w in weights):
+            raise Problem("an accent goes from 0 to 8: 1 is the track's own level, 0.5 half of it, 1.5 half as loud again")
+        unit = float(beats(got["step"], "accent")) if "step" in got else 1.0
+        if not self.elsewhere():
+            h.accent = None if all(w == 1 for w in weights) else (weights, unit)
+        return
+        yield
+
     def do_swing(self, h, env, args, named):
         """swing(60): of every two half-beats the second falls 60 hundredths of the way through, not half way.
         swing(60, 1/4) swings the quarter-beats; swing(50) is straight again."""
@@ -2543,7 +2568,7 @@ class Machine:
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.voiced = h.voiced
-        child.swing, child.loose = h.swing, h.loose
+        child.swing, child.loose, child.accent = h.swing, h.loose, h.accent
         child.drawn = set(h.drawn)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
@@ -2720,11 +2745,16 @@ class Machine:
         limit = min(total, (self.length if h.deadline is None else h.deadline) - h.time)
         start = Fraction(0)
         shaped = [k for k, v in extra.items() if isinstance(v, Curve)]     # these follow their shape across the playing
+        turns = [k for k, v in extra.items() if isinstance(v, list) and v and not isinstance(v, (Over, Curve))]   # these go round, a value a note
+        count = 0
         while start < limit:
             for note in phrase.notes:
                 self.work += 1
                 if start + note["beat"] < limit:
                     here = {**extra, **{k: along(extra[k], float((start + note["beat"]) / total)) for k in shaped}} if shaped else extra
+                    if turns:
+                        here = {**here, **{k: extra[k][count % len(extra[k])] for k in turns}}
+                        count += 1
                     self.sound(h, h.time + start + note["beat"], note["degree"], note["step"],
                                note["hold"] if note["hold"] is not None else h.hold, note["hits"],
                                {**self.check_controls(note["controls"]), **here}, note["semitones"], odds)
@@ -3423,7 +3453,7 @@ def shown(v):
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose", "accent"))
 
 
 def split_rule(prog, label):
