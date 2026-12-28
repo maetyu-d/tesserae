@@ -209,7 +209,7 @@ class Project:
         # What is said of a rendered cell but makes no sense is dropped: its code plays.
         d["audio"] = {(a["track"], a["section"]): {k: a[k] for k in ("takes", "plays", "source", "beats", "wet") if k in a}
                       for a in d.pop("audio", []) if frozen.well_formed(a)}
-        d["sounds"] = {name: {k: kept[k] for k in ("file", "seconds")} for name, kept in dict(d.pop("sounds", {})).items()
+        d["sounds"] = {name: {k: kept[k] for k in ("file", "seconds", "from") if isinstance(kept.get(k), str if k != "seconds" else (int, float))} for name, kept in dict(d.pop("sounds", {})).items()
                        if frozen.sound_formed(name, kept)}
         return cls(tracks=tracks, sections=sections, cells=cells, takes=takes, **d)
 

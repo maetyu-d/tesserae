@@ -12,6 +12,9 @@ from . import frozen, instruments, lang
 FORM_BARS = 256        # a form that never stops is played this far
 
 
+NONE = []               # a song without a replay in it
+
+
 @dataclass(frozen=True)
 class Part:
     """One playing of a section."""
@@ -118,6 +121,7 @@ class Score:
         self.set_effects(instruments.effects() if effects is None else effects)
         self.routed = {}           # track id -> (key, the bus its code sends it to)
         self.plan = None           # (stamp, the effects in use over the song)
+        self.replayed = None       # (stamp, every replay in the song)
         self.cache = {}
         self.held = None           # the stamp, while one piece of work is under way
         self.reading = []        # the cells being worked out now, outermost first
@@ -583,11 +587,26 @@ class Score:
     # -- notes ---------------------------------------------------------------------
     def between(self, start, end):
         """Notes starting in [start, end) beats: (beat, track, event), in order."""
+        return [note[:3] for note in self.placed(start, end)]
+
+    def placed(self, start, end):
+        """The same with where the playing each is in starts: (beat, track, event, beat its section started on)."""
         found = []
         with self.steady():
             self.gather(found, start, end)
         found.sort(key=lambda x: x[0])
         return found
+
+    def replays(self):
+        """Every replay( ) in the song, as `placed` gives them. It is the same list until something is edited."""
+        p = self.project
+        if not any("replay" in code for code in (p.setup, *p.cells.values(), *(x.code for x in (*p.tracks, *p.sections)))):
+            return NONE
+        with self.steady():
+            stamp = (self.stamp(), tuple(p.audio))
+            if not self.replayed or self.replayed[0] != stamp:
+                self.replayed = (stamp, [x for x in self.placed(0, self.length) if x[2].sample and x[2].sample[0] == "replay"])
+            return self.replayed[1]
 
     def sounding(self, track, part):
         """What a cell sounds in one playing, its voices with it, moved as the form asks: events, with beats from its start."""
@@ -713,4 +732,4 @@ class Score:
                         if start <= at + e.beat < end:
                             if track.id in audio and not (e.sample and e.sample[0] == "record"):
                                 continue            # its audio plays instead; what it records of the song it still does
-                            found.append((at + e.beat, track, self.moved(e, part)))
+                            found.append((at + e.beat, track, self.moved(e, part), at))

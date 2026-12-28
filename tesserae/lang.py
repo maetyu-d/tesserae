@@ -2350,28 +2350,36 @@ class Machine:
             v = got[k]
             v = along(v, i / (len(pieces) - 1) if len(pieces) > 1 else 0) if isinstance(v, Curve) else v[i % len(v)] if isinstance(v, list) and v else v
             v = float(number(v, k))
+            if k == "pitch":
+                if abs(v) > 60:
+                    raise Problem("a replay's pitch: is semitones from as it was recorded, from -60 to 60")
+                return v
             if not (0 <= v <= 8 if k == "amp" else -1 <= v <= 1):
                 raise Problem("a replay's amp: goes from 0 to 8, where 1 is as it was recorded, and pan: from -1 to 1")
             return v
+        if "pitch" in got and speed == "fit":
+            raise Problem("pitch: sets how fast a replay runs, and so does speed: \\fit; use one of them")
         levels = [{k: each(k, i) for k in ("amp", "pan") if k in got} for i in range(len(pieces))]
+        tuned = [2 ** (each("pitch", i) / 12) if "pitch" in got else 1 for i in range(len(pieces))]
         if h.muted:
             return
-        for (when, turn, a, b), level in zip(pieces, levels):
+        for (when, turn, a, b), level, tune in zip(pieces, levels, tuned):
             if not earlier(when, self.length if h.deadline is None else h.deadline):
                 break
             if len(self.out.events) >= MAX_EVENTS:
                 raise Problem(f"more than {MAX_EVENTS} notes in one cell")
-            rate = speed if speed == "fit" else -speed if backwards else speed
+            rate = speed if speed == "fit" else (-speed if backwards else speed) * tune
             self.out.events.append(Event(float(when), float(turn if hold is None else hold), None, level,
                                          sample=("replay", name, a, b, rate, backwards and speed == "fit")))
 
     def do_replay(self, h, env, args, named):
         """replay(\\loop): play a recording back, as a note would sound: for its step, cut off if that is shorter.
         speed: 2 is an octave up in half the time, -1 backwards, \\fit fills the step whatever its length.
+        pitch: 7 is seven semitones up, and so faster; pitch: [0, 3, 7] goes round the strokes.
         slice: 3, slices: 16 plays the fourth sixteenth of it; start: and end: any part; hits: repeats it.
         slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6] plays its eight slices in that order, one to a step; _ is a rest."""
         got = self.only(h, env, args, named, ["name", "step", "hold", "hits", "speed", "slice", "slices", "start", "end",
-                                               "reverse", "amp", "pan", "order"], 1)
+                                               "reverse", "amp", "pan", "pitch", "order"], 1)
         name = self.take_name(got["name"], "replay")
         step, hold, hits = self.timing(h, {k: got[k] for k in ("step", "hold", "hits") if k in got})
         part, speed, backwards = self.selection(got, "replay")

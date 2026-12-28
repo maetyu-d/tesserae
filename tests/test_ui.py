@@ -1,6 +1,7 @@
 """Drives the window offscreen: the cell grid and the text must stay one thing."""
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -578,7 +579,10 @@ class Meters(unittest.TestCase):
         w, t = self.w, self.w.project.tracks[0]
         w.frames.stop()
         w.select(("track", t.id))
-        QApplication.processEvents()
+        until = time.monotonic() + 5
+        while w.grid.still is None and time.monotonic() < until:        # the first picture of it, which can take a moment
+            QApplication.processEvents()
+            time.sleep(0.01)
         drawn, still, undo = [], w.grid.draw_still, len(w.undo_stack)
         w.grid.draw_still = lambda *a: (drawn.append(1), still(*a))
         w.gain.setSliderDown(True)
@@ -806,6 +810,153 @@ class Menus(unittest.TestCase):
         path.unlink()                       # one that has gone is not offered
         w.fill_recent()
         self.assertEqual([a.text() for a in w.recent_menu.actions()], ["None yet"])
+
+
+class Unsaved(unittest.TestCase):
+    """The question put before a changed project is closed or replaced."""
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        from tesserae import ui
+        cls.ui, cls.app = ui, QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        import tempfile
+        self.kept = tempfile.TemporaryDirectory()
+        self.dir = Path(self.kept.name)
+        self.w = self.ui.Main(None, sound=False)
+        self.w.show()
+        self.cell = self.w.project.tracks[0], self.w.project.sections[0]
+        self.files = self.ui.QFileDialog.getSaveFileName, self.ui.QMessageBox.warning
+        self.named, self.warned = "", []
+        self.ui.QFileDialog.getSaveFileName = lambda *a: (self.named, "")
+        self.ui.QMessageBox.warning = lambda *a: self.warned.append(a[2])
+
+    def tearDown(self):
+        self.ui.QFileDialog.getSaveFileName, self.ui.QMessageBox.warning = self.files
+        self.w.saved = self.w.project.to_json()
+        self.w.close()
+        self.w.deleteLater()
+        self.kept.cleanup()
+
+    def edit(self, code="note(0)"):
+        self.w.select(("cell", self.cell[0].id, self.cell[1].id))
+        self.w.editor.setPlainText(code)
+        self.assertNotEqual(self.w.project.to_json(), self.w.saved)
+
+    def answer(self, act, does):
+        """What act( ) gives, with does(the question) done while it is up."""
+        from PySide6.QtCore import QTimer
+        self.box = None
+        def go():
+            self.box = box = self.app.activeModalWidget()
+            box.activateWindow()
+            self.assertTrue(QTest.qWaitForWindowActive(box))        # its keys work once it is in front
+            self.words = [x.text() for x in box.said]
+            self.buttons = {k: b.text() for k, b in box.buttons.items()}
+            try:
+                does(box)
+            finally:
+                if box.isVisible():
+                    box.reject()
+        QTimer.singleShot(0, go)
+        got = act()
+        self.assertIsNotNone(self.box, "nothing was asked")
+        return got
+
+    def test_answers(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        w = self.w
+        key = lambda k, m=Qt.NoModifier: lambda box: QTest.keyClick(box, k, m)
+        press = lambda name: lambda box: box.buttons[name].click()
+        self.assertTrue(w.confirm_discard())                # nothing has changed, so nothing is asked
+        self.edit()
+        for does in (press("stay"), key(Qt.Key_Escape), lambda box: box.close()):
+            self.assertFalse(self.answer(w.confirm_discard, does))
+        self.assertEqual(self.words, ["Save this project before closing it?", "It has not been saved, and will be lost if you don’t."])
+        self.assertEqual(self.buttons, {"save": "Save…", "lose": "Don’t Save", "stay": "Cancel"})
+        self.assertFalse(self.answer(w.confirm_discard, key(Qt.Key_Return)))        # no name was given, so it is not closed
+        self.assertIsNone(w.path)
+        split = [a for a in w.findChildren(self.ui.QAction) if a.shortcut() == self.ui.Question.APART]
+        self.assertEqual(len(split), 1)
+        def lose(box):
+            self.assertTrue(split[0].shortcut().isEmpty())  # or on a Mac the menu would take it
+            key(Qt.Key_D, Qt.ControlModifier)(box)
+            for _ in range(100):                            # it is seen to be pressed first
+                if box.isVisible():
+                    QTest.qWait(20)
+        self.assertTrue(self.answer(w.confirm_discard, lose))
+        self.assertEqual(split[0].shortcut(), self.ui.Question.APART)
+        self.named = str(self.dir / "song")
+        self.assertTrue(self.answer(w.confirm_discard, key(Qt.Key_Return)))
+        self.assertEqual(w.path, self.named + ".tesserae")
+        self.assertIn("note(0)", Path(w.path).read_text())
+        self.edit("note(5)")
+        self.assertTrue(self.answer(w.confirm_discard, press("save")))
+        self.assertEqual((self.words[0], self.buttons["save"]), ("Save “song” before closing it?", "Save"))
+        self.assertIn("note(5)", Path(w.path).read_text())
+
+    def test_a_failed_save_closes_nothing(self):
+        w = self.w
+        self.edit()
+        self.named = str(self.dir / "nowhere" / "song")
+        self.assertFalse(self.answer(w.close, lambda box: box.buttons["save"].click()))
+        self.assertIn("could not be saved", self.warned[0])
+        self.assertTrue(w.isVisible())
+        self.assertIsNone(w.path)                           # there is no such file, so it is not this project's
+        self.assertEqual(w.project.cell(*self.cell), "note(0)")
+
+    def test_what_is_about_to_happen(self):
+        w = self.w
+        stay = lambda box: box.buttons["stay"].click()
+        self.edit()
+        self.answer(w.new, stay)
+        self.assertEqual(self.words[0], "Save this project before starting a new one?")
+        self.answer(w.open_dialog, stay)
+        self.assertEqual(self.words[0], "Save this project before opening another?")
+        self.answer(lambda: w.open(str(self.dir / "tune.tesserae")), stay)
+        self.assertEqual(self.words[0], "Save this project before opening “tune”?")
+        self.answer(lambda: w.open_lesson(2), stay)
+        self.assertEqual(self.words[0], "Save this project before opening a lesson?")
+        self.assertIsNone(w.lesson)                         # it stayed where it was
+        self.assertEqual(w.project.cell(*self.cell), "note(0)")
+        self.answer(lambda: w.open_lesson(2), lambda box: box.buttons["lose"].click())
+        self.assertEqual(w.lesson, 2)
+        w.project.tempo += 1
+        def again(box):
+            self.assertFalse(w.close())                     # asked to quit meanwhile: no second question
+            stay(box)
+        self.answer(w.next_lesson, again)
+        self.assertEqual(self.words[0], "Save your version of this lesson before opening a lesson?")
+        self.assertEqual(w.lesson, 2)
+
+    def test_balanced(self):
+        """The same on the left as on the right, with buttons of one size and even gaps, however long the words."""
+        for more in ("Short.", "Long enough that it has to go over more than one line of the question, whatever its size. " * 2):
+            for choices in ({"a": "Save", "b": "Don’t Save", "c": "Cancel"}, {"a": "Recover", "c": "Not Now"}):
+                def look(box):
+                    self.app.processEvents()
+                    row = sorted((b.geometry() for b in box.buttons.values()), key=lambda r: r.x())
+                    self.assertLessEqual(max(r.width() for r in row) - min(r.width() for r in row), 1)
+                    gaps = [b.x() - a.x() - a.width() for a, b in zip(row, row[1:])]
+                    self.assertLessEqual(max(gaps) - min(gaps), 1)
+                    left, right = row[0].x(), box.width() - row[-1].x() - row[-1].width()
+                    self.assertEqual((left, left), (right, box.height() - row[0].y() - row[0].height()))
+                    one, two = (x.geometry() for x in box.said)
+                    self.assertEqual((one.x(), two.x(), one.width()), (left, left, box.width() - 2 * left))
+                    self.assertEqual(two.height(), box.said[1].heightForWidth(two.width()))
+                self.answer(lambda: self.w.ask("Something to be sure of?", more, choices, "a", apart="b" if "b" in choices else None), look)
+
+    def test_yes_or_no(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        for sure in (True, False):
+            got = self.answer(lambda: self.w.asked("Really?", "It cannot be undone.", "Delete", "Cancel", sure=sure),
+                              lambda box: QTest.keyClick(box, Qt.Key_Return))
+            self.assertEqual(got, sure)
+        self.assertFalse(self.answer(lambda: self.w.asked("Really?", "", "Yes", "No"), lambda box: QTest.keyClick(box, Qt.Key_Escape)))
 
 
 if __name__ == "__main__":

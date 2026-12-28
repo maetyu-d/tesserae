@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 DEFS = Path(__file__).resolve().parent / "defs"
@@ -37,6 +38,9 @@ NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
 FIRST_BUS = 32
 LOOKAHEAD = 0.18      # seconds of notes sent ahead of the clock
+CLOSING = 0.15        # seconds a long sound fades over when the song ends
+WORTH = 0.25          # seconds that must be left of a sound for it to be joined part-way
+JOINED = 0.01         # seconds it then fades in over, and that one it takes the place of fades out over
 TAIL = 4.0            # seconds rendered after the last bar
 
 
@@ -115,6 +119,19 @@ def plugin_args(binary):
 
 # -- messages shared by live playback and rendering -----------------------------
 
+@dataclass
+class Ringing:
+    """A replay that has been started."""
+    node: int
+    ends: float             # the clock time
+    track: str
+    name: str
+    playing: object         # which playing of its section it is in, the loop's rounds counted apart
+    lasts: float            # seconds from its beginning to its end, wherever it was joined
+    key: tuple              # what makes it the replay it is: its beat, and all that its code says
+    buffer: int
+
+
 class Mix:
     """Which bus and group each track plays into."""
 
@@ -126,6 +143,7 @@ class Mix:
         self.taken = 0
         self.meters = {}   # ("track", its id) or ("bus", its name) -> the control bus its strip's level is kept on
         self.sounds = {}   # name -> (buffer, seconds long): the project's own named sounds, for replay( )
+        self.ringing = []       # the replays last started: Ringing
         self.missed = set()     # names replayed before any recording of them was complete
         self.routes = {}   # track id -> the name of the bus it plays into, for tracks that share one
         self.sent_to = {}  # track id -> the bus name its strip was last pointed at
@@ -240,9 +258,15 @@ class Mix:
         return [message("/n_set", self.tracks[track.id][2], "trimFrom", float(start), "trimTo", float(to),
                         "trimTime", float(seconds), "t_trim", 1)]
 
-    def sample(self, track, event, level, when, seconds):
+    @staticmethod
+    def replay_key(beat, event):
+        return (round(beat, 6), round(event.hold, 6), event.sample, tuple(sorted(event.controls.items())))
+
+    def sample(self, track, event, level, when, seconds, playing=None, beat=0.0, into=0.0):
         """A recording or a replay: (messages to send ahead, messages at the start). `when` is the clock time it
-        starts and `seconds` how long it lasts. A replay of something not yet recorded sends nothing."""
+        starts and `seconds` how long it lasts. A replay of something not yet recorded sends nothing. `into` joins one
+        that many seconds after it began. One that starts in another `playing` of its section than others of its name on
+        its track fades what is left of those, so that a long sound never piles up on itself as the song goes round."""
         ahead, start = [], []
         name = event.sample[1]
         if event.sample[0] == "record":
@@ -262,14 +286,42 @@ class Mix:
             return ahead, start
         buffer, length, _ = ready[-1]
         _, _, a, b, speed, backwards = event.sample
-        span = (b - a) * length
+        a, b, span = float(a), float(b), (b - a) * length
         if speed == "fit":
             speed = span / max(seconds, 1e-4) * (-1 if backwards else 1)
+        runs = span / abs(speed)
+        lasts = min(seconds, runs) - into
+        if into and lasts < WORTH:
+            return ahead, start         # there is too little of it left to join
+        # A sound of the project's own is heard from its first sample and to its last. Anywhere else would click.
+        own = name in self.sounds
+        fade_in = JOINED if into else 0.0 if own and (b >= 1 if speed < 0 else a <= 0) else 0.002
+        fade_out = 0.0 if own and seconds >= runs - 1e-4 and (a <= 0 if speed < 0 else b >= 1) else 0.002
+        if into:
+            gone = into * abs(speed) / length
+            a, b = (a, b - gone) if speed < 0 else (a + gone, b)
         bus, group, _ = self.ensure(track, level, start)
-        start.append(message("/s_new", REPLAY, self.node(), 0, group, "out", bus, "buf", buffer, "from", float(a), "to", float(b),
-                             "rate", float(speed), "dur", float(min(seconds, span / abs(speed))),
+        if playing is not None:
+            others = [r for r in self.ringing if r.track == track.id and r.name == name and r.playing != playing]
+            start += self.hush(others, when, JOINED)
+        node = self.node()
+        start.append(message("/s_new", REPLAY, node, 0, group, "out", bus, "buf", buffer, "from", a, "to", b,
+                             "rate", float(speed), "dur", float(lasts), "fadeIn", fade_in, "fadeOut", fade_out,
                              "amp", float(event.controls.get("amp", 1.0)), "pan", float(event.controls.get("pan", 0.0))))
+        if playing is not None:
+            self.ringing.append(Ringing(node, when + lasts, track.id, name, playing, into + lasts, self.replay_key(beat, event), buffer))
         return ahead, start
+
+    def hush(self, some, when, release=0.03):
+        """Fade out replays from a clock time on: the messages for it."""
+        gone = {r.node for r in some}
+        self.ringing = [r for r in self.ringing if r.node not in gone and r.ends > when]
+        return [message("/n_set", r.node, "release", float(release), "gate", 0) for r in some if r.ends > when]
+
+    def outlast(self, end):
+        """The replays that would sound on after the song's end, other than short ones, which are left to ring as a last
+        note is: these stop with the song."""
+        return [r for r in self.ringing if r.ends > end and r.lasts > TAIL]
 
     def take(self, track, buffer, level, at, seconds, wet=False):
         """Play a rendered cell from `at` seconds in, to `seconds`: (its node, the messages)."""
@@ -421,10 +473,10 @@ def render(project, score, library, path, rate=48000):
             timed.append((m.seconds(end), off))
             if free:
                 timed.append((m.seconds(end) + FX_TAIL, free))
-    for beat, track, event in score.between(0, score.length):
+    for beat, track, event, part in score.placed(0, score.length):
         if event.sample:
             when = m.seconds(beat)
-            ahead, start = mix.sample(track, event, strip_level(project, track), when, m.seconds(beat + event.hold) - when)
+            ahead, start = mix.sample(track, event, strip_level(project, track), when, m.seconds(beat + event.hold) - when, part, beat)
             timed += [(when, msgs) for msgs in (ahead, start) if msgs]
             continue
         inst = library.get(track.instrument)
@@ -435,6 +487,8 @@ def render(project, score, library, path, rate=48000):
         timed += [(m.seconds(beat + after), msgs) for after, msgs in mix.bends]
         if end:
             timed.append((m.seconds(beat + event.hold), end))
+    over = m.seconds(score.length)
+    timed.append((over, mix.hush(mix.outlast(over), over, CLOSING)))
     buffers = {}            # cells rendered to audio, each file read once, unless it is long
     streams = MOST_BUFFERS
     for part, track, found, seconds, wet in score.takes_between(0, score.length):
@@ -448,7 +502,7 @@ def render(project, score, library, path, rate=48000):
             buffers[found] = FIRST_TAKE + len(buffers)
             timed.append((-0.05, [message("/b_allocRead", buffers[found], str(found))]))
         timed.append((m.seconds(part.start), mix.take(track, buffers[found], strip_level(project, track), 0.0, seconds, wet)[1]))
-    timed.sort(key=lambda x: x[0])
+    timed = sorted((x for x in timed if x[1]), key=lambda x: x[0])
     render.missed = sorted(mix.missed)
     total = m.seconds(score.length) + TAIL
     nrt(osc_score(first, timed, total, 0.05), path, rate, total)
@@ -687,6 +741,8 @@ class Player:
         self.loop = None       # (start beat, end beat) or None
         self.levels = {}
         self.joined, self.trimmed = None, set()
+        self.round, self.heard_to = 0, None             # times the song has jumped, and the beat replays are sent up to
+        self.known = None                               # the replays there were, and the sounds, when they were last looked at
         self.fx = {}           # (scope, effect name) -> (node, the settings last sent), for effects now running
         self.joining = {}      # the same keys -> (buffer, seconds in, clock time), for long ones being made ready part-way
         self.rendered, self.rendered_to = {}, None      # (track, section, start) -> (node, file, when it ends, the part's end)
@@ -699,6 +755,7 @@ class Player:
         self.sent = 0.0                    # beats sent since the origin
         self.chunks = []                   # (clock start, clock end, first beat) of stretches sent
         self.joined = None     # the beat the last sent stretch ended on
+        self.heard_to, self.known, self.ended = None, None, False
         self.rendered, self.rendered_to, self.joining = {}, None, {}
         self.server.reap()
         self.server.let_go({str(path) for path in self.score.files_in_use()})
@@ -715,6 +772,7 @@ class Player:
         self.playing = False
         self.fx, self.rendered, self.joining = {}, {}, {}
         self.server.silence()
+        self.server.mix.ringing = []
         for cue in self.server.streams.values():
             if cue["frame"]:                # one that was to be joined part-way
                 cue["until"] = 0
@@ -737,6 +795,47 @@ class Player:
         buffers = {name: (self.server.hold(path), seconds) for name, (path, seconds) in found.items()}
         self.server.mix.sounds = {name: got for name, got in buffers.items() if got[0] is not None}
         return len(self.server.mix.sounds) == len(found)
+
+    def send_replays(self, b, end, when, m):
+        """Keep the sounds replay( ) has started in step with the song. Where the song starts or jumps to the middle of
+        one, it is joined there; one that an edit has taken away fades out, and one that it has added is joined."""
+        mix, all_of_them = self.server.mix, self.score.replays()
+        jumped = self.heard_to is None or abs(self.heard_to - b) > 1e-9
+        first, self.heard_to = self.heard_to is None, end
+        now = (all_of_them, dict(mix.sounds))
+        if not jumped and self.known and self.known[0] is now[0] and self.known[1] == now[1]:
+            return
+        self.known = now
+        msgs = []
+        if jumped:
+            self.round += 1
+            if first:
+                msgs += mix.hush(list(mix.ringing), when)       # the tail of the last time it was played
+        else:
+            there = {(track.id, mix.replay_key(beat, event)) for beat, track, event, _ in all_of_them}
+            msgs += mix.hush([r for r in mix.ringing if (r.track, r.key) not in there or
+                              r.name in mix.sounds and mix.sounds[r.name][0] != r.buffer], when)
+        sounding = {}           # (track, name) -> those of its latest playing: what a later one starts over is gone
+        for beat, track, event, part in all_of_them:
+            if beat >= b:
+                break
+            if event.sample[1] in mix.sounds:
+                held = sounding.setdefault((track.id, event.sample[1]), [])
+                if held and held[-1][3] != part:
+                    held.clear()
+                held.append((beat, track, event, part))
+        here = [(r.track, r.key, r.playing) for r in mix.ringing]
+        for beat, track, event, part in (x for held in sounding.values() for x in held if x[0] + x[2].hold > b):
+            mine = (track.id, mix.replay_key(beat, event), (part, self.round))
+            if mine in here:
+                here.remove(mine)
+                continue
+            level, began = strip_level(self.project, track), m.seconds(beat)
+            msgs += mix.sample(track, event, level, when, m.seconds(beat + event.hold) - began, (part, self.round), beat,
+                               m.seconds(b) - began)[1]
+            self.levels.setdefault(track.id, level)
+        if msgs:
+            self.server.send(bundle(when, msgs))
 
     def send_takes(self, b, end, when, m):
         """Keep the cells rendered to audio playing over this stretch. One that starts here is begun; one that should
@@ -917,6 +1016,11 @@ class Player:
             b = self.where(self.sent)
             limit = self.loop[1] if self.loop and b < self.loop[1] else self.score.length
             if b >= limit - 1e-9:   # past the end with no loop to return to
+                if not self.ended:
+                    self.ended = True
+                    fading = self.server.mix.hush(self.server.mix.outlast(self.t_sent), self.t_sent, CLOSING)
+                    if fading:
+                        self.server.send(bundle(self.t_sent, fading))
                 if time.time() >= self.t_sent:
                     self.playing = False
                 break
@@ -929,11 +1033,13 @@ class Player:
             else:
                 self.rendered_to = end
             self.hear_sounds()
-            for beat, track, event in self.score.between(b, end):
+            self.send_replays(b, end, self.t_sent, m)
+            for beat, track, event, part in self.score.placed(b, end):
                 if event.sample:        # the song's own sound, recorded or played back
                     when = self.t_sent + m.seconds(beat) - base
                     level = strip_level(self.project, track)
-                    ahead, on = self.server.mix.sample(track, event, level, when, m.seconds(beat + event.hold) - m.seconds(beat))
+                    ahead, on = self.server.mix.sample(track, event, level, when, m.seconds(beat + event.hold) - m.seconds(beat),
+                                                       (part, self.round), beat)
                     self.levels.setdefault(track.id, level)
                     for msgs, at in ((ahead, None), (on, when)):
                         if msgs:

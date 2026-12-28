@@ -195,7 +195,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 
 | Menu | What is in it |
 | --- | --- |
-| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; its named sounds; Export WAV |
+| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; Export WAV |
 | **Edit** | Undo and Redo; Line Up Columns |
 | **View** | The cell grid and the signal flow; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
@@ -212,7 +212,8 @@ In the arrangement, the usual copy and paste keys copy and paste the selected ce
 tesserae keeps a copy of whatever you have not saved, a few seconds behind you, with any audio rendered since. If it crashes, is force-quit or the Mac goes down, it offers that work back the next time it starts. **Recover** opens it as it was, still unsaved, so your file is not touched until you choose Save. **Not Now** leaves it in **File > Recover Unsaved Work**, where it stays until you recover or delete it.
 
 - If the file has been saved again since, or has gone, the work opens as a separate copy, so nothing newer is written over.
-- Saving, or closing and choosing to discard the changes, removes the copy. It is not a history of versions.
+- Closing a changed project, or opening another over it, asks first. **Save** (Return) saves it and carries on, **Don't Save** (Cmd+D) lets the changes go, and **Cancel** (Escape) goes back. If saving fails, or you give no name, nothing is closed.
+- Saving, or choosing **Don't Save**, removes the copy. It is not a history of versions.
 - The copies are in `~/Library/Application Support/tesserae/recovery`.
 
 ### The View menu
@@ -545,12 +546,13 @@ The song can record its own sound while it plays and play that back, whole or in
 | `replay(\loop, step: 4)` | all of it, as it was |
 | `replay(\loop, step: 2, speed: 2)` | all of it in two beats, an octave up |
 | `replay(\loop, step: 4, speed: -1)` | all of it backwards |
+| `replay(\loop, step: 4, pitch: 7)` | all of it seven semitones up, and so faster |
 | `replay(\loop, step: 3, speed: \fit)` | all of it squeezed into three beats |
 | `replay(\loop, slice: 3, slices: 16)` | its fourth sixteenth |
 | `replay(\loop, start: 1/4, end: 1/2)` | its second quarter |
 | `replay(\loop, slice: 0, slices: 8, hits: 4, step: 1)` | its first eighth, four times in a beat |
 
-`amp:` is against the level it was recorded at, and `pan:` goes from -1 to 1. With `hits:` or `order:`, each takes a list to go round or a `curve` across the strokes.
+`amp:` is against the level it was recorded at, and `pan:` goes from -1 to 1. With `hits:` or `order:`, each of them, and `pitch:`, takes a list to go round or a `curve` across the strokes.
 
 **In another order.** `replay(\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)` plays the recording's eight slices in that order, one to a step; `_` in the order is a rest.
 
@@ -558,7 +560,7 @@ The song can record its own sound while it plays and play that back, whole or in
 - A recording holds what sounded, replays included, so a replay recorded again and again piles up on itself.
 - A replay before its recording is complete is silent. While playing, that happens if you start after the recording cell; rendering to a file always starts from the beginning and says if a replay found nothing.
 - Recordings live in the sound server, not in the project file: the file keeps the instructions, and the sound is made again each time the song plays. Up to 64 are kept at once, each a minute at most.
-- Replays are drawn in a cell as hits, and Bake leaves cells that record or replay alone.
+- Replays of a recording are drawn in a cell as hits, and those of the project's own sounds as their waveforms, and Bake leaves cells that record or replay alone.
 
 `examples/10-resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
 
@@ -828,6 +830,35 @@ replay(\drums, slice: 3, slices: 16, speed: -1, step: 1)
 - **A cell that replays named audio can itself be rendered**, and named, so sounds can be built up in layers.
 - A name cannot be one the song records with `record( )`, and `record( )` will not take the name of a sound that is kept. **File > This Project's Sounds** lists them, and removes any not in use.
 
+### Your own sounds
+
+Drop sound files on the window, or choose **File > Import Audio…** (Ctrl+Shift+U), and each is kept in the project as a named sound that `replay( )` plays, slices and bends in any cell:
+
+```text
+replay(\rain, step: 16)
+replay(\break, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)
+replay(\bell, hits: 4, pitch: [0, 3, 7, 12], step: 2)
+```
+
+- **Dropped on an empty cell**, a sound is given the code to play it there. If the two are not the same length, tesserae asks which gives way, with a picture of each to scale:
+  - **Fit the cell to the file** gives the section as many bars as it takes to hold all of it, for every track, since they share it. If the file is not a whole number of bars, the rest of the last one is silent.
+  - **Let the file run on past the cell** plays all of it from there, over the sections that follow, and leaves every other track just as it was. If the song is too short for it, an empty section is added at the end; a form says for itself how long the song is, so then nothing is added, and you are told how much would be heard. If the cell plays again, the sound starts again with it. It is offered for a file longer than the cell.
+  - **Fit the file to the cell** speeds it up or slows it down to fill the cell, and its pitch goes with it; how far is said before you choose.
+  - **Cut the file off** plays what there is room for at its own speed. For a file shorter than the cell this is **Leave both as they are**: it plays once, or round and round if a whole number of it fills the cell.
+
+  Return fits the cell to a long file if no other track has anything in the section, and otherwise lets the file run on.
+
+  The code says `step: sectionLength`, so a sound that was fitted or cut off stays so if you change the section's length later. **Cancel** brings nothing in, and Undo takes back the sound, the code and the bars together.
+- **Dropped anywhere else**, on a cell with something in it, or several at once, it is only brought in.
+- **Its name comes from its file's**: `01 Kick (hard).wav` is `\kickHard`. If the name is taken, a number is added.
+- **Most kinds can be read**: WAV, AIFF, FLAC, MP3, AAC and M4A, Ogg, Opus, CAF, at any rate, one channel or two. The Mac's own converter does it; elsewhere, `ffmpeg` has to be installed. A folder brings in every sound inside it, up to 200, and one sound can be ten minutes long.
+- **It is a copy**, put in the `.audio` folder beside the project when that is saved, at 48 kHz: about 23 MB a minute. The file it came from is not needed again, and not touched.
+- **A long one keeps to the song.** Start playing in the middle of it, or in a later section that it runs on into, and it is joined where it would be. Take its code away and it fades out; write it while the song plays and it comes in. When its cell plays again, or another on its track starts the same sound, the new one takes the place of what is left of the old, so it never piles up. When the song ends, it ends too; only a sound of four seconds or less is left to ring out, as a last cymbal should be.
+- **It is drawn as it is heard.** Its waveform fills the cell for as long as it sounds: slices in the order they play, backwards ones turned round, louder and quieter ones taller and shorter. Where it runs on into later sections it is drawn on through them, fainter, with its name and where it began.
+- **It is played exactly**, from its first sample to its last, so a loop cut to length goes round without a click or a gap. A part of one, such as a slice, has 2 ms fades at its ends.
+- **File > This Project's Sounds** lists them. From there one can be played in the selected cell, which asks the same question, replaced with another file while the code that uses it stays as it is, and, while nothing uses it, renamed or removed.
+- `pitch:` is in semitones, and like a tape it goes faster as it goes up. `speed: \fit` fills the step instead, which holds a loop to a tempo that is not its own, and shifts its pitch.
+
 ### Shared code
 
 The top-left corner, each section header and each track header hold code too. It runs before every cell it covers, in that order: setup, section, track. It can hold `def` lines, `scale`, `set`, `gain`, `tempo`, `name = value` and, in a track, `voice`, and nothing that plays or steers, except that a track's code can end in a rule (above). A `def` in a cell replaces a shared one with the same name. A `set` in setup or section code skips any control the track's sound lacks, so one line can cover many instruments; in track code that is an error.
@@ -858,6 +889,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | | |
 |---|---|
 | `tesserae/model.py` | Project, tracks, sections, cells, JSON files |
+| `tesserae/soundfiles.py` | Bringing sound files in from outside |
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |

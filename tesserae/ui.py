@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QPointF, QRegularExpression, QSettings, QSizeF, Signal
+from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QSize, QPointF, QRegularExpression, QSettings, QSizeF, Signal
 from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion,
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, frozen, importing, instruments, lang, recovery
+from . import audio, bake, frozen, importing, instruments, lang, recovery, soundfiles
 from .model import Project, Track
 from .score import FORM_BARS, Score
 
@@ -187,8 +187,10 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <p><code>accent([1, 0.5, 0.7, 0.5])</code> how loud each beat of the bar is, against the track's own level ·
 <code>accent([1, 0.6], 1/2)</code> by half-beats · <code>note(0, hits: 4, accent: [1, 0.5])</code> by note · <code>accent(1)</code> even again.</p>
 <p><code>record(\\loop, beats: 4)</code> keeps four beats of everything the song sounds · <code>replay(\\loop)</code> plays it back ·
-<code>speed: 2</code> an octave up, <code>-1</code> backwards, <code>\\fit</code> to fill its step · <code>slice: 3, slices: 16</code> or
-<code>start: 1/4, end: 1/2</code> a part of it · <code>replay(\\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)</code> its slices in another order.</p>
+<code>speed: 2</code> an octave up, <code>-1</code> backwards, <code>\\fit</code> to fill its step ·
+<code>pitch: 7</code> semitones up · <code>slice: 3, slices: 16</code> or
+<code>start: 1/4, end: 1/2</code> a part of it · <code>replay(\\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)</code> its slices in another order ·
+your own sound files play in the same way: drop them on the window, or File &gt; Import Audio.</p>
 <p><code>fx(\\reverb, mix: 0.3)</code> an effect on this track: for the song in a track's code, for a section in its code, for a cell in the cell ·
 <code>bus(\\drums)</code> in a track's code plays it into a bus · <code>fx(\\compress, to: \\drums)</code> on the bus ·
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
@@ -560,6 +562,38 @@ def synthdef_files(data):
     return [p for p in paths if p.is_dir() or p.suffix.lower() in (".scsyndef", ".scd")]
 
 
+def near(seconds):
+    """How far from a sound's length still counts as that length: loops are seldom cut to the very sample."""
+    return min(0.06, seconds * 0.03)
+
+
+def lasting(seconds):
+    """A length of time in words: 0.35 seconds, 8 seconds, 2 min 5 s."""
+    if seconds < 59.95:
+        return f"{seconds:.2g} seconds" if seconds < 1 else f"{seconds:.1f}".removesuffix(".0") + (" second" if round(seconds, 1) == 1 else " seconds")
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes} min" + (f" {rest} s" if rest else "")
+
+
+def paced(pace):
+    """What running so many times as fast does to a sound, in words: 15× faster, 47 semitones higher."""
+    moved = 12 * math.log2(pace)
+    much = pace if pace > 1 else 1 / pace
+    if much >= 1.5:
+        rate = f"{much:.0f}×" if much >= 9.95 else f"{much:.1f}".removesuffix(".0") + "×"
+    else:
+        rate = f"{max(1, round(abs(pace - 1) * 100))}%"
+    steps = round(abs(moved)) if abs(moved) >= 0.95 else 0
+    pitch = f"{steps} semitone{'' if steps == 1 else 's'}" if steps else f"{abs(moved) * 100:.0f} cents"
+    return f"{rate} {'faster' if pace > 1 else 'slower'}, {pitch} {'higher' if pace > 1 else 'lower'}"
+
+
+def sound_files(data):
+    """The sound files among what is being dragged. What is in a folder is looked for once it is dropped."""
+    paths = [Path(u.toLocalFile()) for u in data.urls() if u.isLocalFile()] if data.hasUrls() else []
+    return [p for p in paths if p.suffix.lower() in soundfiles.KINDS and not p.is_dir()]
+
+
 class CodeEdit(QPlainTextEdit):
     def __init__(self):
         super().__init__()
@@ -573,7 +607,7 @@ class CodeEdit(QPlainTextEdit):
         self.rescale()
 
     def canInsertFromMimeData(self, data):
-        return not synthdef_files(data) and super().canInsertFromMimeData(data)      # files go to the window, not into the code
+        return not synthdef_files(data) and not sound_files(data) and super().canInsertFromMimeData(data)      # files go to the window, not into the code
 
     def rescale(self, wide_cursor=False):
         """Follow the interface's size and theme."""
@@ -1054,6 +1088,9 @@ class Grid(QWidget):
         self.level_drag = None   # (track, start x, its level then) while its fader's handle is held
         self.tiles, self.tiles_key = {}, {}      # tile widths shared down a section; cleared when anything changes
         self.trim_memo = None    # each track's fades, until something changes
+        self.waves = {}          # a kept sound's file -> its outline, for drawing: at full detail, then half that, and so on
+        self.drawn_waves = {}    # stretches of those as drawn, since a loop is the same each time round
+        self.running_memo = None    # (what it was worked out from, where sounds run on past their cells)
         self.fx_memo = None      # the effects to draw, likewise
         self.extra = ({}, [], None)     # where the effect rows are: see layout()
         self.visitors = {}       # per part: the tracks whose playheads cross to other boards; cleared likewise
@@ -1297,6 +1334,8 @@ class Grid(QWidget):
                     gives += meetings_text(res)
                 if m.project.take(t, s):
                     gives += f", take {m.project.take(t, s) + 1}"
+                if (t.id, s.id) in self.running():
+                    gives += ", with " + self.running_words(self.running()[(t.id, s.id)]) + " still sounding"
                 if m.audio_said(t, s):
                     gives += ", " + m.audio_said(t, s)
                 kids.append(item(("cell", t.id, s.id), "button", mark("cell", t.id, s.id) + f"{t.name}, {s.name}: {gives}",
@@ -1618,8 +1657,8 @@ class Grid(QWidget):
                     p.setPen(Qt.NoPen)
                     p.setBrush(fill)
                     p.drawRoundedRect(r, 5, 5)
-                    self.draw_roll(p, r.adjusted(4, 4, -4, -4), res.events, proj.section_beats(s),
-                                   colour.lighter(135) if audible else QColor(DIM))
+                    tint, box = colour.lighter(135) if audible else QColor(DIM), r.adjusted(4, 4, -4, -4)
+                    self.draw_roll(p, box, self.draw_waves(p, box, s, res.events, proj.section_beats(s), tint), proj.section_beats(s), tint)
                     if res.error:
                         p.setBrush(Qt.NoBrush)
                         p.setPen(QPen(QColor(BAD), 1.5))
@@ -1644,6 +1683,7 @@ class Grid(QWidget):
                 p.drawRoundedRect(r, 5, 5)
                 p.save()
                 p.setClipRect(r)
+                self.draw_running(p, r, track, s, not code.strip() and not res.rule, colour.lighter(120) if audible else QColor(DIM), small)
                 grid, starts = lang.board(track.code, code) if self.main.cell_text == "board" else ((), ())
                 if grid:                    # the cell's grid of operations, playheads lit, with its notes beneath
                     tag = ("↳ rule" if r.width() >= 170 else "↳") if res.rule else ""
@@ -2362,7 +2402,7 @@ class Grid(QWidget):
         take = self.main.audio_take(track, section)
         shape = take and self.main.files.shape(take["file"])
         if not shape:
-            return self.draw_roll(p, r, events, beats, colour)
+            return self.draw_roll(p, r, self.draw_waves(p, r, section, events, beats, colour), beats, colour)
         if r.width() < 4 or r.height() < 6:
             return
         score, part = self.main.score, self.main.score.first(section)
@@ -2381,6 +2421,167 @@ class Grid(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(colour)
         p.drawPolygon(QPolygonF(up + down[::-1]))
+
+    def wave_of(self, name):
+        """The outline of one of the project's own sounds: [(lowest, highest), ...], from -1 to 1 at its loudest, followed
+        by the same at half the detail, and half that again."""
+        kept = self.project.sounds.get(name)
+        if not kept:
+            return None
+        if kept["file"] not in self.waves:
+            found = self.main.files.find(kept["file"])
+            if found is None:
+                return None                     # not remembered: it may come back
+            try:
+                got = soundfiles.looks(found, 3000)
+                top = max(max(high, -low) for low, high in got) or 1.0
+                levels = [[(low / top, high / top) for low, high in got]]
+                while len(levels[-1]) > 32:
+                    fine = levels[-1]
+                    levels.append([(min(x[0] for x in fine[i:i + 2]), max(x[1] for x in fine[i:i + 2])) for i in range(0, len(fine), 2)])
+                self.waves[kept["file"]] = levels
+            except (OSError, ValueError):
+                self.waves[kept["file"]] = None
+        return self.waves[kept["file"]]
+
+    def heard_of(self, event, held):
+        """What a replay( ) of the project's own sound plays, if its hold is so many seconds: (how many seconds of it are
+        heard, a function from seconds since it began to how far through the file it is), or None if it is not one."""
+        if not event.sample or event.sample[0] != "replay" or not self.wave_of(event.sample[1]):
+            return None
+        _, name, a, b, rate, backwards = event.sample
+        long = self.project.sounds[name]["seconds"]
+        span = float(b - a) * long
+        if rate == "fit":
+            rate = span / max(held, 1e-4) * (-1 if backwards else 1)
+        return min(held, span / abs(rate)), (lambda t: float(b) + t * rate / long) if rate < 0 else (lambda t: float(a) + t * rate / long)
+
+    def draw_waves(self, p, r, section, events, beats, colour):
+        """The sounds a cell replays, each as its own shape for as long as it is heard: slices, turned round, and squeezed
+        or drawn out as they are. Returns the events that are not such sounds."""
+        if r.width() < 4 or r.height() < 6 or not self.project.sounds:
+            return events
+        rest, score, part = [], self.main.score, self.main.score.first(section)
+        start, m = float(part.start if part else self.project.section_start(section)), score.tempo_map
+        ox, room = self.offsets()[0], 20000             # so many columns and no more, for a cloud of hundreds at once
+        view = ox + self.scroll.viewport().width() / Z
+        for e in events:
+            if not e.sample or e.sample[0] != "replay":
+                rest.append(e)
+                continue
+            x0 = r.x() + e.beat / beats * r.width()
+            if self.wave_of(e.sample[1]) and (x0 >= view or x0 + e.hold / beats * r.width() <= ox):
+                continue                        # out of view
+            began = m.seconds(start + e.beat)
+            got = room > 0 and self.heard_of(e, m.seconds(start + e.beat + e.hold) - began)
+            if not got:
+                rest.append(e)
+                continue
+            lasts, place = got
+            x1 = r.x() + (m.beat(began + lasts) - start) / beats * r.width()
+            if x0 < view and x1 > ox:
+                room -= self.draw_wave(p, r, x0, x1, self.wave_of(e.sample[1]), place(0), place(lasts), colour, e.controls.get("amp", 1.0))
+        return rest
+
+    def draw_wave(self, p, r, x0, x1, levels, a, b, colour, loud=1.0):
+        """A sound's shape from x0 to x1, which are a and b of the way through it: how many columns that took. Only what is
+        in the box and in view is drawn, at the finest the screen or the outline shows, a stretch at a time."""
+        ox = self.offsets()[0]
+        left, right = max(x0, r.x(), ox), min(x1, r.right(), ox + self.scroll.viewport().width() / Z)
+        if right <= left or x1 <= x0:
+            return 1
+        per = abs(b - a) / (x1 - x0)                                # how much of the file to a pixel
+        level = min(len(levels) - 1, max(0, int(math.log2(max(1.0, per * len(levels[0]))))))
+        shape = levels[level]
+        step = max(1.0, 1 / max(per * len(shape), 1e-9))
+        tall, long = r.height() / 2 * min(1.0, abs(loud)), x1 - x0
+        many = 200                                                  # columns to a stretch
+        p.save()
+        p.setClipRect(r.adjusted(0, -1, 0, 1), Qt.IntersectClip)
+        p.setPen(Qt.NoPen)
+        p.setBrush(colour)
+        p.translate(x0, r.center().y())
+        columns = 0
+        for k in range(int((left - x0) / step / many), int((right - x0) / step / many) + 1):
+            key = (id(levels), level, round(a, 9), round(b, 9), round(long, 3), round(tall, 2), k)
+            drawn = self.drawn_waves.get(key)
+            if drawn is None:
+                if len(self.drawn_waves) > 2000:
+                    self.drawn_waves.clear()
+                up, down, n = [], [], len(shape)
+                for c in range(k * many, (k + 1) * many + 1):       # one more, to meet the next stretch
+                    x = min(c * step, long)
+                    i, j = int((a + (b - a) * x / long) * n), int((a + (b - a) * min(1.0, (x + step) / long)) * n)
+                    some = shape[max(0, min(n - 1, i, j)):max(1, min(n, max(min(i, j) + 1, i, j)))]
+                    up.append(QPointF(x, -max(h for _, h in some) * tall - 0.5))
+                    down.append(QPointF(x, -min(low for low, _ in some) * tall + 0.5))
+                    if x >= long:
+                        break
+                drawn = self.drawn_waves[key] = QPolygonF(up + down[::-1])
+            p.drawPolygon(drawn)
+            columns += many
+        p.restore()
+        return min(columns, (right - left) / step)
+
+    def running(self):
+        """Where sounds are still heard in the sections after their own, as each section first plays: {(track's id,
+        section's id): [(from, to, parts of the section; from, to, parts of the file; its name; its level; the section it
+        began in), ...]}."""
+        if not self.project.sounds:
+            return {}
+        score = self.main.score
+        replays, known = score.replays(), {n: k["file"] for n, k in self.project.sounds.items()}
+        memo = self.running_memo
+        if memo and memo[0] is replays and memo[1] == known:
+            return memo[2]
+        m, found, whose = score.tempo_map, {}, {}
+        firsts = {part.section.id: part for part in reversed(score.parts)}
+        ends = {float(part.start): (float(part.end), part.section) for part in score.parts}
+        for beat, track, event, at in replays:
+            whose.setdefault((track.id, event.sample[1]), []).append((beat, at))
+        for beat, track, event, at in replays:
+            began, (close, home) = m.seconds(beat), ends[at]
+            if beat + event.hold <= close + 1e-6:
+                continue
+            got = self.heard_of(event, m.seconds(beat + event.hold) - began)
+            if not got:
+                continue
+            until, place = min(began + got[0], m.seconds(score.length)), got[1]
+            later = next((b for b, other in whose[(track.id, event.sample[1])] if b > beat and other != at), None)
+            if later is not None:               # started afresh by a later playing, which takes its place
+                until = min(until, m.seconds(later))
+            for part in firsts.values():
+                start, end = float(part.start), float(part.end)
+                a, z = m.seconds(start), min(until, m.seconds(end))
+                if start >= close - 1e-6 and z - a > 0.02:
+                    found.setdefault((track.id, part.section.id), []).append(
+                        (0.0, (m.beat(z) - start) / (end - start), place(a - began), place(z - began), event.sample[1],
+                         event.controls.get("amp", 1.0), home.name))
+        self.running_memo = (replays, known, found)
+        return found
+
+    def draw_running(self, p, r, track, section, empty, colour, font):
+        """What is heard here of a sound that began in a section before, fainter, and named where there is nothing else to see."""
+        some = self.running().get((track.id, section.id))
+        if not some:
+            return
+        band = r.adjusted(4, 12 + LINE_H, -4, -4)               # in line with it in the cell it comes from
+        p.setOpacity(0.5)
+        for x0, x1, a, b, name, loud, _ in some:
+            self.draw_wave(p, band, band.x() + x0 * band.width(), band.x() + x1 * band.width(), self.wave_of(name), a, b, colour, loud)
+        p.setOpacity(1.0)
+        if empty:
+            p.setFont(font)
+            p.setPen(QColor(DIM))
+            x = max(r.x(), self.offsets()[0] + HEADER_W) + 8            # kept in view as its cell scrolls
+            p.drawText(QPointF(x, r.y() + 16), self.running_words(some))
+
+    @staticmethod
+    def running_words(some):
+        names = {}
+        for *_, name, _, home in some:
+            names.setdefault(home, {})["\\" + name] = None
+        return ", ".join(f"{', '.join(found)} from {home}" for home, found in names.items())
 
     def draw_audio_tag(self, p, r, track, section, font, error):
         """The mark on a cell that plays audio, or is being rendered."""
@@ -3160,6 +3361,216 @@ class FocusRing(QWidget):
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 5, 5)
 
 
+class Picture(QWidget):
+    """What would become of a sound and a cell, to scale: the cell is a box, and the sound is what is in it."""
+
+    def __init__(self, kind, room, seconds, after, turns, reach, peaks, colour):
+        """kind: "cell", "run", "file" or "keep"; the cell's length in seconds, the sound's, and the cell's if it is fitted
+        to the sound; how many times it repeats if it is left as it is; how much of it is heard if it runs on past the
+        cell; how loud it is along its length."""
+        super().__init__()
+        self.kind, self.room, self.seconds, self.after = kind, room, seconds, after
+        self.turns, self.reach, self.peaks, self.colour = turns, reach, peaks, colour
+        self.setFixedSize(round(150 * Z), round(34 * Z))
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def layout_of(self):
+        """(the cell's length, [(where the sound is drawn from, how long, whether it is heard)], a length that was: or None).
+        Every picture is to the same scale."""
+        if self.kind == "cell":
+            return self.after, [(0.0, min(self.seconds, self.after), True)], self.room
+        if self.kind == "file":
+            return self.room, [(0.0, self.room, True)], self.seconds
+        if self.kind == "run" or self.seconds > self.room:
+            heard = min(self.seconds, self.reach) if self.kind == "run" else self.room
+            left_out = [(0.0, self.seconds, False)] if heard < self.seconds else []
+            return self.room, left_out + [(0.0, heard, True)], None
+        return self.room, [(i * self.seconds, self.seconds, True) for i in range(max(1, self.turns))], None
+
+    def paintEvent(self, _):
+        cell, sounds, was = self.layout_of()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h, edge = self.width() - 2.0, self.height() - 2.0, max(1.0, 1.3 * Z)
+        scale = w / max(self.room, self.seconds, self.after)
+        wide = lambda seconds: max(5 * Z, seconds * scale)          # never too thin to be seen
+        able, step = self.isEnabled(), 3.0 * Z
+        silent = max(wide(at + long) for at, long, heard in sounds if heard)        # where what is heard of it stops
+        if was and abs(wide(was) - wide(cell)) > edge * 2:
+            p.setPen(QPen(QColor(DIM), edge * 0.8, Qt.DashLine))
+            p.drawLine(QPointF(1 + wide(was) - edge, 2), QPointF(1 + wide(was) - edge, h))
+            if wide(was) > wide(cell):                              # the sound as long as it was
+                p.drawLine(QPointF(1 + wide(cell), 1 + h / 2), QPointF(1 + wide(was) - edge, 1 + h / 2))
+        p.setPen(Qt.NoPen)
+        for at, long, heard in sounds:
+            colour = QColor(self.colour if able else DIM)
+            colour.setAlphaF(1.0 if heard and able else 0.35)
+            p.setBrush(colour)
+            x, end = 1 + at * scale, 1 + at * scale + wide(long)
+            if not heard:
+                x = 1 + silent + step * 0.7                         # only what is left out, after what is heard
+            whole = self.seconds if self.kind in ("keep", "run") else long
+            first = x
+            while x < end - 0.5:
+                through = min(0.999, max(0.0, (x - 1) / scale - at) / whole)
+                tall = max(2 * Z, (h - 8 * Z) * self.peaks[int(through * len(self.peaks))])
+                gap = 1.0 * Z if x + step >= end and x > first and at + long < cell - 1e-6 else 0
+                p.drawRect(QRectF(x, 1 + (h - tall) / 2, max(1.0, min(step * 0.62, end - x) - gap), tall))
+                x += step
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(TEXT if able else DIM), edge))
+        p.drawRoundedRect(QRectF(1, 1, min(w, wide(cell)), h), 2 * Z, 2 * Z)
+        p.end()
+
+
+class Choice(QPushButton):
+    """A button that says under its words what it would do, beside a picture of it."""
+
+    def __init__(self, words, what, picture=None):
+        super().__init__()
+        self.setAccessibleName(words)
+        self.setAccessibleDescription(what)
+        row, column = QHBoxLayout(self), QVBoxLayout()
+        row.setContentsMargins(*(round(v * Z) for v in (14, 9, 14, 10)))
+        row.setSpacing(round(16 * Z))
+        column.setSpacing(round(3 * Z))
+        if picture:
+            row.addWidget(picture)
+        row.addLayout(column, 1)
+        self.lines = [QLabel(words), QLabel(what)]
+        for label in self.lines:
+            label.setTextFormat(Qt.PlainText)
+            label.setAttribute(Qt.WA_TransparentForMouseEvents)
+            column.addWidget(label)
+        font = self.lines[0].font()
+        font.setBold(True)
+        self.lines[0].setFont(font)
+        self.setStyleSheet(f"QPushButton {{ background:{RAISED}; border:1px solid {LINE}; border-radius:{round(6 * Z)}px }} "
+                           f"QPushButton:hover {{ border-color:{DIM} }} QPushButton:default {{ border:{max(2, round(2 * Z))}px solid {ACCENT} }} "
+                           f"QPushButton:disabled {{ background:{PANEL} }} QLabel {{ color:{TEXT}; background:transparent }} QLabel:disabled {{ color:{DIM} }}")
+
+    def sizeHint(self):
+        for label in self.lines:
+            label.ensurePolished()              # its font has to be the one it will be drawn in before it is measured
+        self.layout().invalidate()
+        edge = 2 * max(2, round(2 * Z))         # the outline of the one that Return chooses
+        return self.layout().sizeHint() + QSize(edge, edge)
+
+    minimumSizeHint = sizeHint
+
+
+class Placing(QDialog):
+    """Asked when a sound goes into a cell of another length: which of them gives way."""
+
+    def __init__(self, main, question, lengths, choices, default):
+        """choices: [(what it answers, its words, what it would do, whether it can be chosen, a picture of it or None)]."""
+        super().__init__(main)
+        self.setWindowTitle("Import Audio")
+        self.setAccessibleName(question)
+        self.setAccessibleDescription(lengths)
+        self.setWindowModality(Qt.WindowModal)
+        if sys.platform == "darwin":
+            self.setWindowFlags(Qt.Sheet)               # it comes out of the main window, and cannot be lost behind it
+        self.answer, self.buttons = None, {}
+        column = QVBoxLayout(self)
+        column.setContentsMargins(*[round(18 * Z)] * 4)
+        column.setSpacing(round(9 * Z))
+        self.said = [QLabel(question), QLabel(lengths)]
+        for label in self.said:
+            label.setTextFormat(Qt.PlainText)           # it holds a file's name
+            label.setWordWrap(True)
+            column.addWidget(label)
+        font = label.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.2)
+        self.said[0].setFont(font)
+        label.setStyleSheet(f"color:{DIM}")
+        column.addSpacing(round(4 * Z))
+        for answer, words, what, able, picture in choices:
+            b = Choice(words, what, picture)
+            b.setEnabled(able)
+            b.clicked.connect(lambda _=False, a=answer: self.choose(a))
+            column.addWidget(b)
+            self.buttons[answer] = b
+        no = QDialogButtonBox(QDialogButtonBox.Cancel)
+        no.rejected.connect(self.reject)
+        column.addWidget(no)
+        self.buttons[default].setDefault(True)
+        self.buttons[default].setFocus()
+        self.setMinimumWidth(max(round(500 * Z), column.minimumSize().width()))         # and never too narrow for its words
+
+    def choose(self, answer):
+        self.answer = answer
+        self.accept()
+
+
+class Question(QDialog):
+    """A question about the project, with a button for each answer. Escape is always the answer that changes nothing."""
+
+    APART = QKeySequence("Ctrl+D")
+
+    def __init__(self, main, question, more, choices, default, apart=None):
+        """choices: {what it answers: its words}, the last of them being Escape's. apart: one to keep away from the main one,
+        at the far left, because it loses something; Command-D (Ctrl+D) chooses it."""
+        super().__init__(main)
+        self.setWindowTitle("tesserae")
+        self.setAccessibleName(question)
+        self.setAccessibleDescription(more)
+        self.setWindowModality(Qt.WindowModal)
+        if sys.platform == "darwin":
+            self.setWindowFlags(Qt.Sheet)
+        self.answer, self.buttons = list(choices)[-1], {}
+        column, row = QVBoxLayout(self), QHBoxLayout()
+        column.setContentsMargins(*(round(v * Z) for v in (22, 20, 22, 22)))
+        column.setSpacing(round(7 * Z))
+        self.said = [QLabel(question), QLabel(more)]
+        for label in self.said:
+            label.setTextFormat(Qt.PlainText)           # it holds a file's name
+            label.setWordWrap(True)
+            label.setAlignment(Qt.AlignCenter)
+            column.addWidget(label)
+        font = label.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.2)
+        self.said[0].setFont(font)
+        label.setStyleSheet(f"color:{DIM}")
+        column.addSpacing(round(12 * Z))
+        column.addLayout(row)
+        row.setSpacing(round(10 * Z))
+        wide = 0
+        for answer, words in choices.items():
+            b = self.buttons[answer] = QPushButton(words)
+            b.setAutoDefault(False)                     # Return is always the one that is filled in; Space presses the one with the keys
+            b.clicked.connect(lambda _=False, a=answer: self.choose(a))
+            first = answer == default
+            b.setStyleSheet(f"QPushButton {{ color:{'#15161a' if first else TEXT}; background:{ACCENT if first else RAISED}; "
+                            f"border:{max(1, round(Z))}px solid {ACCENT if first else LINE}; border-radius:{round(5 * Z)}px; "
+                            f"padding:{round(6 * Z)}px {round(16 * Z)}px; {'font-weight:600' if first else ''} }} "
+                            f"QPushButton:hover {{ {'background:#ffe6bf' if first else f'border-color:{DIM}'} }} "
+                            f"QPushButton:focus {{ border:{max(2, round(2 * Z))}px solid {TEXT} }}")
+            b.ensurePolished()
+            wide = max(wide, b.sizeHint().width())
+        if apart:
+            b = self.buttons[apart]
+            b.setShortcut(self.APART)
+            b.setToolTip(self.APART.toString(QKeySequence.NativeText))
+        for answer in sorted(reversed(list(choices)), key=lambda a: a != apart):    # the main one goes last, at the right
+            self.buttons[answer].setMinimumWidth(wide)
+            row.addWidget(self.buttons[answer], 1)      # all as wide as each other, and together as wide as the words
+        self.buttons[default].setDefault(True)
+        across = max(round(430 * Z), column.minimumSize().width())
+        self.setFixedWidth(across)
+        edges = column.contentsMargins()
+        for label in self.said:                         # just as tall as its lines, so that the gaps stay even
+            label.ensurePolished()
+            label.setFixedHeight(max(0, label.heightForWidth(across - edges.left() - edges.right())))
+        self.buttons[default].setFocus()
+
+    def choose(self, answer):
+        self.answer = answer
+        self.accept()
+
+
 class Access(QDialog):
     """The accessibility choices. Each takes effect as it is changed, and is remembered."""
 
@@ -3258,6 +3669,7 @@ class Main(QMainWindow):
         self.clipboard = None
         self.undo_stack, self.redo_stack = [], []
         self.saved = self.project.to_json()
+        self.questioning = False                    # while a question is up
         self.loading = False
         self.marks = []           # instructions lit in the editor
         self.settings = app_settings()
@@ -3596,6 +4008,7 @@ class Main(QMainWindow):
         act(m, "Import a Folder of SynthDefs…", lambda: self.import_synthdefs(folder=True))
         self.own_menu = m.addMenu("This Project's SynthDefs")
         self.own_menu.aboutToShow.connect(self.fill_own_menu)
+        act(m, "Import Audio…", self.import_audio, "Ctrl+Shift+U")
         self.sounds_menu = m.addMenu("This Project's Sounds")
         self.sounds_menu.aboutToShow.connect(self.fill_sounds_menu)
         m.addSeparator()
@@ -4811,7 +5224,7 @@ class Main(QMainWindow):
         name = name.strip().lstrip("\\")
         if not frozen.SAID.match(name):
             return self.announce("A sound's name is letters and numbers, starting with a letter.", force=True)
-        if any(re.search(r"record\(\s*(?:name:\s*)?\\" + name + r"\b", code) for code in self.all_code()):
+        if self.recorded(name):
             return self.announce(f"The song already records something as \\{name}; choose another name.", force=True)
         try:
             kept = frozen.named(self.project.audio[(track.id, section.id)], self.files)
@@ -4826,6 +5239,254 @@ class Main(QMainWindow):
         self.announce(f"{'Replaced' if again else 'Named'} \\{name}. In any cell, replay(\\{name}) plays it, and "
                       f"replay(\\{name}, slices: 8, order: [0, 3, 2, 1]) slices it.", force=True)
 
+    def recorded(self, name):
+        """Whether the song records something under a name as it plays, so that it cannot be a kept sound's too."""
+        return any(re.search(r"record\(\s*(?:name:\s*)?\\" + re.escape(name) + r"\b", code) for code in self.all_code())
+
+    def import_audio(self, name=None):
+        """Ask for sound files, and keep them in the project as named sounds. name: one that is there, to be replaced."""
+        kinds = "Sound files (" + " ".join("*" + k for k in soundfiles.KINDS) + ")"
+        at = self.settings.value("sounds", "")
+        if name:
+            path, _ = QFileDialog.getOpenFileName(self, f"Replace {name}", at, kinds)
+            paths = [path] if path else []
+        else:
+            paths, _ = QFileDialog.getOpenFileNames(self, "Import Audio", at, kinds)
+        if paths:
+            self.settings.setValue("sounds", str(Path(paths[0]).parent))
+            self.bring_sounds(paths, replacing=name)
+
+    def bring_sounds(self, paths, cell=None, replacing=None):
+        """Read sound files into the project, and say what came and what did not. cell: the (track, section) one was
+        dropped on, which is given the code to play it if it is empty. All of it is one undo step."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            files, more = soundfiles.find(paths)
+            got = soundfiles.bring_all(files, self.files.work)
+        finally:
+            QApplication.restoreOverrideCursor()
+        wrong = [(path.name, str(kept)) for path, kept in got if isinstance(kept, Exception)]
+        came, had, sounds = [], [], self.project.sounds
+        new = [(path, kept) for path, kept in got if not isinstance(kept, Exception)]
+        plan = None
+        if cell and len(new) == 1 and self.cell_free(*cell):
+            plan = self.plan_sound(new[0][0].name, new[0][1], *cell)
+            if not plan:
+                self.announce("Nothing was imported.", force=True)
+                return []
+        if new:
+            self.checkpoint()
+            self.typing = False
+        for path, kept in new:
+            same = next((n for n, k in sounds.items() if k["file"] == kept["file"]), None)
+            if replacing:
+                sounds[replacing] = kept
+                came.append(replacing)
+            elif same:                      # the very same sound is here already
+                had.append(same)
+            else:
+                taken = set(sounds)
+                name = soundfiles.name_for(path, taken)
+                while self.recorded(name):
+                    taken.add(name)
+                    name = soundfiles.name_for(path, taken)
+                sounds[name] = kept
+                came.append(name)
+        if new:
+            self.use_audio()
+            name, said = (came or had)[0], ""
+            if plan:
+                said = " " + self.put_sound(name, plan, *cell)
+            elif came:
+                said = f" In any cell, replay(\\{name}) plays it."
+            self.changed(structure=bool(plan))
+            self.load_editor()
+            words = ", ".join("\\" + n for n in (came or had)[:6]) + (f" and {len(came or had) - 6} more" if len(came or had) > 6 else "")
+            self.announce((f"Replaced {words}" if replacing else f"Imported {words}" if came else
+                           f"{words} {'is' if len(had) == 1 else 'are'} already in this project") + "." + said, force=True)
+        if more:
+            wrong.append(("Too many files", f"only the first {soundfiles.MOST} were brought in, and {more} left out"))
+        if wrong:
+            lines = [f"{who}: {what}" for who, what in wrong]
+            QMessageBox.warning(self, "Import Audio", "\n\n".join(lines[:8]) + (f"\n\nand {len(lines) - 8} more" if len(lines) > 8 else ""))
+        return came or had
+
+    def cell_free(self, track, section):
+        return not self.project.cell(track, section).strip() and not self.project.audio.get((track.id, section.id))
+
+    def section_seconds(self, section):
+        """How long a section lasts, the first time it plays."""
+        m, part = self.score.tempo_map, self.score.first(section)
+        if part is None:
+            return self.project.section_beats(section) * 60 / self.project.tempo
+        return m.seconds(float(part.end)) - m.seconds(float(part.start))
+
+    def bars_to_hold(self, seconds, section):
+        """The fewest bars that would make a section as long as a sound, whatever its tempo does on the way: None if no
+        number of them would."""
+        was, least, most = section.bars, 1, self.bars.maximum()
+
+        def holds(bars):
+            section.bars = bars
+            return self.section_seconds(section) >= seconds - near(seconds)
+        try:
+            if not holds(most):
+                return None
+            while least < most:
+                half = (least + most) // 2
+                least, most = (least, half) if holds(half) else (half + 1, most)
+            return least
+        finally:
+            section.bars = was
+
+    def others_play(self, track, section):
+        """Whether any other track has something in a section, which would change if its length did."""
+        part = self.score.first(section)
+        return any(owner is not track and ((owner.id, section.id) in self.project.audio or self.score.result(who, section, part).events)
+                   for who in self.score.players() for owner in (getattr(who, "parent", who),))
+
+    def plan_sound(self, shown, kept, track, section):
+        """How a sound is to go into a cell: (the code for it, with {name} for its name; the bars its section is to have;
+        the bars of an empty section to add at the end of the song), or None if that was called off. It is asked, unless they are the same length already."""
+        room, part, seconds = self.section_seconds(section), self.score.first(section), kept["seconds"]
+        bar = float(self.project.bar_beats(section))
+        held = float(part.beats) if part else section.bars * bar            # the form can give a section a length of its own
+        whole = "replay(\\{name}, step: sectionLength)"          # which stays true if the section's length changes
+        if abs(room - seconds) <= near(seconds):
+            return whole, section.bars, 0
+        turns = round(room / seconds)                           # a loop, if so many of it fill the cell
+        repeats = turns > 1 and abs(room - turns * seconds) <= turns * near(seconds) and held % turns == 0
+        plain = whole
+        if repeats:
+            each = f"sectionLength / {turns}" if "tempo" in track.code else f"{held / turns:g}"
+            plain = f"replay(\\{{name}}, step: {each})"
+        bars, say = self.bars_to_hold(seconds, section), lambda n: f"{n:g} bar" + ("" if n == 1 else "s")
+        if bars is None:
+            fits = f"It would need more than {self.bars.maximum()} bars" if held == section.bars * bar else \
+                f"The form sets how long section {section.name} is"
+        elif bars == section.bars:
+            fits = f"Section {section.name} stays at {say(bars)}, which holds all of it"
+        else:
+            fits = f"Section {section.name} becomes {say(bars)}" + (", on every track" if len(self.project.tracks) > 1 else "")
+        if seconds > room:
+            last = ("Cut the file off", f"Plays the first {lasting(room)}")
+        else:
+            last = ("Leave both as they are", f"Plays {turns} times" if repeats else "Plays once, then silence")
+        after, peaks = seconds, soundfiles.outline(self.files.find(kept["file"]) or "")
+        if bars is not None:
+            was, section.bars = section.bars, bars
+            after, section.bars = self.section_seconds(section), was
+        runs, more, reach, runs_words = self.run_on(seconds, track, section) if seconds > room else (None, 0, room, "")
+        colour = TRACK_COLOURS[self.project.tracks.index(track) % len(TRACK_COLOURS)]
+        look = lambda kind: Picture(kind, room, seconds, after, turns if repeats else 1, reach, peaks, colour)
+        # A long sound is to be heard whole, and what other tracks play is to stay as it is.
+        alone = seconds > room and not self.others_play(track, section)
+        default = "cell" if alone and bars is not None else "run" if runs else "keep"
+        shown = shown if len(shown) <= 40 else shown[:24] + "…" + shown[-15:]
+        answer = self.ask_placing(f"How should {shown} fit this cell?",
+                                  f"The file is {lasting(seconds)}; the cell is {lasting(room)} ({say(held / bar)}).", [
+            ("cell", "Fit the cell to the file", fits, bars is not None, look("cell")),
+            *([("run", "Let the file run on past the cell", runs_words, bool(runs), look("run"))] if seconds > room else []),
+            ("file", "Fit the file to the cell", paced(seconds / room), True, look("file")),
+            ("keep", *last, True, look("keep"))], default)
+        return {"cell": (whole, bars, 0), "run": (runs, section.bars, more), "file": (whole[:-1] + ", speed: \\fit)", section.bars, 0),
+                "keep": (plain, section.bars, 0)}.get(answer)
+
+    def run_on(self, seconds, track, section):
+        """How a sound longer than its cell would carry on through the sections after it, with every other track left as
+        it is: (the code for it, or None if it cannot; the bars to add at the end of the song for it to be heard to its
+        end; how many seconds of it are heard; and that in words)."""
+        p, score, m, part = self.project, self.score, self.score.tempo_map, self.score.first(section)
+        if part is None:
+            return None, 0, 0.0, f"The form does not play section {section.name}"
+        start = float(part.start)
+        began = m.seconds(start)
+        again = next((x for x in score.parts if x.section is section and x.start > part.start), None)      # it starts over there
+        left = m.seconds(float(again.start) if again else score.length) - began
+        reach, more, added, was = min(seconds, left), 0, None, p.next_id
+        try:
+            if left < seconds - near(seconds) and not p.form.strip():       # a form says for itself how long the song is
+                added = p.add_section()
+                more = self.bars_to_hold(seconds - left, added) or self.bars.maximum()
+                added.bars = more
+                reach = min(seconds, left + self.section_seconds(added))
+            if reach <= self.section_seconds(section) + near(seconds):
+                return None, 0, reach, "This cell plays again straight after" if again else "The song ends with this cell"
+            m = score.tempo_map
+            code = lambda beats: f"replay(\\{{name}}, step: {beats}) | @"
+            need = m.beat(began + seconds) - start
+            beats, cell = math.ceil(need - 0.01), p.cell(track, section)
+            try:                        # a track with a tempo of its own counts its own beats
+                p.set_cell(track, section, code(beats).replace("{name}", "x"))
+                events = score.result(track, section, part).events
+                if events and events[0].hold and "tempo" in track.code:
+                    beats = math.ceil(beats * need / events[0].hold - 0.01)
+            finally:
+                p.set_cell(track, section, cell)
+        finally:
+            if added:
+                p.remove_section(added)
+                p.next_id = was
+        whole = reach >= seconds - near(seconds)
+        words = "No other track changes" if whole else f"Plays {lasting(reach)} of it, until {'this cell plays again' if again else 'the song ends'}"
+        return code(beats), more, reach, words + (f"; adds {more} empty bar{'' if more == 1 else 's'} at the end" if more else "")
+
+    def ask_placing(self, question, lengths, choices, default):
+        self.activateWindow()                   # the file may have been dragged from another program, which is still in front
+        box = Placing(self, question, lengths, choices, default)
+        box.exec()
+        box.deleteLater()
+        return box.answer
+
+    def put_sound(self, name, plan, track, section):
+        """Write a cell that plays a sound as planned: what to say of it."""
+        code, bars, more = plan
+        longer, section.bars = section.bars != bars, bars
+        self.project.set_cell(track, section, code.replace("{name}", name))
+        if more:                                # room for the rest of it, where nothing else is to play
+            added = self.project.add_section(bars=more)
+            for t in self.project.tracks:
+                if any(self.score.result(who, added, self.score.first(added)).events for who in (t, *self.score.voices(t))):
+                    self.project.set_cell(t, added, "// silent")         # its rule would have filled the cell
+        self.select(("cell", track.id, section.id))
+        return f"It plays in {track.name}, {section.name}" + (f", which now has {bars} bar{'' if bars == 1 else 's'}." if longer else
+                                                              f" and on, with section {added.name} added for the rest of it." if more else ".")
+
+    def use_sound(self, name):
+        """Play a sound in the selected cell, from the menu."""
+        track, section = self.sel_track(), self.sel_section()
+        if self.selection[0] != "cell" or not track or not section:
+            return self.announce("Select a cell for it to play in.", force=True)
+        if not self.cell_free(track, section):
+            return self.announce(f"{track.name}, {section.name} has something in it already. Write replay(\\{name}) where it should play.", force=True)
+        plan = self.plan_sound("\\" + name, self.project.sounds[name], track, section)
+        if not plan:
+            return
+        self.checkpoint()
+        self.typing = False
+        said = self.put_sound(name, plan, track, section)
+        self.changed(structure=True)
+        self.load_editor()
+        self.announce(f"\\{name}: {said[0].lower()}{said[1:]}", force=True)
+
+    def rename_sound(self, name, to=None):
+        if to is None:
+            to, ok = QInputDialog.getText(self, "Rename", "A name for replay( ) to play it by:", text=name)
+            if not ok:
+                return
+        to = to.strip().lstrip("\\")
+        if to == name:
+            return
+        if not frozen.SAID.match(to):
+            return self.announce("A sound's name is letters and numbers, starting with a letter.", force=True)
+        if to in self.project.sounds or self.recorded(to):
+            return self.announce(f"There is already a \\{to} in this project; choose another name.", force=True)
+        self.checkpoint()
+        self.project.sounds[to] = self.project.sounds.pop(name)
+        self.use_audio()
+        self.changed()
+        self.announce(f"\\{name} is now \\{to}.", force=True)
+
     def sound_used(self, name):
         return any(re.search(r"replay\(\s*(?:name:\s*)?\\" + re.escape(name) + r"\b", code) for code in self.all_code())
 
@@ -4833,15 +5494,23 @@ class Main(QMainWindow):
         menu = self.sounds_menu
         menu.clear()
         for name in sorted(self.project.sounds, key=str.lower):
-            sub = menu.addMenu(name)
-            sub.addAction(f"{self.project.sounds[name]['seconds']:.1f} seconds").setEnabled(False)
+            sub, kept, used = menu.addMenu(name), self.project.sounds[name], self.sound_used(name)
+            came = f", from {kept['from']}".replace("&", "&&") if kept.get("from") else ""
+            sub.addAction(f"{kept['seconds']:.1f} seconds{came}").setEnabled(False)
+            sub.addAction("Play in the Selected Cell").triggered.connect(lambda _=False, n=name: self.use_sound(n))
+            sub.addAction("Replace with a File…").triggered.connect(lambda _=False, n=name: self.import_audio(n))
+            a = sub.addAction("Rename…")
+            if used:
+                a.setEnabled(False)
+                a.setText("Rename (it is in use)")
+            a.triggered.connect(lambda _=False, n=name: self.rename_sound(n))
             a = sub.addAction("Remove from This Project")
-            if self.sound_used(name):
+            if used:
                 a.setEnabled(False)
                 a.setText("Remove from This Project (it is in use)")
             a.triggered.connect(lambda _=False, n=name: self.remove_sound(n))
         if menu.isEmpty():
-            menu.addAction("None yet: render a cell to audio, then Cell > Name This Audio").setEnabled(False)
+            menu.addAction("None yet: import audio, or drop its files on the window").setEnabled(False)
 
     def remove_sound(self, name):
         self.checkpoint()
@@ -4985,31 +5654,75 @@ class Main(QMainWindow):
         self.announce(f"Removed {name} from this project", force=True)
 
     def dragEnterEvent(self, e):
-        if synthdef_files(e.mimeData()):
+        if QApplication.activeModalWidget():
+            return                      # a question is waiting to be answered
+        if synthdef_files(e.mimeData()) or sound_files(e.mimeData()):
             e.setDropAction(Qt.CopyAction)
             e.accept()
 
     dragMoveEvent = dragEnterEvent
 
     def dropEvent(self, e):
-        paths = synthdef_files(e.mimeData())
-        if not paths:
+        paths, sounds = synthdef_files(e.mimeData()), sound_files(e.mimeData())
+        if QApplication.activeModalWidget() or not paths and not sounds:
             return
         e.setDropAction(Qt.CopyAction)
         e.accept()
-        track, port = None, self.grid.scroll.viewport()         # dropped on a track, it becomes that track's sound
+        track, cell, port = None, None, self.grid.scroll.viewport()     # dropped on a track, a SynthDef becomes that track's sound
         at = port.mapFrom(self, e.position().toPoint())
         if port.isVisible() and port.rect().contains(at):
-            track = self.grid.locate(QPointF(self.grid.mapFrom(port, at)))[1]
-        # once the drag is over, so that the window it came from is not held up
-        QTimer.singleShot(0, self, lambda: self.bring_in(paths, (lambda n: self.set_instrument(track, n)) if track else None))
+            kind, track, section, _ = self.grid.locate(QPointF(self.grid.mapFrom(port, at)))
+            cell = (track, section) if kind == "cell" else None
+
+        def bring():
+            folders = [p for p in paths if p.is_dir()]
+            heard = {p for p in folders if soundfiles.find([p])[0]}         # a folder of sounds need not hold SynthDefs too
+            synths = [p for p in paths if p not in heard or importing.holds(p)]
+            if synths:
+                self.bring_in(synths, (lambda n: self.set_instrument(track, n)) if track else None)
+            if sounds or heard:
+                self.bring_sounds([*sounds, *(p for p in folders if p in heard)], cell)
+        QTimer.singleShot(0, self, bring)       # once the drag is over, so that the window it came from is not held up
 
     # -- files -----------------------------------------------------------------
-    def confirm_discard(self):
+    def called(self):
+        """What to call this project in a sentence."""
+        if self.path:
+            return f"“{Path(self.path).stem}”"
+        return "your version of this lesson" if self.source in self.lessons else "this project"
+
+    def confirm_discard(self, before="closing it"):
+        """Whether to go on with something that puts this project away: at once if it is saved, or else as the answer is.
+        before: what is about to happen."""
         if self.project.to_json() == self.saved:
             return True
-        return QMessageBox.question(self, "tesserae", "Discard the changes to this project?",
-                                    QMessageBox.Discard | QMessageBox.Cancel) == QMessageBox.Discard
+        if self.questioning:            # asked to quit while a question is up: that has to be answered first
+            return False
+        answer = self.ask(f"Save {self.called()} before {before}?",
+                          ("The changes since you last saved it" if self.path else "It has not been saved, and") + " will be lost if you don’t.",
+                          {"save": "Save" if self.path else "Save…", "lose": "Don’t Save", "stay": "Cancel"}, "save", apart="lose")
+        if answer == "save":
+            return bool(self.save())    # not if it could not be, or no name was given
+        return answer == "lose"
+
+    def ask(self, question, more, choices, default, apart=None):
+        """Put a question over this window, and give the answer chosen."""
+        if self.isMinimized():
+            self.showNormal()
+        self.activateWindow()
+        box = Question(self, question, more, choices, default, apart)
+        taken = [a for a in self.findChildren(QAction) if apart and a.shortcut() == Question.APART]
+        for a in taken:                 # on a Mac the menus have first call on a key, even while they are out of reach
+            a.setShortcut(QKeySequence())
+        self.questioning = True
+        try:
+            box.exec()
+        finally:
+            self.questioning = False
+            for a in taken:
+                a.setShortcut(Question.APART)
+            box.deleteLater()
+        return box.answer
 
     def adopt(self, project, path, source=None):
         """Take on another project. source is the file it came from, if it has one, even when it is not to be saved over."""
@@ -5072,13 +5785,7 @@ class Main(QMainWindow):
 
     def asked(self, text, more, yes, no, sure=True):
         """Put a question: whether the answer was yes. sure: whether Return means yes."""
-        box = QMessageBox(QMessageBox.Question, "tesserae", text, QMessageBox.NoButton, self)
-        box.setInformativeText(more)
-        yes, no = box.addButton(yes, QMessageBox.AcceptRole), box.addButton(no, QMessageBox.RejectRole)
-        box.setDefaultButton(yes if sure else no)
-        box.setEscapeButton(no)
-        box.exec()
-        return box.clickedButton() is yes
+        return self.ask(text, more, {"yes": yes, "no": no}, "yes" if sure else "no") == "yes"
 
     def offer_recovery(self):
         """At the start: say if tesserae ended before some work was saved, and offer it back."""
@@ -5093,7 +5800,7 @@ class Main(QMainWindow):
 
     def recover(self, item):
         """Open work that was left behind, as it was: changed, and not yet saved."""
-        if not self.confirm_discard():
+        if not self.confirm_discard(f"recovering “{item.name}”"):
             return
         lock = recovery.claim(item.folder)
         if not lock:
@@ -5135,17 +5842,17 @@ class Main(QMainWindow):
             self.announce(f"Deleted the unsaved work in {item.name}", force=True)
 
     def new(self):
-        if self.confirm_discard():
+        if self.confirm_discard("starting a new one"):
             self.adopt(Project.blank(), None)
 
     def open_dialog(self):
-        if self.confirm_discard():
+        if self.confirm_discard("opening another"):
             path, _ = QFileDialog.getOpenFileName(self, "Open", "", "tesserae projects (*.tesserae *.tessera)")
             if path:
                 self.open(path, ask=False)
 
     def open(self, path, example=False, ask=True):
-        if ask and not self.confirm_discard():
+        if ask and not self.confirm_discard("opening a lesson" if path in self.lessons else f"opening “{Path(path).stem}”"):
             return
         try:
             project = Project.load(path)
@@ -5158,9 +5865,8 @@ class Main(QMainWindow):
             self.select(("setup",))         # a lesson opens on its own words: what it shows, and what to try
 
     def open_lesson(self, i):
-        before = self.project
         self.open(self.lessons[i], example=True)
-        if self.project.to_json() != before.to_json() or self.lesson is None:
+        if self.source == self.lessons[i]:          # not if it was thought better of
             self.lesson = i
 
     def next_lesson(self):
@@ -5173,6 +5879,7 @@ class Main(QMainWindow):
                 self.announce("That was the last lesson", force=True)
 
     def save(self):
+        """Save the project, asking where if it has no file yet: whether it was saved."""
         if not self.path:
             return self.save_as()
         names = self.project.audio_files()
@@ -5181,7 +5888,8 @@ class Main(QMainWindow):
             self.project.save(self.path)
             self.files.saved(self.path, names)
         except OSError as e:
-            return QMessageBox.warning(self, "Save", f"The project could not be saved: {e}")
+            QMessageBox.warning(self, "Save", f"The project could not be saved: {e}")
+            return False
         if lost:
             self.announce("Saved, but some of its audio could not be found. Cells without theirs play from their code, "
                           "and named sounds without theirs are silent.", force=True)
@@ -5189,12 +5897,17 @@ class Main(QMainWindow):
         self.source, self.saved = self.path, self.project.to_json()
         self.recovery.clear()
         self.refresh()
+        return True
 
     def save_as(self):
         path, _ = QFileDialog.getSaveFileName(self, "Save As", self.path or "untitled.tesserae", "tesserae projects (*.tesserae)")
-        if path:
-            self.path = path if path.endswith((".tesserae", ".tessera")) else path + ".tesserae"
-            self.save()
+        if not path:
+            return False
+        before, self.path = self.path, path if path.endswith((".tesserae", ".tessera")) else path + ".tesserae"
+        if self.save():
+            return True
+        self.path = before              # it is not there, so it is not this project's file
+        return False
 
     def export(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export WAV", "song.wav", "WAV (*.wav)")

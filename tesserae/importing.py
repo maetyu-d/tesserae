@@ -177,6 +177,19 @@ def gather(paths):
     return files, wrong
 
 
+def holds(folder):
+    """Whether a folder has anything in it that looks like a SynthDef or SuperCollider code."""
+    looked = 0
+    for _, inner, names in os.walk(folder):
+        inner[:] = [n for n in inner if not n.startswith(".")]
+        if any(Path(n).suffix.lower() in (".scsyndef", ".scd") for n in names):
+            return True
+        looked += len(names)
+        if looked > MOST:
+            break
+    return False
+
+
 def read(paths):
     """Every SynthDef in some files: ({name: compiled bytes}, [(file, what went wrong), ...])."""
     from .model import Project

@@ -161,7 +161,7 @@ class Recovery(unittest.TestCase):
         self.assertFalse(folder.exists())
         self.edit(w)
         w.keep()
-        w.confirm_discard = lambda: True
+        w.confirm_discard = lambda *a: True
         w.new()                                 # discarded, because it was asked
         self.assertEqual(list(recovery.home().iterdir()), [])
         self.edit(w)
@@ -194,7 +194,7 @@ class Recovery(unittest.TestCase):
         from tesserae import ui
         shown, warning = [], ui.QMessageBox.warning
         ui.QMessageBox.warning = lambda *a: shown.append(a[2])
-        w.confirm_discard = lambda: True
+        w.confirm_discard = lambda *a: True
         try:
             w.recover(found[0])
         finally:
