@@ -131,7 +131,11 @@ def plan(score, track, section, wet=False):
             raise Refused(f"{inst.name} has no control called out, so its sound cannot be caught on its own")
         if any(e.sample and e.sample[0] == "replay" and e.sample[1] not in score.sounds() for e in events):
             raise Refused("it replays a recording, whose sound depends on the rest of the song")
-        treated = treated or bool(score.track_effects(track, part))
+        effects = score.track_effects(track, part)
+        by = next((values["by"] for _, run in effects for _, _, values in run if values.get("by")), None)
+        if wet and by:
+            raise Refused(f"{by} shapes its sound, so with its effects it depends on another track; render it without them")
+        treated = treated or bool(effects)
         key = notes_key(score, track, part, wet)
         if key not in keys:
             if len(keys) == MOST:

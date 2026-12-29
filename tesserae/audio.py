@@ -39,6 +39,8 @@ PREROLL = 3200 / 48000      # seconds before the first note of a cell being rend
 NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
 FIRST_BUS = 32
+WIRES = 256           # connections a SynthDef may have inside it at once: vocode needs more than scsynth's usual 64
+NOWHERE = 30          # a bus that nothing plays into
 LOOKAHEAD = 0.18      # seconds of notes sent ahead of the clock
 CLOSING = 0.15        # seconds a long sound fades over when the song ends
 WORTH = 0.25          # seconds that must be left of a sound for it to be joined part-way
@@ -151,6 +153,10 @@ class Mix:
         self.sent_to = {}  # track id -> the bus name its strip was last pointed at
         self.shared = {}   # bus name -> (bus, effects group, strip node)
         self.chains = {}   # track id -> its effects group
+        self.named = {}    # a track's name -> its id, for effects that listen to one with by:
+        self.order = []    # where any does: every track's id, in the order their effects are to be worked out
+        self.wets = {}     # track id -> the group after its effects, for its cells rendered with them, where any listens
+        self.arranged = []      # the groups as last put in order
         self.bus_levels = {}    # bus name -> its fader, for those not at 1
         self.made_at = {}  # bus name -> what its fader was when it was made
         self.tape = None   # (a file of the song's own mix, the seconds before it starts): recordings are read from it, not made
@@ -181,7 +187,26 @@ class Mix:
             msgs.append(message("/g_new", chain, 1, FXS))
             msgs.append(message("/s_new", STRIP, strip, 1, STRIPS, "in", bus, "out", out, "amp", float(level),
                                 "meter", self.meter(("track", track.id))))
+            self.arrange(msgs)
         return self.tracks[track.id]
+
+    def arrange(self, msgs):
+        """Put the tracks' effects in the order that lets one listen to another with by:, if any does."""
+        groups = [g for i in self.order for g in (self.chains.get(i), self.wets.get(i)) if g is not None]
+        if groups != self.arranged:
+            self.arranged = groups
+            if len(groups) > 1:
+                msgs.append(message("/n_order", 0, FXS, *groups))
+
+    def wet_group(self, track, msgs):
+        """Where a cell rendered with its track's effects plays: after those effects, and before any that listens to it."""
+        if not self.order:
+            return WET
+        if track.id not in self.wets:
+            self.wets[track.id] = self.node()
+            msgs.append(message("/g_new", self.wets[track.id], 1, FXS))
+            self.arrange(msgs)
+        return self.wets[track.id]
 
     def share(self, name, msgs):
         """The bus several tracks play into: (bus, its effects group, its strip)."""
@@ -220,12 +245,14 @@ class Mix:
                             *self.settings(effect, values, 0.0, seconds_a_beat)))
         return node, msgs
 
-    @staticmethod
-    def settings(effect, values, place, seconds_a_beat):
+    def settings(self, effect, values, place, seconds_a_beat):
         """Control names and numbers for /s_new or /n_set. `place` is how far through its stretch the effect is,
         from 0 to 1, for a control with a shape; beats: is a time: in beats."""
         args = []
         for k, v in values.items():
+            if isinstance(v, str):          # by: the bus of the track named, or one with nothing on it if it has gone
+                args += [k, self.tracks.get(self.named.get(v), (NOWHERE,))[0]]
+                continue
             if isinstance(v, tuple):
                 at = min(max(place, 0.0), 1.0) * (len(v) - 1)
                 j = min(int(at), len(v) - 2) if len(v) > 1 else 0
@@ -343,7 +370,7 @@ class Mix:
         msgs = []
         bus, group, _ = self.ensure(track, level, msgs)
         node = self.node()
-        msgs.append(message("/s_new", TAKE, node, 0, WET if wet else group, "out", bus, "buf", buffer, "from", float(at),
+        msgs.append(message("/s_new", TAKE, node, 0, self.wet_group(track, msgs) if wet else group, "out", bus, "buf", buffer, "from", float(at),
                             "dur", float(max(seconds - at, 0.001)), "fade", 0.01 if at > 0 else 0.0))
         return node, msgs
 
@@ -352,7 +379,7 @@ class Mix:
         msgs = []
         bus, group, _ = self.ensure(track, level, msgs)
         node = self.node()
-        msgs.append(message("/s_new", STREAM, node, 0, WET if wet else group, "out", bus, "buf", buffer, "rate", TAKE_RATE / float(self.rate),
+        msgs.append(message("/s_new", STREAM, node, 0, self.wet_group(track, msgs) if wet else group, "out", bus, "buf", buffer, "rate", TAKE_RATE / float(self.rate),
                             "dur", float(max(seconds, 0.001)), "fade", float(fade)))
         return node, msgs
 
@@ -463,7 +490,7 @@ def nrt(osc, path, rate, total, kind="int16", progress=None, stop=None):
         binary = scsynth_binary()
         with open(Path(tmp) / "log", "w+b") as said:
             run = subprocess.Popen([binary, "-N", str(written), "_", str(path), str(rate), "WAV", kind,
-                                    "-o", "2", "-m", "262144", "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=said, stderr=said)
+                                    "-o", "2", "-m", "262144", "-w", str(WIRES), "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=said, stderr=said)
             try:
                 while True:
                     try:
@@ -542,12 +569,14 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
     b, end = (float(span[0]), float(span[1])) if span else (0.0, float(score.length))
     zero = m.seconds(b)
     at = lambda beat: m.seconds(beat) - zero
-    level = lambda t: strip_level(project, t)
-    mine = lambda t: only is None or t.id == only.id
+    helpers = score.needed_for(only) if only is not None else ()        # they shape what is heard, and are not heard themselves
+    level = lambda t: 0.0 if t.id in helpers else strip_level(project, t)
+    mine = lambda t: only is None or t.id == only.id or t.id in helpers
     mix = Mix()
     mix.rate, mix.bus_levels = rate, project.buses
     mix.tape = (tape, PREROLL + zero) if tape else None
     mix.routes = {t.id: score.bus_of(t) for t in project.tracks if score.bus_of(t)}
+    mix.named, mix.order = {t.name: t.id for t in project.tracks}, score.listening()
     used = {t.instrument for t in project.tracks if mine(t) and t.instrument in library}
     first = definition_messages([*(DEFS / f"{n}.scsyndef" for n in OWN),
                                  *(library[n].path for n in sorted(used))]) + mix.opening(limited)
@@ -572,7 +601,8 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
         effect = score.effects.get(name)
         if effect is None or scope[0] == "track" and scope[1] not in tracks or run[-1][1] <= b or run[0][0] >= end:
             continue
-        if only is not None and scope not in (("track", only.id), ("bus", mix.routes.get(only.id)), ("all",)):
+        if only is not None and scope not in (("track", only.id), ("bus", mix.routes.get(only.id)), ("all",)) and \
+                not (scope[0] == "track" and scope[1] in helpers):
             continue
         if effect.name not in loaded:
             loaded.add(effect.name)
@@ -616,7 +646,7 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
             timed += [(when, msgs) for msgs in (ahead, start) if msgs]
             continue
         inst = library.get(track.instrument)
-        if inst is None or not (inst.routed or project.audible(track)):
+        if inst is None or not (inst.routed or project.audible(track) and track.id not in helpers):
             continue
         start, stop = mix.note(track, inst, event, level(track), 0)
         timed.append((at(beat), start))
@@ -699,7 +729,7 @@ class Server:
         binary = scsynth_binary()
         self.process = subprocess.Popen(
             [binary, "-u", str(self.port), "-B", "127.0.0.1", "-i", "0", "-D", "0", "-R", "0",
-             "-m", "131072", "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             "-m", "131072", "-w", str(WIRES), "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.watcher = watch(self.process.pid, self.port)
         atexit.register(self.close)
         self.loaded = {}       # SynthDef name -> the file it was loaded from
@@ -1058,7 +1088,12 @@ class Player:
         whose settings change, and close those whose code has stopped playing."""
         mix, tracks = self.server.mix, {t.id: t for t in self.project.tracks}
         mix.routes = {t.id: self.score.bus_of(t) for t in self.project.tracks if self.score.bus_of(t)}
+        mix.named, mix.order = {t.name: t.id for t in self.project.tracks}, self.score.listening()
         moved = mix.reroute()
+        for ident in mix.order:         # one that is listened to must be there to be heard
+            mix.ensure(tracks[ident], strip_level(self.project, tracks[ident]), moved)
+            self.levels.setdefault(ident, strip_level(self.project, tracks[ident]))
+        mix.arrange(moved)
         if moved:
             self.server.send(bundle(when, moved))
         base = m.seconds(b)

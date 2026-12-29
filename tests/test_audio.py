@@ -341,6 +341,118 @@ class Effects(unittest.TestCase):
         self.assertEqual(said(mix.reroute()), [("/n_set", [mix.tracks[track.id][2], "out", 0])])
         self.assertEqual(mix.reroute(), [])
 
+    SHAPED = ("fx(\\vocode, by: \\two)", "")
+    HITS = "scale(\\midi) | set(amp: 0.4) | note(45, step: 2, hold: 1/4)"
+    LONG = "scale(\\midi) | set(amp: 0.1) | note([57, 64, 69], step: 8, hold: 8)"
+
+    def samples(self, codes=SHAPED, swap=False, change=None, **kw):
+        """A song of a long chord on one and short hits on two, which is muted, rendered: its left samples."""
+        import struct, tempfile, wave
+        p, score, library = self.song(codes, {(0, 0): self.LONG, (1, 0): self.HITS})
+        p.tracks[1].mute = True
+        if swap:
+            p.tracks.reverse()
+        if change:
+            change(p, score)
+        if "only" in kw:
+            kw["only"] = next(t for t in p.tracks if t.name == kw["only"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.wav"
+            try:
+                audio.write(audio.prepare(p, score, library, limited=False, **kw), path)
+            except audio.AudioError as e:
+                self.skipTest(str(e))
+            w = wave.open(str(path))
+            data = w.readframes(w.getnframes())
+        return struct.unpack(f"<{len(data) // 2}h", data)[::2]
+
+    def level(self, x, a, b):
+        """The level of a stretch, in seconds."""
+        part = [v / 32768 for v in x[int(a * 48000):int(b * 48000)]]
+        return (sum(v * v for v in part) / len(part)) ** 0.5
+
+    def test_one_track_shapes_another(self):
+        for name in ("vocode", "transfer"):
+            x = self.samples((f"fx(\\{name}, by: \\two)", ""), change=lambda p, s: setattr(p.tracks[0], "gain", 0.3))
+            for hit in (0, 1, 2, 3):                # two is silent, and one is heard only as two is struck
+                self.assertGreater(self.level(x, hit, hit + 0.2), 0.01, (name, hit))
+                self.assertLess(self.level(x, hit + 0.6, hit + 0.95), 0.001, (name, hit))
+            first, later = (max(map(abs, x[int(a * 48000):int((a + 0.5) * 48000)])) for a in (0, 2))
+            self.assertLess(first, later * 1.3, name)       # a chord that is only just starting is not thrown up
+        self.assertGreater(self.level(self.samples(("", "")), 0.6, 0.95), 0.01)
+
+    def test_shaping_does_not_depend_on_the_order_of_the_tracks(self):
+        codes = (self.SHAPED[0], "fx(\\lowpass, cutoff: 200)")
+        self.assertEqual(self.samples(codes), self.samples(codes, swap=True))
+        self.assertNotEqual(self.samples(codes), self.samples())            # the shaping track's own effects count
+
+    def test_a_shaped_track_exported_alone(self):
+        whole = self.samples()
+        self.assertEqual(self.samples(only="one"), whole)       # two is played for it, and not heard
+        self.assertEqual(max(map(abs, self.samples(only="one", change=lambda p, s: setattr(p.tracks[1], "mute", False)))), max(map(abs, whole)))
+        to_all = ("", "fx(\\transfer, by: \\two, to: \\all)")
+        self.assertEqual(self.samples(to_all, only="one"), self.samples(to_all))
+
+    def test_shaped_by_a_cell_rendered_to_audio(self):
+        from tesserae import frozen
+        codes = (self.SHAPED[0], "fx(\\lowpass, cutoff: 200)")
+        plain = self.samples(codes)
+        for wet in (False, True):
+            def render(p, score):
+                score.files = frozen.Store()
+                t, s = p.tracks[1], p.sections[0]
+                p.audio[t.id, s.id] = frozen.run(frozen.plan(score, t, s, wet=wet), score.files.work)
+            got = self.samples(codes, change=render)
+            self.assertLess(max(abs(a - b) for a, b in zip(plain, got)), 40, wet)       # rounding, and no more
+        p, score, _ = self.song(self.SHAPED, {(0, 0): self.LONG, (1, 0): self.HITS})
+        with self.assertRaisesRegex(frozen.Refused, "two shapes its sound"):
+            frozen.plan(score, p.tracks[0], p.sections[0], wet=True)
+
+    def test_what_shapes_what(self):
+        p, score, _ = self.song(("fx(\\vocode, by: \\two)", "fx(\\delay)"), {(0, 0): self.LONG, (1, 0): self.HITS})
+        one, two = p.tracks
+        self.assertEqual((score.listening(), score.needed_for(one), score.needed_for(two)), ([two.id, one.id], {two.id}, set()))
+        two.code = "fx(\\transfer, by: \\one)"                              # each shapes the other
+        for t in (one, two):
+            res = score.result(t, p.sections[0])
+            self.assertIn("one and two shape each other" if t is one else "two and one shape each other", str(res.error))
+            self.assertEqual((res.error.source, res.error.line, res.effects), ("track " + t.name, 1, []))
+            self.assertTrue(res.events)                                     # its notes still play
+        one.code = two.code = ""
+        self.assertEqual(score.listening(), [])
+        p.sections[0].code = "fx(\\vocode, by: \\two)"                       # asked of every track: two cannot shape itself
+        self.assertEqual([[e[2] for e in score.result(t, p.sections[0]).effects] for t in p.tracks], [["vocode"], []])
+        self.assertIsNone(score.result(two, p.sections[0]).error)
+        p.sections[0].code, one.code = "", "fx(\\vocode, by: \\two)"
+        for t, words in ((two, "two's sound, pluck, has no out"), (one, "one's sound, pluck, has no out")):
+            one.instrument = two.instrument = "boustroTone"
+            t.instrument = "pluck"
+            self.assertIn(words, str(score.result(one, p.sections[0]).error))
+
+    def test_the_server_can_play_the_effects_that_ship(self):
+        from tesserae import instruments
+        try:
+            server = audio.Server()
+        except audio.AudioError as e:
+            self.skipTest(str(e))
+        self.addCleanup(server.close)
+        self.assertEqual({n: why for n, e in instruments.effects().items() for why in [server.plays(e)] if why}, {})
+
+    def test_the_live_order(self):
+        """The track that is listened to is worked out first, with what it was rendered with after its own effects."""
+        p, score, _ = self.song(self.SHAPED, {(0, 0): self.LONG, (1, 0): self.HITS})
+        mix, msgs = audio.Mix(), []
+        mix.named, mix.order = {t.name: t.id for t in p.tracks}, score.listening()
+        one, two = p.tracks
+        for t in (one, two):
+            mix.ensure(t, 1.0, msgs)
+        wet = mix.wet_group(two, msgs)
+        self.assertEqual([audio.decode(m) for m in msgs if audio.decode(m)[0] == "/n_order"][-1],
+                         ("/n_order", [0, audio.FXS, mix.chains[two.id], wet, mix.chains[one.id]]))
+        self.assertEqual(mix.settings(score.effects["vocode"], {"by": "two", "gain": 2.0}, 0.0, 0.5), ["by", mix.tracks[two.id][0], "gain", 2.0])
+        self.assertEqual(mix.settings(score.effects["vocode"], {"by": "gone"}, 0.0, 0.5), ["by", audio.NOWHERE])
+        self.assertEqual(audio.Mix().wet_group(two, []), audio.WET)         # where none listens, all as it was
+
     def test_effects_are_heard_where_they_are_asked_for(self):
         dry = self.heard()
         self.assertTrue(dry[0][0] > 2000 and dry[1][0] < 1)

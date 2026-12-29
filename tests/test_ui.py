@@ -339,6 +339,45 @@ class EffectRows(unittest.TestCase):
         self.assertTrue(w.grid.scroll.isVisible() and not w.flow_scroll.isVisible())
 
 
+class Shaping(unittest.TestCase):
+    """An effect that listens to another track, as the window shows it."""
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from tesserae import ui
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "24-speaking-chords.tesserae"), sound=False)
+
+    def tearDown(self):
+        w = self.w
+        w.tick.stop()
+        w.watch.stop()
+        w.saved = w.project.to_json()
+        w.close()
+        w.deleteLater()
+
+    def test_it_says_which_track(self):
+        w, p = self.w, self.w.project
+        chords, voice = (next(t for t in p.tracks if t.name == n) for n in ("chords", "voice"))
+        both = next(s for s in p.sections if s.name == "Both")
+        scope = ("track", chords.id)
+        self.assertEqual(w.grid.shapers(scope, "vocode"), ["beat", "voice"])
+        self.assertEqual(w.grid.shapers(scope, "transfer"), ["voice"])
+        self.assertEqual(w.grid.fx_words({"by": "voice", "gain": 3.0}), "by voice · gain 3")
+        w.select(("cell", chords.id, both.id))
+        self.assertIn("chords: vocode by beat and voice", w.route_said)
+        w.grid.grab()
+        w.show_flow.setChecked(True)
+        w.flow_toggled()
+        w.flow.grab()                                   # it draws
+        self.assertEqual(len(w.flow.heard), 3)          # beat to vocode, voice to vocode, voice to transfer
+        box = next(b for b in w.flow.plan()[0] if b["kind"] == "fx" and b["name"] == "transfer")
+        self.assertIn("shaped by voice", w.flow.words(box))
+        w.show_flow.setChecked(False)
+        w.flow_toggled()
+
+
 class Course(unittest.TestCase):
     """The examples are lessons in an order, and the menu offers them that way."""
     @classmethod
@@ -374,7 +413,7 @@ class Course(unittest.TestCase):
         from tesserae import ui
         w = ui.Main(None, sound=False)
         try:
-            self.assertEqual(len(w.lessons), 23)
+            self.assertEqual(len(w.lessons), 24)
             menu = w.examples_menu
             texts = [a.text() for a in menu.actions() if not a.isSeparator()]
             self.assertEqual(texts[:3], ["Start here", "1   Start", "2   Patterns"])
@@ -386,9 +425,9 @@ class Course(unittest.TestCase):
             self.assertIsNone(w.path)                                                   # an example is not saved over
             w.next_lesson()
             self.assertTrue(w.editor.toPlainText().startswith("// 2 · Patterns: "))
-            w.lesson = 22
+            w.lesson = 23
             w.next_lesson()
-            self.assertEqual(w.lesson, 22)                                              # the last has no next
+            self.assertEqual(w.lesson, 23)                                              # the last has no next
         finally:
             w.tick.stop()
             w.watch.stop()

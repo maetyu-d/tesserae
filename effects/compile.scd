@@ -5,6 +5,8 @@
 //   mix  how much of the effect is heard, from 0 to 1
 //   on   1 while the code that asked for it plays, then 0: nothing more is fed in, the
 //        sound passes clean, and what is left in the effect rings out before it is freed
+// and one is where an effect that listens to another track hears it:
+//   by   the bus that track is on: fx(\vocode, by: \talk) sets it. Read two channels from it
 var dir = thisProcess.nowExecutingPath.dirname;
 var make = { |name, mix, func|
     SynthDef(name, { |in=0, out=0, on=1|
@@ -62,5 +64,29 @@ make.(\compress, 1, { |sig, thresh=0.2, ratio=4, attack=0.005, release=0.15, gai
 make.(\width, 1, { |sig, amount=1.5|
     var mid = (sig[0] + sig[1]) * 0.5, side = (sig[0] - sig[1]) * 0.5 * amount.clip(0, 4);
     [mid + side, mid - side] });
+// The two that give a track the changing spectrum of another. Each first takes out the sound's own, so that what
+// comes out has its pitch, the other's tone, and about the other's level. The least that each divides by keeps a
+// sound that is only just starting, or is nearly silent, from being thrown up to many times its level.
+// A bank of filters: about four milliseconds late, so it keeps time with drums. It needs more
+// wires than scsynth has unless told otherwise, so tesserae starts it with -w 256.
+make.(\vocode, 1, { |sig, gain=1, release=0.01|
+    var key = In.ar(\by.kr(0), 2).sum * 0.5, sum = 0, bands = 24;
+    var ratio = (11000 / 90) ** (1 / (bands - 1)), rq = (ratio.sqrt - ratio.sqrt.reciprocal) * 1.25;
+    var falls = Lag.kr(release, 0.02).clip(0.002, 4);
+    bands.do { |i|
+        var freq = 90 * (ratio ** i), slow = falls.max(1.5 / freq);
+        var other = Amplitude.ar(BPF.ar(BPF.ar(key, freq, rq), freq, rq), (slow * 0.3).min(0.01), slow);
+        var own = BPF.ar(BPF.ar(sig, freq, rq), freq, rq);
+        sum = sum + (own * (other / Amplitude.ar(own, 0, 0.05).reduce(\max).max(0.003)));
+    };
+    sum * gain.clip(0, 20) * 2 });
+// The same by Fourier transform: finer and smoother, and about twenty milliseconds late.
+make.(\transfer, 1, { |sig, gain=1, smooth=3|
+    var key = In.ar(\by.kr(0), 2).sum * 0.5, size = 1024;
+    sig.collect { |ch|
+        var own = FFT(LocalBuf(size), ch, 0.25, 1), other = FFT(LocalBuf(size), key, 0.25, 1);
+        var tone = PV_MagSmear(PV_Copy(own, LocalBuf(size)), smooth.clip(0, 40));
+        IFFT(PV_MagMul(PV_MagDiv(own, tone, 0.5), PV_MagSmear(other, smooth.clip(0, 40))), 1)
+    } * gain.clip(0, 20) * 0.6 });
 0.exit;
 )

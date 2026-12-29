@@ -176,5 +176,16 @@
     "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
    }
   ]
+ },
+ {
+  "part": "One sound shaping another",
+  "lessons": [
+   {
+    "file": "24-speaking-chords",
+    "title": "Speaking Chords",
+    "about": "Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves.",
+    "new": "fx(\\vocode, by: ) and fx(\\transfer, by: ), a muted track that shapes another, changing by: half way through a cell"
+   }
+  ]
  }
 ]

@@ -125,6 +125,7 @@ class Context:
     # In the form, read("count", track name or None, (which play, the result so far)) gives a number.
     read: object = None
     taken: frozenset = None    # names a voice cannot take: the other tracks'
+    shapers: dict = None       # every track an effect can listen to with by: -> "", or why it cannot; None to accept any
     voice: str = None          # when this is a voice of the track: its name
     # For edges(\cross): every track's code for this section, top to bottom, as (name, sources), and which is this one.
     boards: tuple = None
@@ -2265,7 +2266,12 @@ class Machine:
             raise Problem("to: is the name of a bus, as in fx(\\reverb, to: \\drums), or \\all for the whole song")
         own = None if known is None else known[name]
         values = []
+        if own is not None and "by" in own and "by" not in extra:
+            raise Problem(f"{name} needs the track that shapes the sound, as in fx(\\{name}, by: \\drums)")
         for k, v in extra.items():
+            if k == "by" and (own is None or k in own):
+                values.append((k, self.shaper(v, name)))
+                continue
             if own is not None and k not in own and not (k == "beats" and "time" in own):
                 raise Problem(f"{name} has no control '{k}' (it has: {', '.join(sorted(own)) or 'none'})")
             if isinstance(v, Over):
@@ -2274,6 +2280,13 @@ class Machine:
                 values.append((k, float(number(v, k))))
         values = tuple(sorted(values))
         target = str(to) if to is not None else None
+        if "by" in dict(values) and target is None and self.ctx.shapers is not None:
+            me = self.ctx.track_name
+            why = "by: names another track; one cannot shape itself" if dict(values)["by"] == me else self.ctx.shapers.get(me)
+            if why and h.slot.source.split(" ")[0] in ("section", "setup"):
+                return              # asked of every track at once: those it cannot work on are passed by
+            if why:
+                raise Problem(why)
         latest = next((e for e in reversed(self.out.effects) if e[1] == target and e[2] == str(name)), None)
         if latest is None or latest[3] != values:      # a cell that goes round asks again and again: once is enough
             if len(self.out.effects) >= 64:
@@ -2281,6 +2294,18 @@ class Machine:
             self.out.effects.append((float(h.time), target, str(name), values))
         return
         yield
+
+    def shaper(self, v, name):
+        """The track named by by:, whose sound an effect listens to."""
+        if not isinstance(v, Symbol):
+            raise Problem(f"by: is the name of a track, as in fx(\\{name}, by: \\drums)")
+        there = self.ctx.shapers
+        if there is not None:
+            if v not in there:
+                raise Problem(f"by: there is no track called {v} (there are: {', '.join(there)})")
+            if there[v]:
+                raise Problem(f"by: {there[v]}")
+        return str(v)
 
     def do_bus(self, h, env, args, named):
         """bus(\\drums) in a track's code: the whole track plays into the bus named, with every other track that says

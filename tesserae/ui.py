@@ -34,7 +34,7 @@ LANE_H, BUS_H = 20, 44  # one effect's bar; the least height of a bus's row, or 
 FX_FAMILY = {"reverb": "space", "hall": "space", "width": "space", "delay": "time", "ping": "time",
              "lowpass": "filter", "highpass": "filter", "bandpass": "filter", "drive": "dirt", "crush": "dirt", "ring": "dirt",
              "chorus": "movement", "phaser": "movement", "tremolo": "movement", "pan": "movement",
-             "compress": "level", "shift": "pitch"}
+             "vocode": "filter", "transfer": "filter", "compress": "level", "shift": "pitch"}
 FX_COLOURS = {"space": "#5aa9ff", "time": "#b98cff", "filter": "#3fd0b0", "dirt": "#ff7a59", "movement": "#f2c94c",
               "level": "#aab3c2", "pitch": "#ff7fc0", "": "#8a909c"}
 BUS_COLOURS = ["#d7dbe4", "#a8e6cf", "#ffd3a8", "#c3b8ff"]
@@ -195,6 +195,8 @@ your own sound files play in the same way: drop them on the window, or File &gt;
 <p><code>fx(\\reverb, mix: 0.3)</code> an effect on this track: for the song in a track's code, for a section in its code, for a cell in the cell ·
 <code>bus(\\drums)</code> in a track's code plays it into a bus · <code>fx(\\compress, to: \\drums)</code> on the bus ·
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
+<code>fx(\\vocode, by: \\talk)</code> shapes this track's sound by the track called talk; <code>\\transfer</code> does it more smoothly.
+Mute talk to hear only the result.
 Effects are drawn as bars, named and coloured by kind: under a track's cells, on a row for each bus under its tracks,
 and on a row for the whole song. Each section is shown as it first plays. Click a bar to go to the code that asks for it.
 In the code, a ring in the margin marks each line that asks for an effect, and fills while that effect is running.
@@ -1964,10 +1966,15 @@ class Grid(QWidget):
     def fx_words(values, before=None, spoken=False):
         """An effect's settings in a few words; given the settings before, only what changed."""
         def number(x):
-            return f"{round(x, 3):g}"
+            return x if isinstance(x, str) else f"{round(x, 3):g}"         # by: is a track's name
         return (", " if spoken else " · ").join(
             f"{k} " + ((" to " if spoken else "→").join(number(x) for x in (v[0], v[-1])) if isinstance(v, tuple) else number(v))
             for k, v in values.items() if before is None or before.get(k) != v)
+
+    def shapers(self, scope, name, section=None):
+        """The names of the tracks an effect listens to with by:, over the song or in one section."""
+        return list(dict.fromkeys(v["by"] for sid, _, _, v in self.fx()[1].get((scope, name), ())
+                                  if v.get("by") and (section is None or sid == section.id)))
 
     def fx_runs(self, scope, name, spans):
         """An effect's bars across the sections, joined where they touch: [[(x from, x to, settings, section), ...], ...]."""
@@ -2918,6 +2925,17 @@ class Flow(QWidget):
             wires.append((QPointF(x0, mid), to, colour, direct))
         for x0, mid, colour in bus_at.values():
             wires.append((QPointF(x0, mid), QPointF(song_x, song_mid), colour, False))
+        self.heard = []             # (from a track, to an effect that listens to it, the track's colour)
+        for box in (b for b in boxes if b["kind"] == "fx"):
+            for name in m.grid.shapers(box["scope"], box["name"]):
+                track = next((t for t in proj.tracks if t.name == name), None)
+                if track:           # it is heard before its fader
+                    fader = next((b["rect"] for b in boxes if b["kind"] == "fader" and b.get("track") is track), None)
+                    if fader:
+                        up = box["rect"].center().y() < fader.center().y()
+                        self.heard.append((QPointF(fader.left() - 4, fader.center().y()),
+                                           QPointF(box["rect"].center().x(), box["rect"].bottom() if up else box["rect"].top()),
+                                           ends[track.id][2]))
         return boxes, wires, x + 28 + 60 + 24, max(y, song_mid + self.ROW / 2) + 16
 
     def lit(self, scope, name):
@@ -2951,7 +2969,8 @@ class Flow(QWidget):
                 return f"The {box['bus']} bus's fader, level {round(m.project.bus_level(box['bus']) * 100)} percent"
             return f"{box['track'].name}'s fader, level {round(box['track'].gain * 100)} percent"
         if kind == "fx":
-            return f"{box['name']} on {m.grid.fx_label(box['scope'])}" + (", on" if self.lit(box["scope"], box["name"]) else ", off")
+            by = m.grid.shapers(box["scope"], box["name"])
+            return f"{box['name']} on {m.grid.fx_label(box['scope'])}" + (f", shaped by {' and '.join(by)}" if by else "") + (", on" if self.lit(box["scope"], box["name"]) else ", off")
         if kind == "bus":
             return f"Bus {box['name']}: " + (" and ".join(t.name for t in box["members"]) or "no tracks") + " play into it"
         return "The whole song" if kind == "song" else "Out"
@@ -3001,6 +3020,16 @@ class Flow(QWidget):
             bend = max(20.0, (b.x() - a.x()) / 2)
             path.cubicTo(QPointF(a.x() + bend, a.y()), QPointF(b.x() - bend, b.y()), b)
             p.drawPath(path)
+        for a, b, colour in self.heard:         # dotted, ending in a point: one track shapes another's sound
+            ink, down = QColor(colour), 1 if b.y() > a.y() else -1
+            p.setPen(QPen(ink, 1.6, Qt.DotLine))
+            p.setBrush(Qt.NoBrush)
+            path, reach = QPainterPath(a), max(14.0, abs(b.y() - a.y()) / 2)
+            path.cubicTo(QPointF(a.x(), a.y() + down * reach), QPointF(b.x(), b.y() - down * reach), b - QPointF(0, down * 6))
+            p.drawPath(path)
+            p.setPen(Qt.NoPen)
+            p.setBrush(ink)
+            p.drawPolygon(QPolygonF([b, b + QPointF(-4, -down * 7), b + QPointF(4, -down * 7)]))
         sel = m.selection
         for box in boxes:
             r, kind = box["rect"], box["kind"]
@@ -4928,7 +4957,8 @@ class Main(QMainWindow):
         here = s if k in ("cell", "section") else None
 
         def names(scope):
-            return [n for n in lanes.get(scope, ()) if not here or any(sid == here.id for sid, *_ in bars[scope, n])]
+            found = [n for n in lanes.get(scope, ()) if not here or any(sid == here.id for sid, *_ in bars[scope, n])]
+            return [(n, " by " + " and ".join(by) if by else "") for n in found for by in [self.grid.shapers(scope, n, here)]]
         stages = []                 # (what, its effects or None for a stage that has none to have, a note)
         if t:
             inst = self.library.get(t.instrument)
@@ -4949,10 +4979,10 @@ class Main(QMainWindow):
         html = arrow.join(
             f"<span style='color:{TEXT}'>{what}</span>"
             + (f"<span style='color:{DIM}'>: </span>" + f"<span style='color:{DIM}'>, </span>".join(
-                f"<span style='color:{FX_COLOURS[FX_FAMILY.get(n, '')]}'>{n}</span>" for n in found) if found else "")
+                f"<span style='color:{FX_COLOURS[FX_FAMILY.get(n, '')]}'>{n}{by}</span>" for n, by in found) if found else "")
             + (f" <span style='color:{DIM}'>({note})</span>" if note else "") for what, found, note in stages)
         where = f"in {here.name}" if here else "anywhere in the song"
-        plain = ", then ".join(what + (": " + " and ".join(found) if found else "") + (f" ({note})" if note else "")
+        plain = ", then ".join(what + (": " + " and ".join(n + by for n, by in found) if found else "") + (f" ({note})" if note else "")
                                for what, found, note in stages)
         return f"<span style='color:{DIM}'>path</span>  {html} <span style='color:{DIM}'> · {where}</span>", f"Sound path {where}: {plain}"
 

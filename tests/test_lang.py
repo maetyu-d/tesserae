@@ -894,6 +894,20 @@ class Stochastic(unittest.TestCase):
             self.assertIn(words, str(r.error), code)
         self.assertIn("\\all is the whole song already", str(run("note(60)", track="bus(\\all)").error))
 
+    def test_an_effect_that_listens_to_a_track(self):
+        FX = {"vocode": {"mix": 1, "by": 0, "gain": 1}, "reverb": {"mix": 0.3}}
+        run = lambda code, there=None, **kw: self.run_cell(code, effects=FX, shapers={"t": "", "talk": "", "thin": "thin has no out"} if there is None else there,
+                                                           track_name="t", **kw)
+        self.assertEqual(run("fx(\\vocode, by: \\talk, mix: over([0, 1])) | note(60)").effects,
+                         [(0.0, None, "vocode", (("by", "talk"), ("mix", (0.0, 1.0))))])
+        self.assertEqual(run("fx(\\vocode, by: \\t, to: \\all) | note(60)").effects, [(0.0, "all", "vocode", (("by", "t"),))])      # the song can listen to it
+        for code, words in (("fx(\\vocode)", "vocode needs the track that shapes the sound, as in fx(\\vocode, by: \\drums)"),
+                            ("fx(\\vocode, by: 3)", "by: is the name of a track"), ("fx(\\vocode, by: \\nobody)", "no track called nobody (there are: t, talk, thin)"),
+                            ("fx(\\vocode, by: \\t)", "one cannot shape itself"), ("fx(\\vocode, by: \\thin)", "thin has no out"),
+                            ("fx(\\reverb, by: \\talk)", "reverb has no control 'by'")):
+            self.assertIn(words, str(run(code).error), code)
+        self.assertIn("t has no out", str(run("fx(\\vocode, by: \\talk)", {"t": "t has no out", "talk": ""}).error))
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])

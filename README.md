@@ -20,7 +20,7 @@ python3 -m tesserae examples/01-start.tesserae
 python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
 
-## A course in twenty-three examples
+## A course in twenty-four examples
 
 The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
@@ -88,6 +88,12 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
 | 23 | `23-vinegar-engine` | A full piece: an acid track whose drums are cut from its own recording, adapted from boustro. | a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room |
+
+**One sound shaping another**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 24 | `24-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell |
 
 ## Dividing the grid
 
@@ -620,6 +626,16 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 - **In beats.** An effect with a `time` control takes `beats:` instead: `fx(\delay, beats: 3/4)` is a dotted-eighth echo at whatever the tempo is there.
 - **Passed by the form.** Settings are ordinary values, so `Verse(wet: 0.6)` in the form and `fx(\reverb, mix: wet)` in the section's code give each playing its own amount.
 
+**One track shaping another.** `fx(\vocode, by: \talk)` in a track's code gives that track the changing tone and rhythm of the track named `talk`: chords that say what a voice says, or that sound only where a drum is struck. What you hear keeps its own notes. `fx(\transfer, by: \talk)` does the same more finely and smoothly.
+- **Which to use.** `\vocode` is a bank of 24 filters and answers in about 4 milliseconds, so it keeps time with drums. `\transfer` works by Fourier transform and answers in about 20, which suits voices and slow sounds. It also costs the processor about a third as much.
+- **To hear only the result,** mute the track named by `by:`. It is heard before its fader, so muting it or turning it down changes nothing about how it shapes the other. Its own effects do count.
+- **What works well.** Shape something bright and steady: a sound can only be shaped where it has something to shape. The other track can be anything that plays: notes, a chopped recording, or an audio file with `replay( )`.
+- **Settings.** `gain:` makes up the level, since a quiet track gives a quiet result. `release:` (`\vocode`) is how many seconds each band takes to fall: 0.2 blurs words into one another. `smooth:` (`\transfer`) is how much fine detail is evened out: higher keeps less of the other track's own notes.
+- **As with any effect,** `mix:` can sweep it in, `to:` puts it on a bus or the whole song, and it can last for a cell, a section or the song. Asked for again with another `by:`, it changes over from that beat.
+- **What it cannot do.** Two tracks cannot shape each other in the same section, and an instrument with no `out` can neither shape nor be shaped.
+
+`examples/24-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, and by each in turn.
+
 Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
 
 | Effect | What it does | Controls and where they start |
@@ -639,7 +655,9 @@ Effects on one thing run in the order they were first asked for, and each thing 
 | `\reverb` | a room | `mix` 0.3, `room` 0.7, `damp` 0.4 |
 | `\ring` | ring modulation | `mix` 1, `freq` 220 |
 | `\shift` | pitch moved up or down | `mix` 1, `semitones` 12, `grain` 0.1 |
+| `\transfer` | shaped by another track, smoothly | `by` a track, `mix` 1, `gain` 1, `smooth` 3 |
 | `\tremolo` | the level wavering | `mix` 1, `rate` 6, `depth` 0.6 |
+| `\vocode` | shaped by another track, in time | `by` a track, `mix` 1, `gain` 1, `release` 0.01 |
 | `\width` | wider, or narrowed to mono at 0 | `mix` 1, `amount` 1.5 |
 
 **In the window.** Effects are drawn as bars along time, each named with its settings and coloured by the kind of thing it does: space, time, filter, dirt, movement, level or pitch.
@@ -651,9 +669,9 @@ A bar that runs through several sections is drawn as one. Where its settings cha
 
 Below the grid, the line under the title is the path of the selected thing's sound, in order: `hat: highpass → fader → drums bus: compress, ping → fader → song: reverb → out`. For a cell or a section it lists the effects in that section; for a track or the setup, those anywhere in the song. In the code, a ring in the margin marks each line that asks for an effect, in that effect's colour, and fills while the effect is running.
 
-**View > Signal Flow** (Ctrl+Shift+F) draws the whole of it in the arrangement's place: every track, through its effects and its fader, into its bus or the song, then the song's effects, and out. While the song plays, the effects running now are filled and the rest are dotted outlines; at rest, with a cell or section selected, the filled ones are those in that section. A track whose sound has no `out` is joined to the song by a dashed line. Click a track, an effect, a bus or the song to select the code behind it. The choice is remembered.
+**View > Signal Flow** (Ctrl+Shift+F) draws the whole of it in the arrangement's place: every track, through its effects and its fader, into its bus or the song, then the song's effects, and out. While the song plays, the effects running now are filled and the rest are dotted outlines; at rest, with a cell or section selected, the filled ones are those in that section. A track whose sound has no `out` is joined to the song by a dashed line. Click a track, an effect, a bus or the song to select the code behind it. A dotted line that ends in an arrow runs from a track to each effect that listens to it with `by:`. The choice is remembered.
 
-**Your own.** Any SynthDef you import (see Your own SynthDefs) that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. `effects/compile.scd` builds the ones above and shows the pattern.
+**Your own.** Any SynthDef you import (see Your own SynthDefs) that reads two channels from a control named `in` and replaces what is on `out` can be used by its name; tesserae gives both the same bus. If it has a control named `on`, tesserae sets it to 0 when its code stops playing and frees it eight seconds later; without one it is freed at once. If it has a control named `by`, it listens to another track as `\vocode` does: `by:` is needed to use it, and the control is set to the bus that track is on, to read two channels from. `effects/compile.scd` builds the ones above and shows the pattern.
 
 **What to know.** An instrument with no `out` control plays straight to the song and passes through no track or bus effects, only those on the whole song. Four of the instruments that ship are like this: `pluck`, `pulseRisset`, `sawSynth` and `waveguideFlute`. Bake leaves a cell that asks for an effect alone, since plain notes would lose it.
 
@@ -856,7 +874,7 @@ Together the track files add up to the song before its limiter. The exception is
 - **The cell shows its sound's outline** in place of its notes, and is marked `audio`. When its notes, the tempo or the instrument change, it is marked `audio, out of date` and goes on playing the same audio until you choose **Render Again**. Changing something that makes no difference to its notes leaves it as it is.
 - **Rendering goes on in the background**, while the song plays too: the audio takes over as soon as it is ready. Rendering and going back are each one undo step. Clearing a cell, or pasting over it, removes its audio.
 - **Many at once.** **Track > Render the Track to Audio** and **Section > Render the Section to Audio** do every cell there, and **Cell > Render Everything Out of Date** (Ctrl+Alt+E) brings the whole song up to date. Cells whose audio is already right are left alone, and any that cannot be rendered stay as code and are named. The audio is put in place when all of it is ready, as one undo step; **Track Back to Code** and **Section Back to Code** go back, or call it off while it is under way.
-- **With the effects included.** **Cell > Render with Its Track's Effects** puts the track's own `fx( )` in the audio too, whether the setup, section, track or cell asks for them. The cell then plays past those effects, so nothing is treated twice, and is marked `audio + fx`. Effects on a bus or the whole song are never included. Render Again keeps to whichever way the cell was rendered; to change back, go Back to Code and render it. The track's effects go on running for its other cells.
+- **With the effects included.** **Cell > Render with Its Track's Effects** puts the track's own `fx( )` in the audio too, whether the setup, section, track or cell asks for them. The cell then plays past those effects, so nothing is treated twice, and is marked `audio + fx`. Effects on a bus or the whole song are never included. A cell whose track is shaped by another with `by:` cannot be rendered this way, since its sound is not its own; render it without its effects. Render Again keeps to whichever way the cell was rendered; to change back, go Back to Code and render it. The track's effects go on running for its other cells.
 - **Long audio is read from disk** as it plays, so a song with a great deal of it does not fill the memory. Anything over ten seconds is.
 - **The files are kept beside the project**, in a folder named after it: `song.audio` for `song.tesserae`. Move the two together. If a file is missing the cell plays from its code, and is marked `audio missing`.
 

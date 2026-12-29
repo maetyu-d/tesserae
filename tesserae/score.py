@@ -4,6 +4,7 @@ import bisect
 import contextlib
 import dataclasses
 import math
+import re
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -279,6 +280,47 @@ class Score:
             self.plan = (stamp, uses)
             return uses
 
+    def shaped_by(self):
+        """{track id: the ids of the tracks its effects listen to with by:}, over the whole song. A bus's effects go
+        under ("bus", name), and the song's under ("all",)."""
+        ids, found = {t.name: t.id for t in self.project.tracks}, {}
+        for scope, _, run in self.effect_uses():
+            for _, _, values in run:
+                if values.get("by") in ids:
+                    found.setdefault(scope[1] if scope[0] == "track" else scope, set()).add(ids[values["by"]])
+        return found
+
+    def listening(self):
+        """The order in which to work out the tracks' effects, as their ids, so that one another listens to comes before
+        it; [] if none does. One order serves the whole song: of two that listen to each other in different sections, the
+        one worked out first hears the other as it is before its effects."""
+        by = self.shaped_by()
+        if not by:
+            return []
+        order, seen = [], set()
+
+        def visit(ident):
+            if ident not in seen:
+                seen.add(ident)
+                for other in sorted(by.get(ident, ())):
+                    visit(other)
+                order.append(ident)
+        for t in self.project.tracks:
+            visit(t.id)
+        return order
+
+    def needed_for(self, track):
+        """The ids of the other tracks without which one cannot be heard as it is in the song: those that shape it, or
+        its bus, or the song, and those that shape them."""
+        by, found = self.shaped_by(), set()
+        waiting = [track.id, ("bus", self.bus_of(track)), ("all",)]
+        while waiting:
+            for other in by.get(waiting.pop(), ()):
+                if other not in found and other != track.id:
+                    found.add(other)
+                    waiting.append(other)
+        return found
+
     def effects_in(self, section):
         """The effects running in a section's first playing, for drawing: (its length in beats, [(scope, name,
         [(start, end, {control: value or shape}), ...])]) with beats counted from where it starts."""
@@ -387,7 +429,33 @@ class Score:
     def result(self, track, section, part=None):
         """The evaluated cell: notes, or the error that stopped it. A part gives its own length and visit."""
         with self.steady():
-            return self.work_out(track, section, part)
+            res = self.work_out(track, section, part)
+            if not self.reading and any(to is None and "by" in dict(values) for _, to, _, values in res.effects):
+                return self.unless_circular(res, getattr(track, "parent", track), section, part)
+            return res
+
+    def unless_circular(self, res, track, section, part):
+        """A cell's result, or where its track and another shape each other in this section, one without those effects
+        that says so: neither could be worked out first."""
+        def listens_to(t):
+            found = [dict(values)["by"] for who in (t, *self.voices(t)) for _, to, _, values in self.work_out(who, section, part).effects
+                     if to is None and "by" in dict(values)]
+            return [other for other in self.project.tracks if other.name in found]
+        for first in listens_to(track):
+            seen, waiting = {first.id}, [first]
+            while waiting:
+                for other in listens_to(waiting.pop()):
+                    if other is track:
+                        place = next(((where, i) for where, text in reversed(self.sources(track, section))
+                                      for i, line in enumerate(text.splitlines(), 1) if re.search(r"\bby\s*:", line)), ("cell", None))
+                        return dataclasses.replace(
+                            res, effects=[e for e in res.effects if e[1] is not None or "by" not in dict(e[3])],
+                            error=res.error or lang.CellError(f"by: {track.name} and {first.name} shape each other, so neither can be "
+                                                              "worked out first; take by: out of one of them", *place))
+                    if other.id not in seen:
+                        seen.add(other.id)
+                        waiting.append(other)
+        return res
 
     def work_out(self, voice, section, part):
         p = self.project
@@ -406,9 +474,14 @@ class Score:
         # A playhead that crosses onto other tracks' boards depends on what is written there.
         boards = (tuple((t.name, tuple(self.sources(t, section))) for t in p.tracks)
                   if any("\\cross" in text for _, text in self.sources(track, section)) else None)
+        shapers = None          # the tracks an effect can listen to, where one is asked to
+        if any("by" in text and "fx" in text for _, text in self.sources(track, section)):
+            sounds = {t.name: self.library.get(t.instrument) for t in p.tracks}
+            shapers = {name: f"{name}'s sound, {i.name}, has no out, so it can neither shape another track nor be shaped" if i and not i.routed else ""
+                       for name, i in sounds.items()}
         key = (p.setup, section.code, track.code, code, p.bar_beats(section),
                tempo, p.seed, ti, si, track.name, section.name, track.instrument, boards, p.take(track, section),
-               frozenset(p.sounds))
+               frozenset(p.sounds), tuple(shapers.items()) if shapers else None)
         slot = self.slot(voice, section, part)
         hit = self.cache.get(slot)
         if hit and hit[0] == key and (hit[2] is None or hit[2] == self.stamp()):
@@ -423,7 +496,7 @@ class Score:
             ctx = lang.Context(length=length, beats_per_bar=p.bar_beats(section), tempo=tempo,
                                section=si, section_name=section.name, track=ti, track_name=track.name, visit=visit,
                                seed=p.seed, key=f"{track.id}/{section.id}" + (f"/take {p.take(track, section)}" if p.take(track, section) else ""), pitched=inst.pitched, gated=inst.gated, params=inst.params,
-                               effects=self.fx_params, given=dict(given), read=self.reader(voice, section, part), taken=others,
+                               effects=self.fx_params, given=dict(given), read=self.reader(voice, section, part), taken=others, shapers=shapers,
                                voice=voice.name if voice is not track else None, boards=boards, at=ti,
                                sounds=frozenset(p.sounds))
             self.reading.append(me)
