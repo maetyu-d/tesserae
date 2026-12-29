@@ -4096,7 +4096,7 @@ class Main(QMainWindow):
         self.stage_look = dict(shows=kept.value("stage/shows", "both"), colours=kept.value("stage/colours", "colour"),
                                text=kept.value("stage/text", "medium"), trails=kept.value("stage/trails", "fade"))
         for kind, choices in (("shows", (("both", "Code and Blocks"), ("code", "Code Only"), ("blocks", "Blocks Only"),
-                                         ("cycles", "Light Cycles Only"))),
+                                         ("cycles", "Light Cycles Only"), ("lines", "Lines Only"))),
                               ("trails", (("fade", "Trails That Fade"), ("stay", "Trails That Stay"), ("off", "No Light Cycles"))),
                               ("colours", (("colour", "Colour"), ("mono", "White on Black"))),
                               ("text", (("small", "Small Text"), ("medium", "Medium Text"), ("large", "Large Text")))):

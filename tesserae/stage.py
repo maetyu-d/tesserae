@@ -17,7 +17,7 @@ from PySide6.QtGui import (QAction, QColor, QFont, QFontMetricsF, QGuiApplicatio
                            QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
 
-SHOWS = ("both", "code", "blocks", "cycles")    # what is on the stage
+SHOWS = ("both", "code", "blocks", "cycles", "lines")   # what is on the stage; lines: the trails, the notes they come from, and no words
 TRAILS = ("fade", "stay", "off")                # what becomes of the light cycles' walls
 COLOURS = ("colour", "mono")                    # the tracks' own colours, or white on black
 TEXTS = {"small": 34.0, "medium": 26.0, "large": 20.0}       # how many times the code's letters go into the height
@@ -181,7 +181,7 @@ class Stage(QWidget):
         self.frames = 0             # how many times it has been drawn
         self.drawn_at = 0.0         # when the field last changed on screen
         self.floor = self.words = None      # the two pictures kept between frames: (what each is of, the picture)
-        self.setWindowTitle("tesserae — Stage")
+        self.name_window()
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(480, 270)
@@ -225,8 +225,13 @@ class Stage(QWidget):
         self.closed.emit()
 
     # -- what it shows -----------------------------------------------------------
+    def name_window(self):
+        """The title bar says nothing of the program or the song where the picture is not to."""
+        self.setWindowTitle("Stage" if self.shows == "lines" else "tesserae — Stage")
+
     def choose(self, shows=None, colours=None, text=None, trails=None):
         self.shows = shows if shows in SHOWS else self.shows
+        self.name_window()
         self.colours = colours if colours in COLOURS else self.colours
         self.text = text if text in TEXTS else self.text
         if trails in TRAILS and trails != self.trails:
@@ -304,7 +309,7 @@ class Stage(QWidget):
 
     def fading(self):
         """How the walls fade, as FADES has it, or None where there are to be no light cycles."""
-        if self.scene.still or self.shows == "code" or self.trails == "off" and self.shows != "cycles":
+        if self.scene.still or self.shows == "code" or self.trails == "off" and self.shows not in ("cycles", "lines"):
             return None
         return FADES["stay" if self.trails == "stay" else "fade"]
 
@@ -550,7 +555,8 @@ class Stage(QWidget):
         p.drawPixmap(middle - QPointF(a * 1.05, a * 1.05), glow)
         p.setPen(Qt.NoPen)
         long, wide = (.36, .13) if TURNS[c["way"]][0] else (.13, .36)
-        self.box(p, g, x - long, x + long, y - wide, y + wide, 0.36, QColor(INK), 1.0)
+        if self.shows != "lines":
+            self.box(p, g, x - long, x + long, y - wide, y + wide, 0.36, QColor(INK), 1.0)
 
     def glow(self, colour, size):
         """A round light in a colour: a picture kept for each, since many are drawn at every frame."""
@@ -586,7 +592,7 @@ class Stage(QWidget):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(ink, max(1.5, g[0] / 12.0)))
         p.drawPolygon(QPolygonF([self.place(g, x + r * i, y + r * j) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]))
-        if crashed:
+        if crashed and self.shows != "lines":
             p.setPen(Qt.NoPen)
             pieces, size = QPainterPath(), g[0] * 0.11 * (1.0 - 0.6 * gone)
             for i in range(8):
@@ -606,11 +612,13 @@ class Stage(QWidget):
         in sight and not under the code or the lines of words."""
         g = self.geometry_of()
         lay = self.lay()
-        of = (g, self.width(), self.height(), lay["ends"])
+        of = (g, self.width(), self.height(), lay["ends"], self.shows == "lines")
         if self.open and self.open[0] == of:
             return self.open[1]
         a, b, ox, oy = g
         w, h, small, pitch = self.width(), self.height(), self.small(), lay["pitch"]
+        if self.shows == "lines":       # there are no words to keep clear of
+            small = 0.0
         found = set()
         for x, y in self.tiles_in_sight(g):
             sx, sy = ox + (x + y + 1) * a, oy + (y - x) * b
@@ -650,7 +658,7 @@ class Stage(QWidget):
         look = (self.width(), self.height(), self.devicePixelRatioF(), self.shows, self.colours, self.text)
         of = self.floor_of()
         if self.shows != "code" and (not self.floor or self.floor[0] != of):       # the floor and the notes lying on it
-            self.floor = (of, self.grid().copy())
+            self.floor = (of, self.layer(False) if self.shows == "lines" else self.grid().copy())
             q = QPainter(self.floor[1])
             try:
                 self.draw_floor(q)
@@ -663,7 +671,8 @@ class Stage(QWidget):
                 q.setRenderHint(QPainter.Antialiasing)
                 if self.shows == "both" or self.shows == "code":
                     self.draw_code(q)
-                self.draw_lines(q)
+                if self.shows != "lines":
+                    self.draw_lines(q)
             finally:
                 q.end()
         p = QPainter(self)
@@ -730,7 +739,7 @@ class Stage(QWidget):
                 if x >= ox - name and y > (oy - b - small if x < ox else oy - (min(x, ox + n * a) - ox) / 2.0 - TALL * a * 0.85):
                     return False
             return True
-        low, high = w * 0.36 / (n + r), w * (0.4 if self.shows == "cycles" else 1.0) / (n + r)
+        low, high = w * 0.36 / (n + r), w * (0.4 if self.shows in ("cycles", "lines") else 1.0) / (n + r)
         if fits(low):                   # the largest that fits; where none does, the smallest, with the code over it
             for _ in range(20):
                 mid = (low + high) / 2.0
@@ -741,6 +750,8 @@ class Stage(QWidget):
         if self.shows in ("blocks", "cycles"):      # with the window to itself, it sits in the middle
             ox -= (ox - name - edge * 0.5) / 2.0
             oy -= (oy - n * b - TALL * a - head) / 2.0
+        elif self.shows == "lines":                 # and with no names beside it, in the very middle
+            ox, oy = (w - (n + r) * a) / 2.0, (h + (n - r) * b) / 2.0
         self.shape = (of, (a, b, ox, oy))
         return self.shape[1]
 
@@ -776,6 +787,15 @@ class Stage(QWidget):
         """How far a block stands, in tiles, and how bright it is, from how much of its note is left and how loud it was."""
         return (0.28 if self.scene.still or self.shows == "cycles" else LOW + (TALL - LOW) * up * loud), 0.32 + 0.68 * up
 
+    def tile(self, p, g, x, y, colour, up=0.0):
+        """A note with no height, where only the lines are shown: what its line sets out from. An outline, filled with
+        light while it sounds."""
+        at = QPolygonF([self.place(g, x + i, y + j) for i, j in ((.1, .1), (.9, .1), (.9, .9), (.1, .9))])
+        p.setBrush(shade(colour, 0.2 + 0.8 * up))
+        p.setPen(QPen(shade(colour, 0.5 + 0.5 * up), max(1.0, g[0] / 16.0)))
+        p.drawPolygon(at)
+        p.setPen(Qt.NoPen)
+
     def block(self, p, g, x, y, z, colour, bright):
         self.box(p, g, x + .1, x + .9, y + .1, y + .9, z, colour, bright)
 
@@ -800,7 +820,10 @@ class Stage(QWidget):
         for x in range(n - 1, -1, -1):          # from the far side to the near
             on_beat = abs(x / per_beat - round(x / per_beat)) < 1e-6
             for y in range(r):
-                if x in lying[y]:
+                if self.shows == "lines":
+                    if x in lying[y]:
+                        self.tile(p, g, x, y, self.hue(s.rows[y].colour))
+                elif x in lying[y]:
                     z, bright = self.rise(0.0)
                     self.block(p, g, x, y, z, self.hue(s.rows[y].colour), bright)
                 else:
@@ -852,7 +875,7 @@ class Stage(QWidget):
         if not g:
             return
         a, b = g[0], g[1]
-        if s.at is not None:
+        if s.at is not None and self.shows != "lines":
             x = s.at / s.beats * s.steps
             p.setPen(QPen(QColor(INK), max(1.5, a / 14)))
             p.drawLine(self.place(g, x, 0), self.place(g, x, len(s.rows)))
@@ -870,10 +893,13 @@ class Stage(QWidget):
                 x, y, up, loud = it
                 z, bright = self.rise(up, loud)
                 p.setPen(Qt.NoPen)
+                if self.shows == "lines":
+                    self.tile(p, g, x, y, self.hue(s.rows[y].colour), up)
+                    continue
                 self.block(p, g, x, y, z, self.hue(s.rows[y].colour), bright)
         for burst in self.bursts if self.heard_at is not None else ():
             self.draw_burst(p, g, burst)
-        if not names:
+        if not names or self.shows == "lines":
             return
         size = max(9.0, min(b * 0.82, self.small()))
         p.setFont(mono(size))

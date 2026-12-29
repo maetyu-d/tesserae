@@ -1,5 +1,6 @@
 """The stage: the window for an audience. It is off until asked for, shows the code and the notes as they play, and
 changes nothing."""
+import dataclasses
 import os
 import sys
 import time
@@ -356,7 +357,7 @@ class Window(unittest.TestCase):
         st = self.open(640, 360)
         self.play(18.6)
         items = {a.text(): a for a in w.findChildren(type(w.show_stage)) if a.text()}
-        for text in ("Code and Blocks", "Code Only", "Blocks Only", "Light Cycles Only",
+        for text in ("Code and Blocks", "Code Only", "Blocks Only", "Light Cycles Only", "Lines Only",
                      "Trails That Fade", "Trails That Stay", "No Light Cycles", "Colour", "White on Black", "Small Text", "Medium Text",
                      "Large Text", "Full Screen"):
             self.assertIn(text, items)
@@ -731,6 +732,45 @@ class Window(unittest.TestCase):
         self.run_song(17.0, 18.0)
         self.assertTrue(st.marks)
         self.assertEqual(w.settings.value("stage/trails"), "off")
+
+    def test_lines_only_has_no_words_and_nothing_to_say_whose_it_is(self):
+        w = self.w
+        st = self.open()
+        self.assertIn("tesserae", st.windowTitle())
+        w.set_stage("shows", "lines")
+        self.assertEqual(st.windowTitle(), "Stage")
+
+        def picture():
+            image = st.grab().toImage()
+            return image.convertToFormat(type(image).Format.Format_RGB32)
+
+        def dark(image):
+            return not any(bytes(image.constBits())[i::4].strip(b"\0") for i in (0, 1, 2))
+        wrote = []
+        for name in ("draw_code", "draw_lines", "block", "box"):
+            setattr(st, name, lambda *_, name=name, **__: wrote.append(name))
+        self.run_song()
+        self.assertGreater(len(st.marks), 60)                  # the trails are there
+        self.assertFalse(dark(picture()))
+        self.assertEqual(wrote, [])                            # and no code, names or standing blocks
+        g, s = st.geometry_of(), st.scene
+        image, notes = picture(), {(st.column(b), y) for y, r in enumerate(s.rows) for b, *_ in r.notes if b >= 0}
+        self.assertTrue(notes)
+        for x, y in notes:                                     # each note is a flat tile where its line sets out
+            at = st.place(g, x + .5, y + .5).toPoint()
+            self.assertGreater(image.pixelColor(at).lightness(), 10)
+        st.cycles, st.bursts = [], []
+        st.marks.clear()
+        st.trail = st.old = st.fresh = None
+        st.scene = dataclasses.replace(s, rows=tuple(dataclasses.replace(r, notes=()) for r in s.rows))
+        self.assertTrue(dark(picture()))                       # without them there is nothing else, the playhead included
+        w.set_stage("trails", "off")                           # they are all there is to show
+        self.run_song(17.0, 18.0)
+        self.assertTrue(st.marks)
+        for name in ("draw_code", "draw_lines", "block", "box"):
+            delattr(st, name)
+        w.set_stage("shows", "both")
+        self.assertIn("tesserae", st.windowTitle())
 
     def test_an_empty_project_and_other_metres(self):
         w = ui.Main(None, sound=False)
