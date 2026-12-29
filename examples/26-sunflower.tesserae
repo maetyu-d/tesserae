@@ -2,14 +2,14 @@
   "tempo": 233,
   "beats_per_bar": 8,
   "seed": 233,
-  "setup": "// 26 · Sunflower: a full piece in which every number is from the Fibonacci series, 1 1 2 3 5 8 13 21 34 55 89 144 233:\n//   acid, then a slow tune over held chords, then the acid again and larger, then a long ending sung through a vocoder.\n// New here: seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists\n// Try: in the acid track's code, change the 13 in line to 21, for a squeal. In the form, change tempo(144) to tempo(89).\n// Next: that is the course. File > New starts an empty song of your own.\n\n// The one rule: every number in the code is one of the series, or one of them over another (8/13), or one with its\n// point moved (0.21). The tempos are 233, 89 and 144. A bar is 8 beats, the sections are 8, 13, 5, 8, 13, 8, 13 and\n// 21 bars, and there are 13 tracks. A sunflower's seeds lie in 34 spirals one way and 55 the other; the ending\n// starts 55 bars into these 89.\n\n// The notes are A minor's, counted from the G below, so that 1 is A, the keynote. Then 1 2 3 5 8 are the keynote,\n// second, third, fifth and octave, and 13 and 21 the sixth and seventh above that: the series is the tune.\nscale(\\mixolydian, root: G3)\n// a bar's number, counting from 1\ndef number = bar + 1\n\n// The roots of the chords, a bar each: up the series, 1 1 2 3 5 8 13 21, where the bass plays 8 as 1, 13 as -1 and\n// 21 as 0, the same notes lower. Carried on, 34 55 89 144 233 are the notes -1 -1 -2 -3 -5: the series comes back\n// upside down. The last eight count home: 21 13 8 5 3 2 1 1.\n// skip is how many bars of them a section leaves out: the form says\nskip = 0\ndef root = seq(bar + skip, 1, 1, 2, 3, 5, 1, -1, 0, -1, -1, -2, -3, -5, 0, -1, 1, -2, 3, 2, 1, 1)\n// seven chords of five notes, each note a number of the series above or below G\nla = [-2, 0, 1, 3, 5]\nti = [-3, -1, 1, 2, 5]\ndo = [-2, 0, 2, 3, 5]\nre = [-3, -1, 1, 3, 5]\nmi = [-3, -2, 0, 2, 5]\nfa = [-1, 1, 3, 5, 8]\nso = [-3, -1, 0, 2, 5]\ndef chords = seq(bar + skip, la, la, ti, do, mi, la, fa, so, fa, fa, mi, re, ti, so, fa, la, mi, do, ti, la, la)\n\n// claps and snares on the second and fourth quarters\ndef back = steps([_, 1], step: 2)\n// where the 303's filter starts and ends in a section, and how much hall there is: the form says\nlow = 233\nhigh = 610\nwet = 0.13\nfx(\\compress, to: \\drums, thresh: 0.05, ratio: 5, attack: 0.005, release: 0.13, gain: 2, mix: 0.21)\nfx(\\hall, to: \\all, time: 5, damp: 0.5, mix: wet)\n",
-  "form": "// 21 bars of acid, 13 slow, 21 of acid, 34 of ending. Each tempo is the next number down or up the series\nSeeds(low: 144, high: 610) | Shoots(low: 377, high: 987) | tempo(89, beats: 13) | Night(wet: 0.34) | Rain(wet: 0.34, skip: 5) | tempo(233, beats: 8) | Bloom(low: 610, high: 2584) | Blaze(low: 1597, high: 4181) | tempo(144) | Turning(wet: 0.21) | Sunflower(wet: 0.21) | @\n",
+  "setup": "// 26 · Sunflower: a full piece in which every number is from the Fibonacci series, 1 1 2 3 5 8 13 21 34 55 89 144 233:\n//   melodic acid over drums that are taped and cut up, a slow sad interlude, the acid again and larger, and an ending sung\n//   by a robot choir, which the piece then tapes and cuts into dry stabs of itself.\n// New here: seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a tape cut in 13\n// Try: in the acid track's code, change the 13 in line to 21, for a squeal. In the form, change tempo(144) to tempo(89).\n// Next: that is the course. File > New starts an empty song of your own.\n\n// Play it from the top: the drums are taped in the last bar of Seeds, and every break after that is cut from the tape.\n\n// The one rule: every number in the code is one of the series, or one of them over another (8/13), or one with its\n// point moved (0.21). The tempos are 233, 89 and 144. A bar is 8 beats, the sections are 8, 13, 5, 8, 13, 8, 13 and\n// 21 bars, and there are 13 tracks. A sunflower's seeds lie in 34 spirals one way and 55 the other; the ending\n// starts 55 bars into these 89.\n// Only the two slow sections, Night and Rain, leave the series: their chords and their tune are written freely,\n// in the same key, and are kept in those sections' own code.\n\n// The notes are A minor's, counted from the G below, so that 1 is A, the keynote. Then 1 2 3 5 8 are the keynote,\n// second, third, fifth and octave, and 13 and 21 the sixth and seventh above that: the series is a tune already.\nscale(\\mixolydian, root: G3)\n// a bar's number, counting from 1\ndef number = bar + 1\n// 1 in every second bar, and 1 in bars 5, 8 and 13, where the drums stop for a fill cut from the tape\ndef odd = seq(bar, 0, 1)\ndef fill = seq(bar, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1)\n\n// The roots of the chords, a bar each, go up the series: 1 1 2 3 5 8 13 21. They are written an octave or more down\n// where that sits better: 5 as -2, 8 as 1, 13 as -1 and 21 as 0. Carried on, 34 55 89 144 233 are the notes\n// -1 -1 -2 -3 -5: the series comes back upside down. The last eight count home: 21 13 8 5 3 2 1 1.\ndef root = seq(bar, 1, 1, 2, 3, -2, 1, -1, 0, -1, -1, -2, -3, -5, 0, -1, 1, -2, 3, 2, 1, 1)\n// seven chords of five notes, each note a number of the series above or below G\nla = [-2, 0, 1, 3, 5]\nti = [-3, -1, 1, 2, 5]\ndo = [-2, 0, 2, 3, 5]\nre = [-3, -1, 1, 3, 5]\nmi = [-3, -2, 0, 2, 5]\nfa = [-1, 1, 3, 5, 8]\nso = [-3, -1, 0, 2, 5]\ndef chords = seq(bar, la, la, ti, do, mi, la, fa, so, fa, fa, mi, re, ti, so, fa, la, mi, do, ti, la, la)\n\n// The tune is the series counted down, three numbers at a time, each bar starting one number further on:\n// 13 8 5, 8 5 3, 5 3 2… through 0 and out below it. The three notes last 5, 2 and 1 beats. A 303 slides through\n// it first, then strings play it over the second acid, and at the end it is sung.\ndef dusk = steps([13, 8, 5, 8, 5, 3, 5, 3, 2, 3, 2, 1, 2, 1, 1], step: [5, 2, 1])\ndef rain = steps([1, 1, 0, 1, 0, -1, 0, -1, -1, -1, -1, -2, -1, -2, -3, -2, -3, -5, -3, -5, -8, -5, -8, -13], step: [5, 2, 1])\ndef fall = dusk.then(rain)\n// counted up, for the end of the second acid\ndef rise = steps([0, 1, 1, 1, 1, 2, 1, 2, 3, 2, 3, 5, 3, 5, 8, 5, 8, 13, 8, 13, 21], step: [5, 2, 1])\n\n// claps and snares on the second and fourth quarters\ndef back = steps([_, 1], step: 2)\n// where the 303's filter starts and ends in a section, and how much hall there is: the form says\nlow = 233\nhigh = 610\nwet = 0.13\nfx(\\compress, to: \\drums, thresh: 0.05, ratio: 5, attack: 0.005, release: 0.13, gain: 2, mix: 0.21)\nfx(\\hall, to: \\all, time: 5, damp: 0.5, mix: wet)\n",
+  "form": "// 21 bars of acid, 13 slow and sad, 21 of acid, 34 of ending. Each tempo is the next number down or up the series\nSeeds(low: 144, high: 610) | Shoots(low: 377, high: 987) | tempo(89, beats: 13) | Night(wet: 0.5) | Rain(wet: 0.5) | tempo(233, beats: 8) | Bloom(low: 610, high: 2584) | Blaze(low: 1597, high: 4181) | tempo(144) | Turning(wet: 0.21) | Sunflower(wet: 0.21) | @\n",
   "tracks": [
     {
       "id": 1,
       "name": "kick",
       "instrument": "kick_oto309",
-      "code": "bus(\\drums)\nset(amp: 0.5)\n// for the ending: sixteenths 0, 8 and 13 of a bar, and 5 as well in every second bar\ndef boom = steps([1, _, _, _, _, _, _, _, 1, _, _, _, _, 1, _, _], step: 1/2)\ndef slow = boom.then(boom.with([5/2, 1]))\n",
+      "code": "bus(\\drums)\nset(amp: 0.5)\n// every second beat; in every second bar the cells add one more, on sixteenth 13\ndef thump = steps([1, _, 1, _, 1, _, 1, _], step: 1)\n// for the ending: sixteenths 0, 8 and 13 of a bar, and 5 as well in every second bar\ndef boom = steps([1, _, _, _, _, _, _, _, 1, _, _, _, _, 1, _, _], step: 1/2)\ndef slow = boom.then(boom.with([5/2, 1]))\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
@@ -43,51 +43,60 @@
     },
     {
       "id": 5,
-      "name": "acid",
-      "instrument": "boustroAccent303",
-      "code": "scale(\\mixolydian, root: G1)\n// 13 pitches: up the series to 13 and back down, and the 0 under the keynote\ndef line = seq(t / 2, 1, 1, 2, 3, 5, 8, 13, 8, 5, 3, 2, 1, 0)\n// 8 for the slides: the third and seventh of them are not plucked, and glide\ndef pluck = seq(t / 2, 1, 1, 0, 1, 1, 1, 0, 1)\ndef slip = seq(t / 2, 0, 0, 1/3, 0, 0, 0, 1/3, 0)\n// 5 for the accents. The three rounds meet again after 520 notes, which is longer than any section\ndef push = seq(t / 2, 1, 0, 0, 1/2, 0)\ndef bubble() { note(line, step: 1/2, t_hit: pluck, glide: slip, t_accent: push, cutoff: low + sectionProgress * (high - low)) }\n// echoes three sixteenths apart\nfx(\\ping, beats: 3/2, feedback: 0.34, tone: 2584, mix: 0.13)\nset(amp: 0.5, rq: 0.21, decay: 0.13, sweep: 1597)\n",
+      "name": "cuts",
+      "instrument": "boustroTone",
+      "code": "// Nothing here is a note. \\plate is the last bar of Seeds, taped from its third sixteenth on: 13 sixteenths of\n// drums. Of the slices whose numbers are in the series, 5 is a kick, 1 the kick and clap together, and 0, 2, 3 and 8\n// are hats. \\tape is a bar of everything, taped again as the song goes.\nbus(\\drums)\ndef chop(some) { replay(\\plate, slices: 13, order: some, step: 1/2) }\n// the same, with every stroke at another pitch: 13 pitches against 16 strokes\ndef bent(some) { replay(\\plate, slices: 13, order: some, step: 1/2, pitch: [0, 0, 5, 0, 0, -5, 0, 0, 8, 0, 0, 0, 13]) }\n// three and five to a beat\ndef trip(some) { replay(\\plate, slices: 13, order: some, step: 1/3) }\ndef quin(some) { replay(\\plate, slices: 13, order: some, step: 1/5) }\n// one slice over and over: 2, 3, 5, 8 and then 13 to a beat is a roll that closes in. climb goes up as it does\ndef roll(which, many, size) { replay(\\plate, slice: which, slices: 13, hits: many, step: size) }\ndef climb(which, many, size) { replay(\\plate, slice: which, slices: 13, hits: many, step: size, pitch: curve([0, 13])) }\n// the bars the breaks are built from: a light one, a pushed one and a full one, and the full one bent\ndef one() { chop([_, _, 3, 0, _, _, 2, 1, _, 5, 3, 8, _, _, 2, 0]) }\ndef two() { chop([_, 0, 3, 1, _, _, 2, _, _, 5, 5, 8, _, 3, 1, 1]) }\ndef three() { chop([0, 0, 3, 1, 2, 5, 2, 1, 0, 5, 3, 8, 2, 2, 1, 1]) }\ndef wild() { bent([0, 0, 3, 1, 2, 5, 2, 1, 0, 5, 3, 8, 2, 2, 1, 1]) }\n// for the ending: one beat of a taped bar, struck so many times in so many beats. Slice 0 is a kick with the chord and\n// the choir, 2 a snare, 3 the choir alone and 5 the choir and the bass\ndef stab(tape, which, many, size) { replay(tape, slice: which, slices: 8, hits: many, step: size, amp: 1.3) }\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
     },
     {
       "id": 6,
-      "name": "squeal",
-      "instrument": "boustroSlide303",
-      "code": "// the other 303, two octaves up, on sixteenths 0, 3, 5, 8 and 13 of the bar\nset(amp: 1.3, cutoff: 987, sweep: 2584, decay: 0.21, rq: 0.21)\nfx(\\ping, beats: 5/2, feedback: 0.5, mix: 0.21)\ndef cry = steps([13, _, _, 8, _, 5, _, _, 13, _, _, _, _, 21, _, _], step: 1/2, hold: [3/2, 1, 3/2, 5/2, 3/2], t_hit: [1, 0, 0, 1, 0], glide: [0, 1/3, 1/3, 0, 1/2])\n",
+      "name": "acid",
+      "instrument": "boustroAccent303",
+      "code": "scale(\\mixolydian, root: G2)\n// 13 pitches: up the series to 13 and back down, and the 0 under the keynote. They move with each bar's chord\ndef line = seq(t / 2, 1, 1, 2, 3, 5, 8, 13, 8, 5, 3, 2, 1, 0)\n// 8 for the slides: the third and seventh of them are not plucked, and glide\ndef pluck = seq(t / 2, 1, 1, 0, 1, 1, 1, 0, 1)\ndef slip = seq(t / 2, 0, 0, 1/3, 0, 0, 0, 1/3, 0)\n// 5 for the accents. The three rounds meet again after 520 notes, which is longer than any section\ndef push = seq(t / 2, 1, 0, 0, 1/2, 0)\ndef bubble() { note(line + root - 1, step: 1/2, t_hit: pluck, glide: slip, t_accent: push, cutoff: low + sectionProgress * (high - low)) }\n// echoes three sixteenths apart\nfx(\\ping, beats: 3/2, feedback: 0.34, tone: 2584, mix: 0.13)\nset(amp: 0.5, rq: 0.21, decay: 0.13, sweep: 1597)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
     },
     {
       "id": 7,
-      "name": "bass",
-      "instrument": "boustroHotrod309",
-      "code": "scale(\\mixolydian, root: G2)\nset(amp: 0.5, cutoff: 377, wander: 55, release: 0.13)\n// the bar of eight divided 2 1 2 2 1: the first five letters of the Fibonacci word\ndef pulse = steps([1, _, 1, 1, _, 1, _, 1], step: 1, hold: 1/2)\n// and 3 3 2 for the ending\ndef lean = steps([1, _, _, 1, _, _, 1, _], step: 1, hold: [2, 2, 1])\n",
+      "name": "squeal",
+      "instrument": "boustroSlide303",
+      "code": "// the other 303. It plucks the first note of each bar of the tune and slides to the other two\nset(amp: 3, cutoff: 1597, sweep: 2584, decay: 0.34, rq: 0.21)\nfx(\\ping, beats: 5/2, feedback: 0.5, mix: 0.21)\n// in the second acid, an answer on sixteenths 0, 3, 5, 8 and 13 of the bar\ndef cry = steps([13, _, _, 8, _, 5, _, _, 13, _, _, _, _, 21, _, _], step: 1/2, hold: [3/2, 1, 3/2, 5/2, 3/2], t_hit: [1, 0, 0, 1, 0], glide: [0, 1/3, 1/3, 0, 1/2])\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
     },
     {
       "id": 8,
-      "name": "pad",
-      "instrument": "boustroSH101PWM",
-      "code": "// held chords in the slow part, stabs in the second acid, and in the ending the choir: see ooh\nset(amp: 0.13, cutoff: 610, resonance: 0.2, sweep: 0.5, attack: 1.3, decay: 0.5, sustain: 0.8, release: 3)\n",
+      "name": "bass",
+      "instrument": "boustroHotrod309",
+      "code": "scale(\\mixolydian, root: G2)\nset(amp: 0.5, cutoff: 377, wander: 55, release: 0.13)\n// the bar of eight divided 2 1 2 2 1: the first five letters of the Fibonacci word\ndef pulse = steps([1, _, 1, 1, _, 1, _, 1], step: 1, hold: 1/2)\n// for the ending: the root, its octave, its fifth and its third, with a slide into the last octave\ndef funk = steps([1, _, _, 8, _, 1, _, _, 1, _, _, 5, _, 8, _, 3], step: 1/2, hold: [1, 1/3, 1, 1, 1/2, 1/3, 1/2], glide: [0, 0, 0, 0, 0, 1/5, 0])\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
     },
     {
       "id": 9,
-      "name": "lead",
-      "instrument": "prophet5pwmStrings",
-      "code": "// The tune is the series counted down, three numbers at a time, each bar starting one number further on:\n// 13 8 5, 8 5 3, 5 3 2… through 0 and out below it. The three notes last 5, 2 and 1 beats.\nset(amp: 0.21, att: 0.3, rel: 0.8, cutoff: 2584, lforate: 5, lfowidth: 0.3)\ndef dusk = steps([13, 8, 5, 8, 5, 3, 5, 3, 2, 3, 2, 1, 2, 1, 1], step: [5, 2, 1])\ndef rain = steps([1, 1, 0, 1, 0, -1, 0, -1, -1, -1, -1, -2, -1, -2, -3, -2, -3, -5, -3, -5, -8, -5, -8, -13], step: [5, 2, 1])\ndef fall = dusk.then(rain)\n// counted up, to end the second acid, and down from 21 to 1 to end the piece\ndef rise = steps([0, 1, 1, 1, 1, 2, 1, 2, 3, 2, 3, 5, 3, 5, 8, 5, 8, 13, 8, 13, 21], step: [5, 2, 1]).then(steps([21], step: 8))\ndef home = steps([21, 13, 8, 13, 8, 5, 8, 5, 3, 5, 3, 2, 3, 2, 1, 2, 1, 1, 1, 1, 0], step: [5, 2, 1]).then(steps([1], step: 8))\n",
+      "name": "pad",
+      "instrument": "boustroSH101PWM",
+      "code": "// held chords under the acid and in the slow part, stabs in the second acid, and in the ending the choir\nset(amp: 0.13, cutoff: 610, resonance: 0.2, sweep: 0.5, attack: 1.3, decay: 0.5, sustain: 0.8, release: 3)\nfx(\\chorus, rate: 0.21, depth: 0.005, mix: 0.34)\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
     },
     {
       "id": 10,
+      "name": "lead",
+      "instrument": "prophet5pwmStrings",
+      "code": "// strings for the tune, and in the ending the voice that sings it\nset(amp: 0.21, att: 0.3, rel: 0.8, cutoff: 2584, lforate: 5, lfowidth: 0.3)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 11,
       "name": "bell",
       "instrument": "kalimba",
       "code": "scale(\\mixolydian, root: G5)\n// the series itself, a number a bar, three beats into each\nset(amp: 0.21, rel: 3)\ndef five = steps([_, 13, _, 8, _, 5, _, 3, _, 2], step: [3, 5])\ndef eight = steps([_, 1, _, 1, _, 0, _, -1, _, -1, _, -2, _, -3, _, -5], step: [3, 5])\n",
@@ -96,28 +105,19 @@
       "solo": false
     },
     {
-      "id": 11,
+      "id": 12,
       "name": "keys",
       "instrument": "FMRhodes1",
-      "code": "set(amp: 0.8, rel: 0.8)\nfx(\\chorus, rate: 0.3, depth: 0.003, mix: 0.34)\n",
+      "code": "// an electric piano through a phaser\nset(amp: 0.8, rel: 0.8, lfoSpeed: 5, lfoDepth: 0.3)\nfx(\\phaser, rate: 0.13, depth: 0.5, feedback: 0.3, mix: 0.34)\n// for the ending: on sixteenths 0, 3, 8 and 13\ndef comp = steps([chords, chords, chords, chords], step: [3/2, 5/2, 5/2, 3/2], hold: [1, 1/2, 2, 1], accent: [1, 5/8, 1, 5/8])\n",
       "gain": 0.8,
       "mute": false,
       "solo": false
     },
     {
-      "id": 12,
-      "name": "ooh",
-      "instrument": "sillyVoice",
-      "code": "// never heard itself: in the ending the pad takes on its vowels, an oh and then a yeah in every bar.\n// It sings very low, where a voice has most to say about its vowels\nscale(\\mixolydian, root: G1)\nset(amp: 0.5, att: 0.13, rel: 0.21, lag: 0.5, vibDepth: 0)\n",
-      "gain": 0.8,
-      "mute": true,
-      "solo": false
-    },
-    {
       "id": 13,
-      "name": "say",
+      "name": "voice",
       "instrument": "sillyVoice",
-      "code": "// never heard itself: its five syllables to a bar, 2 1 2 2 1, are how the tune is sung in the ending\nscale(\\mixolydian, root: G1)\nset(amp: 0.5, att: 0.03, rel: 0.13, lag: 0.13, vibDepth: 0)\n",
+      "code": "// Never heard itself: in the ending the pad and the tune both take on its syllables, so that they sing together.\n// It sings very low, where a voice has most to say about its vowels. Two bars: five syllables, 2 1 2 2 1, and then\n// three, as long as the tune's notes\nscale(\\mixolydian, root: G1)\nset(amp: 0.5, att: 0.03, rel: 0.13, lag: 0.13, vibDepth: 0, kAmp: 0.13)\ndef five = steps([1, _, 1, 1, _, 1, _, 1], step: 1, hold: [3/2, 1/2, 3/2, 3/2, 1/2], vowel: [0, 2, 1, 3, 2])\ndef three = steps([1, _, _, _, _, 1, _, 1], step: 1, hold: [5, 3/2, 1/2], vowel: [3, 0, 1])\n",
       "gain": 0.8,
       "mute": true,
       "solo": false
@@ -128,61 +128,61 @@
       "id": 14,
       "name": "Seeds",
       "bars": 8,
-      "code": "// one at a time: the 303 alone, then the hat in bar 2, the kick in 3, the bass in 5 and the clap in 8\n"
+      "code": "// one at a time: the 303 alone, then the hat in bar 2, the kick in 3 and the bass in 5. Bar 8 is the drums alone,\n// and the tape runs\n"
     },
     {
       "id": 15,
       "name": "Shoots",
       "bars": 13,
-      "code": "// everyone, and the roots start up the series\n"
+      "code": "// everyone, with the tune on the second 303, and breaks cut from the tape. In the last bar the whole band stops\n// and the bar before it is played back at half speed\n"
     },
     {
       "id": 16,
       "name": "Night",
       "bars": 5,
-      "code": "// the tempo falls from 233 to 89 over the first 13 beats. Held chords, and the tune\n"
+      "code": "// The tempo falls from 233 to 89 over the first 13 beats. Here and in Rain the notes leave the series: five chords\n// whose lowest notes fall by step, F E D C, and then G, and a slow tune on the electric piano\ndef sad = seq(bar, [-1, 3, 5, 7, 8], [-2, 2, 4, 5, 7], [-3, 1, 3, 5, 6], [-4, 0, 2, 4, 5], [-7, 0, 3, 4, 8])\ndef deep = seq(bar, -1, -2, -3, -4, 0)\ndef tune = steps([_, 12, 10, 9, 7, 9, 8, _, 6, 8, 10, 12, 11, 10, 11, _], step: [4, 2, 2, 5, 1, 2, 4, 1, 1, 1, 1, 5, 1, 2, 6, 2])\n"
     },
     {
       "id": 17,
       "name": "Rain",
       "bars": 8,
-      "code": "// the tune goes on down, through 0\n"
+      "code": "// Eight more chords, A minor, F, C and G twice over, ending on an E that does not resolve until the acid comes back.\n// The tune starts again and goes higher, with each chord spelled out under it, strings, and rain on the kalimba.\n// In the last bar the 303 comes back, slow and nearly shut\ndef sad = seq(bar, [-6, 1, 2, 3, 5], [-1, 3, 5, 7, 8], [-4, 0, 4, 5, 7], [-7, 0, 2, 4, 5], [-6, 1, 2, 3, 5], [-1, 3, 5, 7, 8], [-3, 1, 3, 5, 6], [-2, 1, 2, 4, 5])\ndef deep = seq(bar, 1, -1, -4, 0, 1, -1, -3, -2)\ndef tune = steps([_, 12, 10, 9, 8, _, 10, 12, 14, 12, 11, 11, 9, _, 12, 10, 9, 8, 10, 12, 14, 15, 13, 12, 12, 11, 9], step: [2, 2, 2, 2, 5, 1, 1, 1, 4, 2, 2, 3, 5, 2, 2, 2, 2, 4, 2, 1, 1, 4, 2, 2, 3, 2, 3])\n"
     },
     {
       "id": 18,
       "name": "Bloom",
       "bars": 13,
-      "code": "// the tempo climbs back over the first bar. The acid again with the filter open, stabs, and the tune on top\n"
+      "code": "// The first bar is the way back: the tempo climbs from 89 to 233 under the 303 and a kick that closes in, and the band\n// comes in at bar 2. The acid with the filter open, stabs, harder breaks, the tune on top\n"
     },
     {
       "id": 19,
       "name": "Blaze",
       "bars": 8,
-      "code": "// the tune counted upwards, to 21\n"
+      "code": "// the tune counted upwards. The last bar is the tape of the sixth, cut up and running down\n"
     },
     {
       "id": 20,
       "name": "Turning",
       "bars": 13,
-      "code": "// at 144: the pad and the tune are sung, each through a voice that is not heard\n"
+      "code": "// at 144. The pad and the tune are sung, and everything is heard through a filter that opens up the series,\n// a number a bar, from 233 to 17711. Bar 12 is taped, and in bar 13 the band stops for a break cut from it\nfx(\\lowpass, to: \\all, cutoff: over([233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 17711, 17711, 17711, 17711]), res: 0.3)\n"
     },
     {
       "id": 21,
       "name": "Sunflower",
       "bars": 21,
-      "code": "// the 13 chords once more, and then 8 bars home\n"
+      "code": "// The 13 chords once more. For ten bars the band plays, and bars 3 to 8 are taped, each named after its chord. Then the\n// tapes start to take the band's place: bar 11, bar 13, and from bar 14 only the drums are left of the band. The last\n// eight chords, counting home, are single beats of the tapes struck 2, 3, 5, 8, 13 and 21 times, one after another.\n// live is 1 while the band plays\ndef live = seq(bar, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n// the hall dries up as they go, and opens again for the last chord\nfx(\\hall, to: \\all, time: 5, damp: 0.5, mix: over([0.21, 0.21, 0.21, 0.21, 0.21, 0.21, 0.21, 0.21, 0.21, 0.21, 0.21, 0.13, 0.13, 0.05, 0.03, 0, 0, 0, 0, 0, 0, 0.34]))\n"
     }
   ],
   "cells": [
     {
-      "track": 5,
+      "track": 6,
       "section": 14,
-      "code": "bubble()\n"
+      "code": "if(number < 8, { bubble() }, { rest(1/2) })\n"
     },
     {
       "track": 2,
       "section": 14,
-      "code": "if(number < 2, { rest(2) }, { play(off) })\n"
+      "code": "if(number < 2, { rest(2) }, { if(number < 8, { play(off) }, { note(step: 1/2, accent: word, rel: ring) }) })\n"
     },
     {
       "track": 1,
@@ -190,9 +190,9 @@
       "code": "if(number < 3, { rest(2) }, { note(step: 2) })\n"
     },
     {
-      "track": 7,
+      "track": 8,
       "section": 14,
-      "code": "if(number < 5, { rest(8) }, { play(pulse.shift(root - 1)) })\n"
+      "code": "if(number < 5, { rest(8) }, { if(number < 8, { play(pulse.shift(root - 1)) }, { rest(8) }) })\n"
     },
     {
       "track": 3,
@@ -201,263 +201,318 @@
     },
     {
       "track": 5,
+      "section": 14,
+      "code": "// 7 bars and 3 sixteenths in, the tape runs for 13 sixteenths\nrest(55 + 5/2) | record(\\plate, beats: 13/2) | rest(13/2)\n"
+    },
+    {
+      "track": 6,
       "section": 15,
-      "code": "bubble()\n"
+      "code": "if(number < 13, { bubble() }, { rest(1/2) })\n"
     },
     {
       "track": 2,
       "section": 15,
-      "code": "note(step: 1/2, accent: word, rel: ring)\n"
+      "code": "if(fill > 0, { rest(1/2) }, { note(step: 1/2, accent: word, rel: ring) })\n"
     },
     {
       "track": 1,
       "section": 15,
-      "code": "note(step: 2)\n"
+      "code": "if(fill > 0, { rest(8) }, { if(odd > 0, { play(thump.with([13/2, 1])) }, { play(thump) }) })\n"
     },
     {
       "track": 3,
       "section": 15,
-      "code": "play(back)\n"
+      "code": "if(fill > 0, { rest(8) }, { play(back) })\n"
+    },
+    {
+      "track": 8,
+      "section": 15,
+      "code": "if(number < 13, { play(pulse.shift(root - 1)) }, { rest(8) })\n"
+    },
+    {
+      "track": 9,
+      "section": 15,
+      "code": "if(number < 13, { note(chords, step: 8, hold: 8, cutoff: 377 + sectionProgress * 610) }, { rest(8) })\n"
     },
     {
       "track": 7,
       "section": 15,
-      "code": "play(pulse.shift(root - 1))\n"
+      "code": "// 12 bars of the tune are 34 + 2 notes\nplay(fall.first(34 + 2), t_hit: [1, 0, 0], glide: [0, 1/3, 1/3]) | rest(8)\n"
     },
     {
-      "track": 8,
-      "section": 16,
-      "code": "note(chords, step: 8, hold: 8, cutoff: over([377, 987, 610]))\n"
-    },
-    {
-      "track": 9,
-      "section": 16,
-      "code": "play(dusk, glide: 1/3, bend: wow(0.05, 3))\n"
-    },
-    {
-      "track": 10,
-      "section": 16,
-      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five)\n"
-    },
-    {
-      "track": 7,
-      "section": 16,
-      "code": "set(amp: 0.34, cutoff: 233, release: 0.5) | note(root, step: 8, hold: 8)\n"
-    },
-    {
-      "track": 8,
-      "section": 17,
-      "code": "note(chords, step: 8, hold: 8, cutoff: over([377, 987, 610]))\n"
-    },
-    {
-      "track": 9,
-      "section": 17,
-      "code": "play(rain, glide: 1/3, bend: wow(0.05, 3))\n"
-    },
-    {
-      "track": 10,
-      "section": 17,
-      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(eight)\n"
-    },
-    {
-      "track": 7,
-      "section": 17,
-      "code": "set(amp: 0.34, cutoff: 233, release: 0.5) | note(root, step: 8, hold: 8)\n"
+      "track": 11,
+      "section": 15,
+      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five.then(eight))\n"
     },
     {
       "track": 5,
-      "section": 17,
-      "code": "// back for the last three bars, far off and nearly shut: every second note of the line\nif(number < 5 + 1, { rest(8) }, { note(line, step: 1, t_hit: pluck, glide: slip, amp: 0.13, cutoff: 144 + sectionProgress * 233) })\n"
+      "section": 15,
+      "code": "// a bar to a line at first, and a fill in bars 5 and 8. Bar 12 is taped whole, and bar 13 is that tape at half speed.\n// The lines are read downwards, one after another\nhead 0 0 v\nrest(8)\none()\ntwo()\none()\n// bar 5\nchop([5, _, 3, 0, 1, _, 2, 5])\nroll(1, 3, 1)\nroll(3, 5, 1)\nroll(1, 8, 2)\none()\ntwo()\n// bar 8: 2, 2, 3, 5, 8 and 13\nroll(5, 2, 1)\nroll(1, 2, 1)\nroll(1, 3, 1)\nroll(1, 5, 1)\nroll(1, 8, 1)\nclimb(1, 13, 3)\none()\ntwo()\none()\n// bar 12\nrecord(\\tape, beats: 8)\nthree()\n// bar 13\nreplay(\\tape, step: 8, speed: 1/2)\n"
     },
     {
-      "track": 5,
+      "track": 6,
       "section": 18,
       "code": "fx(\\drive, gain: 3, tone: 5000, mix: 0.5) | set(amp: 0.5, sweep: 2584) | bubble()\n"
     },
     {
       "track": 1,
       "section": 18,
-      "code": "// 13 hits that close in while the tempo winds up, then every second beat\nif(number == 1, { note(hits: 13, step: 8, rush: 3, accent: curve([1/5, 1])) }, { note(step: 2) })\n"
+      "code": "// 13 hits that close in while the tempo winds up\nif(number == 1, { note(hits: 13, step: 8, rush: 3, accent: curve([1/5, 1])) }, { if(fill > 0, { rest(8) }, { if(odd > 0, { play(thump.with([13/2, 1])) }, { play(thump) }) }) })\n"
     },
     {
       "track": 2,
       "section": 18,
-      "code": "if(number == 1, { rest(8) }, { note(step: 1/2, accent: word, rel: ring) })\n"
+      "code": "if(number == 1, { rest(8) }, { if(fill > 0, { rest(1/2) }, { note(step: 1/2, accent: word, rel: ring) }) })\n"
     },
     {
       "track": 3,
       "section": 18,
-      "code": "if(number == 1, { rest(8) }, { play(back) })\n"
-    },
-    {
-      "track": 7,
-      "section": 18,
-      "code": "set(amp: 0.5, cutoff: 610) | play(pulse.shift(root - 1))\n"
+      "code": "if(number == 1, { rest(8) }, { if(fill > 0, { rest(8) }, { play(back) }) })\n"
     },
     {
       "track": 8,
       "section": 18,
-      "code": "// stabs, 3 3 2 sixteenths\nset(amp: 0.13, cutoff: 2584, attack: 0.005, release: 0.13) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 1, hold: 1/2)\n"
+      "code": "set(amp: 0.5, cutoff: 610) | if(number == 1, { rest(8) }, { play(pulse.shift(root - 1)) })\n"
     },
     {
       "track": 9,
       "section": 18,
-      "code": "set(amp: 0.3) | play(fall)\n"
+      "code": "// stabs, 3 3 2 sixteenths\nset(amp: 0.13, cutoff: 2584, attack: 0.005, release: 0.13) | if(number == 1, { rest(3/2) }, { note(chords, step: 3/2, hold: 1/2) }) | if(number == 1, { rest(3/2) }, { note(chords, step: 3/2, hold: 1/2) }) | if(number == 1, { rest(1) }, { note(chords, step: 1, hold: 1/2) })\n"
     },
     {
       "track": 10,
       "section": 18,
+      "code": "// the tune from its second bar, and a third above it\nrest(8) | play(fall.last(34 + 2).with(fall.last(34 + 2).shift(2)))\n"
+    },
+    {
+      "track": 11,
+      "section": 18,
       "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five.then(eight))\n"
     },
     {
-      "track": 6,
+      "track": 7,
       "section": 18,
       "code": "if(number < 5, { rest(8) }, { play(cry) })\n"
     },
     {
       "track": 5,
-      "section": 19,
-      "code": "fx(\\drive, gain: 5, tone: 5000, mix: 0.5) | set(amp: 0.5, sweep: 2584) | bubble()\n"
-    },
-    {
-      "track": 1,
-      "section": 19,
-      "code": "note(step: 2)\n"
-    },
-    {
-      "track": 2,
-      "section": 19,
-      "code": "note(step: 1/2, accent: word, rel: ring)\n"
-    },
-    {
-      "track": 3,
-      "section": 19,
-      "code": "play(back)\n"
-    },
-    {
-      "track": 4,
-      "section": 19,
-      "code": "// a roll through the last bar\nif(number < 8, { rest(8) }, { note(hits: 21, step: 8, rush: 2, accent: curve([1/8, 1])) })\n"
-    },
-    {
-      "track": 7,
-      "section": 19,
-      "code": "set(amp: 0.5, cutoff: 610) | play(pulse.shift(root - 1))\n"
-    },
-    {
-      "track": 8,
-      "section": 19,
-      "code": "set(amp: 0.13, cutoff: 2584, attack: 0.005, release: 0.13) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 1, hold: 1/2)\n"
-    },
-    {
-      "track": 9,
-      "section": 19,
-      "code": "set(amp: 0.3) | play(rise)\n"
+      "section": 18,
+      "code": "// rolls in threes and fives, strokes at other pitches, and a fill in bars 5, 8 and 13.\n// The lines are read downwards, one after another\nhead 0 0 v\nrest(5)\nroll(1, 3, 1)\nroll(1, 5, 1)\nroll(1, 8, 1)\nthree()\none()\nwild()\n// bar 5\ntrip([5, 0, 3, 1, 2, 5])\nquin([1, 2, 1, 1, 0, 1, 2, 1, 1, 0])\nchop([5, _, 3, 0])\nroll(1, 5, 1)\nclimb(1, 8, 1)\nthree()\nwild()\n// bar 8\nroll(5, 2, 1)\nroll(1, 3, 1)\nroll(3, 5, 1)\nroll(1, 8, 1)\nquin([5, 1, 1, 5, 1, 1, 5, 1, 1, 5])\nclimb(1, 13, 2)\nwild()\nthree()\nwild()\ntwo()\n// bar 13\nchop([1, 1, 5, 1, 1, 5, 1, 1])\nroll(1, 5, 1)\nroll(1, 8, 1)\nclimb(1, 13, 2)\n"
     },
     {
       "track": 6,
       "section": 19,
-      "code": "play(cry)\n"
+      "code": "fx(\\drive, gain: 5, tone: 5000, mix: 0.5) | set(amp: 0.5, sweep: 2584) | if(number < 8, { bubble() }, { rest(1/2) })\n"
+    },
+    {
+      "track": 1,
+      "section": 19,
+      "code": "if(fill > 0, { rest(8) }, { note(step: 2) })\n"
+    },
+    {
+      "track": 2,
+      "section": 19,
+      "code": "if(fill > 0, { rest(1/2) }, { note(step: 1/2, accent: word, rel: ring) })\n"
+    },
+    {
+      "track": 3,
+      "section": 19,
+      "code": "if(fill > 0, { rest(8) }, { play(back) })\n"
     },
     {
       "track": 8,
-      "section": 20,
-      "code": "fx(\\vocode, by: \\ooh, gain: 8, release: 0.05) | set(amp: 0.13, cutoff: 5000, sweep: 0, attack: 0.05, sustain: 1, release: 0.5) | note(chords, step: 8, hold: 8)\n"
+      "section": 19,
+      "code": "set(amp: 0.5, cutoff: 610) | if(number < 8, { play(pulse.shift(root - 1)) }, { rest(8) })\n"
     },
     {
-      "track": 12,
-      "section": 20,
-      "code": "note(1, step: 5, hold: 5, vowel: 3) | note(1, step: 3, hold: 2, vowel: over([2, 0]))\n"
+      "track": 9,
+      "section": 19,
+      "code": "set(amp: 0.13, cutoff: 2584, attack: 0.005, release: 0.13) | if(number < 8, { note(chords, step: 3/2, hold: 1/2) }, { rest(3/2) }) | if(number < 8, { note(chords, step: 3/2, hold: 1/2) }, { rest(3/2) }) | if(number < 8, { note(chords, step: 1, hold: 1/2) }, { rest(1) })\n"
+    },
+    {
+      "track": 10,
+      "section": 19,
+      "code": "play(rise.with(rise.shift(2))) | rest(8)\n"
+    },
+    {
+      "track": 7,
+      "section": 19,
+      "code": "if(number < 8, { play(cry) }, { rest(8) })\n"
+    },
+    {
+      "track": 5,
+      "section": 19,
+      "code": "// bar 6 is taped whole. In bar 8 nobody plays: the tape stutters, and then runs down like a machine switched off.\n// The lines are read downwards, one after another\nhead 0 0 v\nwild()\nthree()\nwild()\nthree()\n// bar 5\ntrip([5, 0, 3, 1, 2, 5])\ntrip([1, 2, 1, 1, 0, 1])\nquin([5, 1, 1, 5, 1, 1, 5, 1, 1, 5])\nclimb(1, 13, 2)\n// bar 6\nrecord(\\tape, beats: 8)\nwild()\n// bar 7\nroll(5, 2, 1)\nroll(1, 3, 1)\nroll(1, 5, 1)\nroll(1, 8, 1)\nclimb(1, 13, 1)\nclimb(3, 13, 1)\nclimb(1, 21, 2)\n// bar 8\nreplay(\\tape, slices: 8, order: [0, 0, 1, 0, 0, 1, 2, 2], step: 1/2)\nreplay(\\tape, slice: 3, slices: 8, hits: 8, step: 2, pitch: curve([0, -5]))\nreplay(\\tape, slice: 5, slices: 8, hits: 5, step: 2, pitch: curve([-5, -21]))\n"
     },
     {
       "track": 9,
       "section": 20,
-      "code": "fx(\\vocode, by: \\say, gain: 8, release: 0.03) | set(amp: 0.21, att: 0.03, rel: 0.3, cutoff: 5000) | play(fall)\n"
+      "code": "fx(\\vocode, by: \\voice, gain: 8, release: 0.05, breath: 0.5) | fx(\\carve, by: \\kick, depth: 13, release: 0.21) | set(amp: 0.13, cutoff: 5000, sweep: 0, attack: 0.05, sustain: 1, release: 0.5) | note(chords, step: 8, hold: 8)\n"
     },
     {
       "track": 13,
       "section": 20,
-      "code": "set(vowel: [0, 2, 1, 3, 2]) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2) | note(1, step: 2, hold: 3/2) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2)\n"
+      "code": "if(odd > 0, { play(three) }, { play(five) })\n"
     },
     {
-      "track": 11,
+      "track": 10,
       "section": 20,
-      "code": "note(chords, step: 5, hold: 5) | note(chords, step: 3, hold: 2, accent: 5/8)\n"
+      "code": "fx(\\vocode, by: \\voice, gain: 8, release: 0.03, breath: 0.5) | set(amp: 0.21, att: 0.03, rel: 0.3, cutoff: 5000) | play(fall)\n"
     },
     {
-      "track": 7,
+      "track": 12,
       "section": 20,
-      "code": "set(amp: 0.5, cutoff: 377) | if(number < 2, { rest(8) }, { play(lean.shift(root - 1)) })\n"
+      "code": "fx(\\carve, by: \\kick, depth: 13, release: 0.21) | if(number < 13, { play(comp) }, { rest(8) })\n"
+    },
+    {
+      "track": 8,
+      "section": 20,
+      "code": "set(amp: 0.5, cutoff: 610, release: 0.08) | if(number < 2, { rest(8) }, { if(number < 13, { play(funk.shift(root - 1)) }, { rest(8) }) })\n"
     },
     {
       "track": 1,
       "section": 20,
-      "code": "set(amp: 0.34) | if(number < 3, { rest(8) }, { play(slow) })\n"
+      "code": "set(amp: 0.34) | if(number < 3, { rest(8) }, { if(number < 13, { play(slow) }, { rest(8) }) })\n"
     },
     {
       "track": 4,
       "section": 20,
-      "code": "// a little behind the beat\nif(number < 3, { rest(8) }, { play(back, late: 1/34) })\n"
+      "code": "// a little behind the beat, and a roll in the last bar\nif(number < 3, { rest(8) }, { if(number < 13, { play(back, late: 1/34) }, { note(hits: 8, step: 8, rush: 2, accent: curve([1/3, 1])) }) })\n"
     },
     {
       "track": 2,
       "section": 20,
-      "code": "swing(55) | if(number < 3, { rest(1/2) }, { note(step: 1/2, amp: 0.21, accent: seq(t / 2, 1, 3/8, 5/8, 3/8), rel: 0.05) })\n"
-    },
-    {
-      "track": 8,
-      "section": 21,
-      "code": "fx(\\vocode, by: \\ooh, gain: 8, release: 0.05) | set(amp: 0.13, cutoff: 5000, sweep: 0, attack: 0.05, sustain: 1, release: 0.5) | note(chords, step: 8, hold: 8)\n"
-    },
-    {
-      "track": 12,
-      "section": 21,
-      "code": "note(1, step: 5, hold: 5, vowel: 3) | note(1, step: 3, hold: 2, vowel: over([2, 0]))\n"
+      "code": "swing(55) | if(number < 3, { rest(1/2) }, { if(number < 13, { note(step: 1/2, amp: 0.21, accent: seq(t / 2, 1, 3/8, 5/8, 3/8), rel: 0.05) }, { rest(1/2) }) })\n"
     },
     {
       "track": 9,
       "section": 21,
-      "code": "fx(\\vocode, by: \\say, gain: 8, release: 0.03) | set(amp: 0.21, att: 0.03, rel: 0.3, cutoff: 5000) | play(fall.then(home))\n"
+      "code": "fx(\\vocode, by: \\voice, gain: 8, release: 0.05, breath: 0.5) | fx(\\carve, by: \\kick, depth: 13, release: 0.21) | set(amp: 0.13, cutoff: 5000, sweep: 0, attack: 0.05, sustain: 1, release: 0.5) | note(chords, step: 8, hold: 8)\n"
     },
     {
       "track": 13,
       "section": 21,
-      "code": "set(vowel: [0, 2, 1, 3, 2]) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2) | note(1, step: 2, hold: 3/2) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2)\n"
-    },
-    {
-      "track": 11,
-      "section": 21,
-      "code": "note(chords, step: 5, hold: 5) | note(chords, step: 3, hold: 2, accent: 5/8)\n"
+      "code": "if(live > 0, { if(odd > 0, { play(three) }, { play(five) }) }, { rest(8) })\n"
     },
     {
       "track": 10,
       "section": 21,
-      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five.then(eight))\n"
+      "code": "fx(\\vocode, by: \\voice, gain: 8, release: 0.03, breath: 0.5) | set(amp: 0.21, att: 0.03, rel: 0.3, cutoff: 5000) | play(fall) | rest(55 + 8 + 1)\n"
     },
     {
-      "track": 7,
+      "track": 12,
       "section": 21,
-      "code": "set(amp: 0.5, cutoff: 377) | play(lean.shift(root - 1))\n"
+      "code": "fx(\\carve, by: \\kick, depth: 13, release: 0.21) | if(live > 0, { play(comp) }, { rest(8) })\n"
+    },
+    {
+      "track": 11,
+      "section": 21,
+      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | rest(3) | if(live > 0, { note(seq(bar, 13, 8, 5, 3, 2, 1, 1, 0, -1, -1, -2, -3, -5), step: 5) }, { rest(5) })\n"
+    },
+    {
+      "track": 6,
+      "section": 21,
+      "code": "// the bubbles again, soft and nearly shut\nset(amp: 0.13, sweep: 610, decay: 0.21) | if(live > 0, { note(line + root - 1, step: 1/2, t_hit: pluck, glide: slip, cutoff: wow(233, 13, 610)) }, { rest(1/2) })\n"
+    },
+    {
+      "track": 8,
+      "section": 21,
+      "code": "set(amp: 0.5, cutoff: 610, release: 0.08) | if(live > 0, { play(funk.shift(root - 1)) }, { rest(8) })\n"
     },
     {
       "track": 1,
       "section": 21,
-      "code": "// the drums stop three bars before the end\nset(amp: 0.34) | if(21 - bar > 3, { play(slow) }, { rest(8) })\n"
+      "code": "// the drums play to the end\nset(amp: 0.34) | play(slow)\n"
     },
     {
       "track": 4,
       "section": 21,
-      "code": "if(21 - bar > 3, { play(back, late: 1/34) }, { rest(8) })\n"
+      "code": "play(back, late: 1/34)\n"
     },
     {
       "track": 3,
       "section": 21,
-      "code": "set(amp: 0.3) | if(21 - bar > 3, { play(back) }, { rest(8) })\n"
+      "code": "set(amp: 0.3) | play(back)\n"
     },
     {
       "track": 2,
       "section": 21,
-      "code": "swing(55) | if(21 - bar > 3, { note(step: 1/2, amp: 0.21, accent: seq(t / 2, 1, 3/8, 5/8, 3/8), rel: 0.05) }, { rest(1/2) })\n"
+      "code": "swing(55) | note(step: 1/2, amp: 0.21, accent: seq(t / 2, 1, 3/8, 5/8, 3/8), rel: 0.05)\n"
+    },
+    {
+      "track": 9,
+      "section": 16,
+      "code": "// blurred, each chord swelling into the next\nfx(\\smear, time: 2, mix: 0.5) | set(amp: 0.34, attack: 3, release: 5, cutoff: 610) | note(sad, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 9,
+      "section": 17,
+      "code": "// blurred, each chord swelling into the next\nfx(\\smear, time: 2, mix: 0.5) | set(amp: 0.34, attack: 3, release: 5, cutoff: 610) | note(sad, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 8,
+      "section": 16,
+      "code": "set(amp: 0.34, cutoff: 233, release: 0.5) | note(deep, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 8,
+      "section": 17,
+      "code": "set(amp: 0.34, cutoff: 233, release: 0.5) | note(deep, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 12,
+      "section": 16,
+      "code": "// every note a little out of tune, differently each time\nset(amp: 2, rel: 3) | play(tune, bend: drift(8) / 8)\n"
+    },
+    {
+      "track": 12,
+      "section": 17,
+      "code": "// two playheads: the tune along the top row, and each chord spelled out, a note a beat, along the bottom one\nhead 0 0\nhead 0 1\nset(rel: 3) | play(tune, amp: 2, bend: drift(8) / 8)\nplay(arp(sad, \\up, step: 1), amp: 0.5) | rest(3)\n"
+    },
+    {
+      "track": 10,
+      "section": 16,
+      "code": "// strings, from the third bar, on one inner note of each chord\nset(amp: 0.21, att: 1.3, rel: 3, cutoff: 1597) | play(steps([_, 5, 5, 4], step: [16, 8, 8, 8]), glide: 1/2)\n"
+    },
+    {
+      "track": 10,
+      "section": 17,
+      "code": "set(amp: 0.21, att: 1.3, rel: 3, cutoff: 1597) | play(steps([9, 10, 11, 12, 11, 10, 7, 6, 5], step: [8, 8, 8, 4, 4, 8, 8, 8, 8]), glide: 1/2)\n"
+    },
+    {
+      "track": 11,
+      "section": 16,
+      "code": "// two answers, high up\nfx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | set(amp: 0.5) | play(steps([_, 5, _, 1, 0, 4], step: [14, 2, 18, 2, 2, 2]))\n"
+    },
+    {
+      "track": 11,
+      "section": 17,
+      "code": "// rain: notes of whatever chord the pad is holding, thickest two thirds of the way through\nfx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | cloud(density: [1/3, 1, 2, 1/3], around: 8, spread: 5, beats: 64, from: from(\\pad), amp: uniform(0.05, 0.21), pan: gauss(0, 0.5), hold: 2)\n"
+    },
+    {
+      "track": 5,
+      "section": 16,
+      "code": "// the tape of Shoots once more, slower still, as the tempo falls\nreplay(\\tape, step: 8, speed: 1/3, amp: 0.5) | rest(32)\n"
+    },
+    {
+      "track": 5,
+      "section": 17,
+      "code": "// the tape of Shoots backwards, so that it ends on the first beat of Bloom\nrest(55 + 3 + 1) | replay(\\tape, step: 5, speed: -1/2, amp: 0.5)\n"
+    },
+    {
+      "track": 6,
+      "section": 17,
+      "code": "// the last bar only, climbing over the chord that does not resolve\nset(amp: 0.21, sweep: 610) | if(number < 8, { rest(1/2) }, { note(line + deep - 1, step: 1/2, t_hit: pluck, glide: slip, cutoff: 144 + (t - 224) * 13) })\n"
+    },
+    {
+      "track": 5,
+      "section": 20,
+      "code": "// bar 12 is taped. In bar 13 only the choir and the snare go on, and the tape of bar 12 stutters under them:\n// its first beats out of order, and then its first beat 2, 3, 5 and 8 times.\n// The lines are read downwards, one after another\nhead 0 0 v\nrest(55 + 34 - 1)\nrecord(\\tape, beats: 8)\nrest(8)\n// bar 13\nreplay(\\tape, slices: 8, order: [0, 0, 1, 0, 0, 1, 2, 2], step: 1/2)\nstab(\\tape, 0, 2, 1)\nstab(\\tape, 0, 3, 1)\nstab(\\tape, 0, 5, 1)\nstab(\\tape, 2, 8, 1)\n"
+    },
+    {
+      "track": 5,
+      "section": 21,
+      "code": "// the tapes, and what is made of them.\n// The lines are read downwards, one after another\nhead 0 0 v\nrest(13 + 3)\nrecord(\\ti, beats: 8)\nrest(8)\nrecord(\\do, beats: 8)\nrest(8)\nrecord(\\mi, beats: 8)\nrest(8)\nrecord(\\la, beats: 8)\nrest(8)\nrecord(\\fa, beats: 8)\nrest(8)\nrecord(\\so, beats: 8)\nrest(8)\n// bars 9 and 10: the band, and an echo of itself at the end of each\nrest(5)\nstab(\\fa, 0, 3, 1)\nstab(\\fa, 0, 5, 2)\nrest(5)\nstab(\\fa, 0, 2, 1)\nstab(\\fa, 0, 3, 1)\nstab(\\fa, 0, 5, 1)\n// bar 11: the tape over the drums\nstab(\\mi, 0, 2, 1)\nstab(\\mi, 0, 3, 1)\nstab(\\mi, 3, 2, 1)\nstab(\\mi, 2, 1, 1/2)\nrest(1/2)\nstab(\\mi, 0, 5, 1)\nstab(\\mi, 5, 2, 1)\nstab(\\mi, 0, 3, 1)\nstab(\\mi, 2, 2, 1)\n// bar 12: the band, for the last time\nrest(8)\n// bar 13\nstab(\\ti, 0, 3, 3/2)\nstab(\\ti, 3, 1, 1/2)\nstab(\\ti, 0, 3, 3/2)\nstab(\\ti, 5, 1, 1/2)\nstab(\\ti, 2, 2, 1)\nstab(\\ti, 0, 8, 2)\nstab(\\ti, 3, 2, 1)\n// bar 14, and home: so\nstab(\\so, 0, 2, 1)\nstab(\\so, 3, 2, 1)\nstab(\\so, 0, 3, 1)\nstab(\\so, 2, 2, 1)\nstab(\\so, 0, 2, 1)\nstab(\\so, 5, 3, 1)\nstab(\\so, 0, 5, 1)\nstab(\\so, 2, 2, 1)\n// fa\nstab(\\fa, 0, 5, 1)\nstab(\\fa, 3, 3, 1)\nstab(\\fa, 0, 3, 1)\nstab(\\fa, 2, 2, 1)\nstab(\\fa, 0, 2, 1)\nstab(\\fa, 5, 2, 1)\nstab(\\fa, 0, 3, 1)\nstab(\\fa, 2, 5, 1)\n// la\nstab(\\la, 0, 8, 1)\nstab(\\la, 3, 2, 1)\nstab(\\la, 0, 8, 1)\nstab(\\la, 2, 2, 1)\nstab(\\la, 0, 3, 1)\nstab(\\la, 5, 2, 1)\nstab(\\la, 0, 13, 2)\n// mi\nstab(\\mi, 0, 2, 1)\nstab(\\mi, 3, 3, 1)\nstab(\\mi, 2, 3, 1)\nstab(\\mi, 0, 2, 1)\nstab(\\mi, 0, 5, 1)\nstab(\\mi, 5, 2, 1)\nstab(\\mi, 0, 3, 1)\nstab(\\mi, 2, 2, 1)\n// do: 1, 2, 3 and 5 to the half beat\nstab(\\do, 0, 1, 1/2)\nstab(\\do, 0, 2, 1/2)\nstab(\\do, 3, 2, 1)\nstab(\\do, 0, 3, 1/2)\nstab(\\do, 0, 5, 1/2)\nstab(\\do, 2, 2, 1)\nstab(\\do, 0, 2, 1)\nstab(\\do, 5, 3, 1)\nstab(\\do, 0, 5, 1)\nstab(\\do, 2, 2, 1)\n// ti: 8, 13 and 21, fast enough to be a note\nstab(\\ti, 0, 8, 1/2)\nstab(\\ti, 3, 1, 1/2)\nstab(\\ti, 0, 13, 1/2)\nstab(\\ti, 5, 1, 1/2)\nstab(\\ti, 2, 2, 1)\nstab(\\ti, 0, 21, 1)\nstab(\\ti, 3, 2, 1)\nstab(\\ti, 0, 5, 1)\nstab(\\ti, 2, 3, 1)\nstab(\\ti, 0, 8, 1)\n// la: 2, 3, 5 and 8 on the kicks\nstab(\\la, 0, 2, 1)\nstab(\\la, 3, 2, 1)\nstab(\\la, 0, 3, 1)\nstab(\\la, 2, 2, 1)\nstab(\\la, 0, 5, 1)\nstab(\\la, 5, 2, 1)\nstab(\\la, 0, 8, 1)\nstab(\\la, 2, 3, 1)\n// la: and the first two beats of the tape, left to ring\nstab(\\la, 0, 2, 1)\nstab(\\la, 3, 2, 1)\nstab(\\la, 0, 3, 1)\nstab(\\la, 2, 2, 1)\nstab(\\la, 0, 13, 1)\nstab(\\la, 0, 21, 1)\nreplay(\\la, start: 0, end: 2/8, step: 2, amp: 1.3)\n"
     }
   ],
   "next_id": 22,

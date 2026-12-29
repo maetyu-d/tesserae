@@ -200,8 +200,8 @@
    {
     "file": "26-sunflower",
     "title": "Sunflower",
-    "about": "A full piece in which every number is from the Fibonacci series: acid, a slow tune over held chords, the acid again and larger, and a long ending sung through a vocoder.",
-    "new": "seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1"
+    "about": "A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself.",
+    "new": "seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell"
    }
   ]
  }

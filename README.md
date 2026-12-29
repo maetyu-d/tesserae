@@ -100,7 +100,7 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
-| 26 | `26-sunflower` | A full piece in which every number is from the Fibonacci series: acid, a slow tune over held chords, the acid again and larger, and a long ending sung through a vocoder. | seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1 |
+| 26 | `26-sunflower` | A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself. | seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell |
 
 ## Dividing the grid
 
@@ -605,6 +605,8 @@ The song can record its own sound while it plays and play that back, whole or in
 
 **In another order.** `replay(\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)` plays the recording's eight slices in that order, one to a step; `_` in the order is a rest.
 
+`examples/26-sunflower.tesserae` builds all its breaks this way. It tapes 13 sixteenths of its own drums once, and from then on a track of cuts replays the slices in other orders, in threes and fives, in rolls that close in, and at other pitches, and at the end of each acid section it plays a whole taped bar back slowed down. Its ending does the same to the whole band: six bars are taped, each named after its chord, and over the drums the last eight bars are single beats of those tapes, struck 2, 3, 5, 8, 13 and 21 times, one after another.
+
 **What to know.**
 - A recording holds what sounded, replays included, so a replay recorded again and again piles up on itself.
 - A replay before its recording is complete is silent. While playing, that happens if you start after the recording cell; exporting never misses one for that reason, and says if a replay found nothing.
@@ -660,7 +662,7 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 
 `examples/25-in-between.tesserae` has a section for each of these five.
 
-`examples/26-sunflower.tesserae` is a whole piece that ends this way: for its last 34 bars the pad and the tune are each sung through a voice that is not heard. Every number in its code is from the Fibonacci series, from the tempos and the lengths of the sections to the notes of the tune.
+`examples/26-sunflower.tesserae` is a whole piece whose ending is made this way: the pad and the tune both sing the syllables of one voice that is not heard, and duck under the kick with `\carve`. Every number in its code is from the Fibonacci series, from the tempos and the lengths of the sections to the notes of the tune, except in its two slow sections, whose chords and melody are written freely.
 
 Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
 
