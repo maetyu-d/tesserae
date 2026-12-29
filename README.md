@@ -20,7 +20,7 @@ python3 -m tesserae examples/01-start.tesserae
 python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
 
-## A course in twenty-two examples
+## A course in twenty-three examples
 
 The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
@@ -82,6 +82,12 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
 | 22 | `22-trails` | A song made to be watched on the stage: each section shows something else the light cycles do. | View > Stage, with Light Cycles Only and Trails That Stay; notes held long to be seen as well as heard |
+
+**A full piece**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 23 | `23-vinegar-engine` | A full piece: an acid track whose drums are cut from its own recording, adapted from boustro. | a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room |
 
 ## Dividing the grid
 
@@ -593,6 +599,8 @@ The song can record its own sound while it plays and play that back, whole or in
 - Replays of a recording are drawn in a cell as hits, and those of the project's own sounds as their waveforms, and Bake leaves cells that record or replay alone.
 
 `examples/10-resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
+
+`examples/23-vinegar-engine.tesserae` is a whole track made this way. Two bars of drums are recorded at the start as `\plate`, and every break after that is cut from them: 32 slices reordered, reversed, rolled and slowed, with each kind of bar written once and named. It is boustro's *Vinegar Engine*, with the same notes, chops and sections, set for tesserae's own sounds and effects.
 
 ### Effects
 

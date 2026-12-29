@@ -374,7 +374,7 @@ class Course(unittest.TestCase):
         from tesserae import ui
         w = ui.Main(None, sound=False)
         try:
-            self.assertEqual(len(w.lessons), 22)
+            self.assertEqual(len(w.lessons), 23)
             menu = w.examples_menu
             texts = [a.text() for a in menu.actions() if not a.isSeparator()]
             self.assertEqual(texts[:3], ["Start here", "1   Start", "2   Patterns"])
@@ -386,9 +386,9 @@ class Course(unittest.TestCase):
             self.assertIsNone(w.path)                                                   # an example is not saved over
             w.next_lesson()
             self.assertTrue(w.editor.toPlainText().startswith("// 2 · Patterns: "))
-            w.lesson = 21
+            w.lesson = 22
             w.next_lesson()
-            self.assertEqual(w.lesson, 21)                                              # the last has no next
+            self.assertEqual(w.lesson, 22)                                              # the last has no next
         finally:
             w.tick.stop()
             w.watch.stop()

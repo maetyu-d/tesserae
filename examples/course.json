@@ -165,5 +165,16 @@
     "new": "View > Stage, with Light Cycles Only and Trails That Stay; notes held long to be seen as well as heard"
    }
   ]
+ },
+ {
+  "part": "A full piece",
+  "lessons": [
+   {
+    "file": "23-vinegar-engine",
+    "title": "Vinegar Engine",
+    "about": "An acid track whose drums are cut from its own recording: two sliding 303s, a tune and a choir over breaks taken off tape. Adapted from boustro.",
+    "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
+   }
+  ]
  }
 ]
