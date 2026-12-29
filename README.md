@@ -83,23 +83,18 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 | --- | --- | --- | --- |
 | 22 | `22-trails` | A song made to be watched on the stage: each section shows something else the light cycles do. | View > Stage, with Light Cycles Only and Trails That Stay; notes held long to be seen as well as heard |
 
-**A full piece**
-
-| | Lesson | What it shows | New in it |
-| --- | --- | --- | --- |
-| 23 | `23-vinegar-engine` | A full piece: an acid track whose drums are cut from its own recording, adapted from boustro. | a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room |
-
 **One sound shaping another**
 
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
-| 24 | `24-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold: |
-| 25 | `25-in-between` | Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once. | fx( ) with \carve, \morph, \smear, \freeze and \imprint; sound: with one of the project's own sounds |
+| 23 | `23-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold: |
+| 24 | `24-in-between` | Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once. | fx( ) with \carve, \morph, \smear, \freeze and \imprint; sound: with one of the project's own sounds |
 
-**A piece from one series**
+**Full pieces**
 
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
+| 25 | `25-vinegar-engine` | A full piece: an acid track whose drums are cut from its own recording, adapted from boustro. | a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room |
 | 26 | `26-sunflower` | A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself. | seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell |
 
 ## Dividing the grid
@@ -615,7 +610,7 @@ The song can record its own sound while it plays and play that back, whole or in
 
 `examples/10-resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
 
-`examples/23-vinegar-engine.tesserae` is a whole track made this way. Two bars of drums are recorded at the start as `\plate`, and every break after that is cut from them: 32 slices reordered, reversed, rolled and slowed, with each kind of bar written once and named. It is boustro's *Vinegar Engine*, with the same notes, chops and sections, set for tesserae's own sounds and effects.
+`examples/25-vinegar-engine.tesserae` is a whole track made this way. Two bars of drums are recorded at the start as `\plate`, and every break after that is cut from them: 32 slices reordered, reversed, rolled and slowed, with each kind of bar written once and named. It is boustro's *Vinegar Engine*, with the same notes, chops and sections, set for tesserae's own sounds and effects.
 
 ### Effects
 
@@ -652,7 +647,7 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 
 **Turning one track into another.** `fx(\morph, by: \voice, amount: over([0, 1]))` goes from this track at 0 to the other at 1. On the way each part of the sound is at a level between the two, so it is heard as one sound changing and not as two crossing over. Mute the other track, or it is heard as well. Where one of them is silent the middle of a morph is nearly silent too, so it works best between two sounds that are both held.
 
-`examples/24-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, by each in turn, and by a voice that is moved and then held.
+`examples/23-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, by each in turn, and by a voice that is moved and then held.
 
 **Clouds and still moments.** These two work on a track by itself.
 - `fx(\smear, time: 2)` blurs everything into a cloud that takes about `time` seconds to clear. Notes keep their pitch and lose their edges. `mix:` below 1 leaves some of the notes in front of it.
@@ -660,7 +655,7 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 
 **Playing through a recording.** `fx(\imprint, sound: \piano)` plays the track through one of the project's own sounds as if that were the room it was in: a clap rings like the piano, or speaks with a word. `sound:` names a file brought in with File > Import Audio; what `record( )` makes as the song plays cannot be used. The first 6 seconds of it count. Short, sharp sounds take on the most from it, `mix:` is how much is heard, and `gain:` makes up the level. What is heard through it is 20 milliseconds late. With another `sound:` it changes over from that beat, and the one before rings out.
 
-`examples/25-in-between.tesserae` has a section for each of these five.
+`examples/24-in-between.tesserae` has a section for each of these five.
 
 `examples/26-sunflower.tesserae` is a whole piece whose ending is made this way: the pad and the tune both sing the syllables of one voice that is not heard, and duck under the kick with `\carve`. Every number in its code is from the Fibonacci series, from the tempos and the lengths of the sections to the notes of the tune, except in its two slow sections, whose chords and melody are written freely.
 

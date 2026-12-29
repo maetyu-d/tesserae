@@ -167,27 +167,16 @@
   ]
  },
  {
-  "part": "A full piece",
-  "lessons": [
-   {
-    "file": "23-vinegar-engine",
-    "title": "Vinegar Engine",
-    "about": "An acid track whose drums are cut from its own recording: two sliding 303s, a tune and a choir over breaks taken off tape. Adapted from boustro.",
-    "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
-   }
-  ]
- },
- {
   "part": "One sound shaping another",
   "lessons": [
    {
-    "file": "24-speaking-chords",
+    "file": "23-speaking-chords",
     "title": "Speaking Chords",
     "about": "Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves.",
     "new": "fx(\\vocode, by: ) and fx(\\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold:"
    },
    {
-    "file": "25-in-between",
+    "file": "24-in-between",
     "title": "In Between",
     "about": "Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once.",
     "new": "fx( ) with \\carve, \\morph, \\smear, \\freeze and \\imprint; sound: with one of the project's own sounds"
@@ -195,8 +184,14 @@
   ]
  },
  {
-  "part": "A piece from one series",
+  "part": "Full pieces",
   "lessons": [
+   {
+    "file": "25-vinegar-engine",
+    "title": "Vinegar Engine",
+    "about": "An acid track whose drums are cut from its own recording: two sliding 303s, a tune and a choir over breaks taken off tape. Adapted from boustro.",
+    "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
+   },
    {
     "file": "26-sunflower",
     "title": "Sunflower",

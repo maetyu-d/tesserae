@@ -347,7 +347,7 @@ class Shaping(unittest.TestCase):
 
     def setUp(self):
         from tesserae import ui
-        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "24-speaking-chords.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "23-speaking-chords.tesserae"), sound=False)
 
     def tearDown(self):
         w = self.w
