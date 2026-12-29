@@ -2268,7 +2268,18 @@ class Machine:
         values = []
         if own is not None and "by" in own and "by" not in extra:
             raise Problem(f"{name} needs the track that shapes the sound, as in fx(\\{name}, by: \\drums)")
+        if own is not None and own.get("sound") == -1 and "sound" not in extra:
+            raise Problem(f"{name} needs one of the project's own sounds, as in fx(\\{name}, sound: \\piano); drop a sound file on the window to add one")
         for k, v in extra.items():
+            if k == "sound" and own is not None and own.get("sound") == -1:
+                if not isinstance(v, Symbol):
+                    raise Problem(f"sound: is the name of one of the project's own sounds, as in fx(\\{name}, sound: \\piano)")
+                if v not in self.ctx.sounds:
+                    raise Problem(f"sound: the project has no sound file called {v} "
+                                  + (f"(it has: {', '.join(sorted(self.ctx.sounds))})" if self.ctx.sounds else "(it has none: drop one on the window)")
+                                  + "; one made by record( ) cannot be used here")
+                values.append((k, str(v)))
+                continue
             if k == "by" and (own is None or k in own):
                 values.append((k, self.shaper(v, name)))
                 continue

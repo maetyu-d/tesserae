@@ -2,5 +2,6 @@ __pycache__/
 *.pyc
 .DS_Store
 *.wav
+!examples/*.audio/*.wav
 build/
 dist/

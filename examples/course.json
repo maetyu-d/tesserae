@@ -185,6 +185,12 @@
     "title": "Speaking Chords",
     "about": "Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves.",
     "new": "fx(\\vocode, by: ) and fx(\\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold:"
+   },
+   {
+    "file": "25-in-between",
+    "title": "In Between",
+    "about": "Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once.",
+    "new": "fx( ) with \\carve, \\morph, \\smear, \\freeze and \\imprint; sound: with one of the project's own sounds"
    }
   ]
  }

@@ -2,7 +2,7 @@
   "tempo": 104,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 24 · Speaking Chords: one track gives another its shape. The chords never stop, and what you hear of them is\n//   the rhythm of a drum or the vowels of a voice.\n// New here: fx(\\vocode, by: ) and fx(\\transfer, by: ), where by: names the track that does the shaping; shift: and hold:\n// Try: unmute voice to hear what is shaping the chords in Vowels. Then change by: \\voice there to by: \\beat.\n// Next: that is the course. File > New starts an empty song of your own.\n\n// beat and voice are muted, and still work: a track is heard by the others before its fader.\nscale(\\minor, root: A2)\nfx(\\reverb, to: \\all, mix: 0.14, room: 0.75)\n",
+  "setup": "// 24 · Speaking Chords: one track gives another its shape. The chords never stop, and what you hear of them is\n//   the rhythm of a drum or the vowels of a voice.\n// New here: fx(\\vocode, by: ) and fx(\\transfer, by: ), where by: names the track that does the shaping; shift: and hold:\n// Try: unmute voice to hear what is shaping the chords in Vowels. Then change by: \\voice there to by: \\beat.\n// Next: 25 · In Between\n\n// beat and voice are muted, and still work: a track is heard by the others before its fader.\nscale(\\minor, root: A2)\nfx(\\reverb, to: \\all, mix: 0.14, room: 0.75)\n",
   "form": "// the chords as they are, then shaped by a drum, by a voice, by the voice more smoothly, by both in turn, and by\n// a voice that grows small and then stops on one vowel\nPlain | Drum | Vowels | Smooth | Both | Held | Plain(bars: 2) | @\n",
   "tracks": [
     {

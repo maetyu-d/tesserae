@@ -415,6 +415,92 @@ class Effects(unittest.TestCase):
         self.assertLess(heard(", breath: 1", "boustroTone"), heard("", "boustroTone") * 1.1 + 1)            # a tone has none
         self.assertLess(heard(", breath: 1", "hihatElectro", "rest(8)"), 1)                                 # nor does a silent track
 
+    def test_carve_makes_room_and_no_more(self):
+        plain, carved = self.samples(("", "")), self.samples(("fx(\\carve, by: \\two, depth: 30)", ""), change=lambda p, s: p.set_cell(
+            p.tracks[1], p.sections[0], "scale(\\midi) | set(amp: 0.4) | rest(2) | note(57, step: 6, hold: 1)"))
+        self.assertEqual(plain[:47000], carved[:47000])             # untouched, to the sample, until two sounds
+        self.assertLess(self.level(carved, 1.1, 1.4), self.level(plain, 1.1, 1.4) * 0.9)
+        self.assertAlmostEqual(self.level(carved, 3, 3.5) / self.level(plain, 3, 3.5), 1, delta=0.02)
+
+    def test_morph_goes_from_one_to_the_other(self):
+        both = lambda p, s: p.set_cell(p.tracks[1], p.sections[0], "scale(\\midi) | set(amp: 0.2) | note(93, step: 8, hold: 8)")
+        def turns(x):
+            """How often it crosses the middle: how high it is."""
+            x = x[24000:72000]
+            return sum(a < 0 <= b for a, b in zip(x, x[1:]))
+        start, half, end = (self.samples((f"fx(\\morph, by: \\two, amount: {a})", ""), change=both) for a in (0, 0.5, 1))
+        self.assertEqual(start[1000:], self.samples(("", ""), change=both)[1000:])
+        self.assertAlmostEqual(turns(end), 1760, delta=3)
+        self.assertTrue(turns(start) < turns(half) <= turns(end), (turns(start), turns(half), turns(end)))
+        levels = [self.level(x, 0.5, 1.5) for x in (start, half, end)]
+        self.assertGreater(levels[1], min(levels) * 0.5)
+
+    def test_smear_and_freeze(self):
+        note = lambda more, cell: self.samples((more, ""), change=lambda p, s: p.set_cell(p.tracks[0], p.sections[0], "scale(\\midi) | set(amp: 0.2) | " + cell))
+        once = "note(57, step: 8, hold: 1)"
+        self.assertLess(self.level(note("", once), 1.2, 1.4), 0.0001)
+        cloud = note("fx(\\smear, time: 2)", once)
+        self.assertGreater(self.level(cloud, 0.8, 1.0), 0.01)
+        self.assertGreater(self.level(cloud, 0.8, 1.0), self.level(cloud, 3.0, 3.4) * 10)       # and it clears
+        kept = note("", "note(57, step: 1/2, hold: 1) | fx(\\freeze) | rest(7/2) | fx(\\freeze, hold: 0) | rest(4)")
+        self.assertAlmostEqual(self.level(kept, 0.8, 1.2) / self.level(kept, 1.4, 1.8), 1, delta=0.25)
+        self.assertGreater(self.level(kept, 1.4, 1.8), 0.03)
+        self.assertLess(self.level(kept, 2.6, 3.0), 0.001)                                      # until it lets go
+        steady = "note(57, step: 8, hold: 8)"
+        self.assertLess(max(abs(a - b) for a, b in zip(note("fx(\\freeze, hold: 0)", steady), note("", steady))), 3)
+
+    def sound(self, name, samples):
+        """Give a project one of its own sounds, for `change`."""
+        import array
+        from tesserae import frozen
+        def change(p, score):
+            score.files = score.files or frozen.Store()
+            both = array.array("f", (v for x in samples for v in (x, x)))
+            p.sounds[name] = {"file": frozen.keep(both, score.files.work), "seconds": len(samples) / 48000}
+        return change
+
+    def test_played_through_a_recording(self):
+        click, later = self.sound("click", [1.0] + [0.0] * 999), self.sound("later", [0.0] * 24000 + [1.0] + [0.0] * 999)
+        def both(p, score):
+            click(p, score), later(p, score)
+        hit = "scale(\\midi) | set(amp: 0.2) | "
+        def play(code, **kw):
+            def change(p, score):
+                both(p, score)
+                p.set_cell(p.tracks[0], p.sections[0], hit + code)
+            return self.samples(("", ""), change=change, **kw)
+        dry = play("note(57, step: 4, hold: 1/4)")
+        through = play("fx(\\imprint, sound: \\click, mix: 1) | note(57, step: 4, hold: 1/4)")
+        self.assertLess(max(abs(a - b) for a, b in zip(dry, through[960:])), 3)                 # a click for a room leaves it as it was
+        changed = play("fx(\\imprint, sound: \\click, mix: 1) | note(57, step: 4, hold: 1/4) | fx(\\imprint, sound: \\later) | note(57, step: 4, hold: 1/4)")
+        self.assertGreater(self.level(changed, 0.03, 0.1), 0.05)
+        self.assertLess(self.level(changed, 2.1, 2.45), 0.001)      # the second is heard half a second on, and still not dry
+        self.assertGreater(self.level(changed, 2.53, 2.6), 0.05)
+        self.assertEqual(changed, play("fx(\\imprint, sound: \\click, mix: 1) | note(57, step: 4, hold: 1/4) | fx(\\imprint, sound: \\later) | note(57, step: 4, hold: 1/4)", only="one"))
+
+    def test_played_through_a_recording_live(self):
+        """The server reads and prepares on two threads: asked for all at once, it prepares silence and says nothing."""
+        import time
+        p, score, library = self.song(("bus(\\q)\nfx(\\imprint, sound: \\click, mix: 1)", ""))
+        self.sound("click", [1.0] + [0.0] * 999)(p, score)
+        p.set_bus_level("q", 0.0)               # nothing reaches the speakers
+        try:
+            server = audio.Server()
+        except audio.AudioError as e:
+            self.skipTest(str(e))
+        self.addCleanup(server.close)
+        player, most = audio.Player(p, score, library, server), 0.0
+        player.start(0.0)
+        end = time.time() + 4
+        while time.time() < end and most < 0.05:
+            player.pump()
+            server.ask_levels()
+            time.sleep(0.01)
+            server.drain()
+            most = max(most, server.peak(("track", p.tracks[0].id)) or 0.0)
+        player.stop()
+        self.assertGreater(most, 0.05)
+
     def test_shaping_does_not_depend_on_the_order_of_the_tracks(self):
         codes = (self.SHAPED[0], "fx(\\lowpass, cutoff: 200)")
         self.assertEqual(self.samples(codes), self.samples(codes, swap=True))

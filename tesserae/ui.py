@@ -34,7 +34,8 @@ LANE_H, BUS_H = 20, 44  # one effect's bar; the least height of a bus's row, or 
 FX_FAMILY = {"reverb": "space", "hall": "space", "width": "space", "delay": "time", "ping": "time",
              "lowpass": "filter", "highpass": "filter", "bandpass": "filter", "drive": "dirt", "crush": "dirt", "ring": "dirt",
              "chorus": "movement", "phaser": "movement", "tremolo": "movement", "pan": "movement",
-             "vocode": "filter", "transfer": "filter", "compress": "level", "shift": "pitch"}
+             "vocode": "filter", "transfer": "filter", "morph": "filter", "carve": "level", "smear": "space", "freeze": "time", "imprint": "space",
+              "compress": "level", "shift": "pitch"}
 FX_COLOURS = {"space": "#5aa9ff", "time": "#b98cff", "filter": "#3fd0b0", "dirt": "#ff7a59", "movement": "#f2c94c",
               "level": "#aab3c2", "pitch": "#ff7fc0", "": "#8a909c"}
 BUS_COLOURS = ["#d7dbe4", "#a8e6cf", "#ffd3a8", "#c3b8ff"]
@@ -196,7 +197,9 @@ your own sound files play in the same way: drop them on the window, or File &gt;
 <code>bus(\\drums)</code> in a track's code plays it into a bus · <code>fx(\\compress, to: \\drums)</code> on the bus ·
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
 <code>fx(\\vocode, by: \\talk)</code> shapes this track's sound by the track called talk; <code>\\transfer</code> does it more smoothly.
-Mute talk to hear only the result.
+Mute talk to hear only the result. <code>\\morph</code> goes part of the way to talk, by <code>amount:</code>, and <code>\\carve</code> makes room for it.
+<code>fx(\\smear, time: 2)</code> blurs a sound into a cloud · <code>fx(\\freeze)</code> holds the instant it is asked for ·
+<code>fx(\\imprint, sound: \\piano)</code> plays it through one of the project's own sounds.
 Effects are drawn as bars, named and coloured by kind: under a track's cells, on a row for each bus under its tracks,
 and on a row for the whole song. Each section is shown as it first plays. Click a bar to go to the code that asks for it.
 In the code, a ring in the margin marks each line that asks for an effect, and fills while that effect is running.
@@ -5788,7 +5791,7 @@ class Main(QMainWindow):
         self.announce(f"\\{name} is now \\{to}.", force=True)
 
     def sound_used(self, name):
-        return any(re.search(r"replay\(\s*(?:name:\s*)?\\" + re.escape(name) + r"\b", code) for code in self.all_code())
+        return any(re.search(r"(?:replay\(\s*(?:name:\s*)?|\bsound:\s*)\\" + re.escape(name) + r"\b", code) for code in self.all_code())
 
     def fill_sounds_menu(self):
         menu = self.sounds_menu

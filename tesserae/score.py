@@ -272,13 +272,19 @@ class Score:
                 for start, end, values in sorted(asked[key], key=lambda x: (x[0], x[1])):
                     if runs and start < runs[-1][-1][1] - 1e-9:
                         continue            # asked for twice over the same stretch, by several tracks: once is enough
-                    if runs and abs(start - runs[-1][-1][1]) < 1e-9:
+                    if runs and abs(start - runs[-1][-1][1]) < 1e-9 and values.get("sound") == runs[-1][-1][2].get("sound"):
                         runs[-1].append((start, end, values))
-                    else:
+                    else:                   # another recording to play through: the effect starts again, as it was set
+                        if runs and abs(start - runs[-1][-1][1]) < 1e-9:
+                            values = {**runs[-1][-1][2], **values}
                         runs.append([(start, end, values)])
                 uses += [(key[0], key[1], run) for run in runs]
             self.plan = (stamp, uses)
             return uses
+
+    def imprinted(self):
+        """The names of the project's sounds that effects play others through."""
+        return {values["sound"] for _, _, run in self.effect_uses() for _, _, values in run if isinstance(values.get("sound"), str)}
 
     def shaped_by(self):
         """{track id: the ids of the tracks its effects listen to with by:}, over the whole song. A bus's effects go
@@ -759,9 +765,11 @@ class Score:
             for start, end, values in sorted(found, key=lambda x: (x[0], x[1])):
                 if mine and start < mine[-1][-1][1] - 1e-9:
                     continue
-                if mine and abs(start - mine[-1][-1][1]) < 1e-9:
+                if mine and abs(start - mine[-1][-1][1]) < 1e-9 and values.get("sound") == mine[-1][-1][2].get("sound"):
                     mine[-1].append((start, end, values))
                 else:
+                    if mine and abs(start - mine[-1][-1][1]) < 1e-9:
+                        values = {**mine[-1][-1][2], **values}
                     mine.append([(start, end, values)])
             runs += [(name, run) for run in mine]
         return runs

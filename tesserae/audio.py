@@ -1,6 +1,8 @@
 """Sound: a private scsynth, spoken to in OSC, live or rendered to a file."""
 
+import array
 import atexit
+import math
 import shutil
 import socket
 import struct
@@ -40,6 +42,8 @@ NTP = 2208988800
 ROOT, SOURCES, STRIPS = 1000, 1001, 1002
 FIRST_BUS = 32
 WIRES = 256           # connections a SynthDef may have inside it at once: vocode needs more than scsynth's usual 64
+PRINTS = 6144         # recordings made ready for imprint( ) begin here, four buffers each
+IMPRINT, PART = 6.0, 2048       # seconds of a recording that are used, and the size of the parts it is worked in
 NOWHERE = 30          # a bus that nothing plays into
 LOOKAHEAD = 0.18      # seconds of notes sent ahead of the clock
 CLOSING = 0.15        # seconds a long sound fades over when the song ends
@@ -154,6 +158,7 @@ class Mix:
         self.shared = {}   # bus name -> (bus, effects group, strip node)
         self.chains = {}   # track id -> its effects group
         self.named = {}    # a track's name -> its id, for effects that listen to one with by:
+        self.prints = {}   # a project's sound -> the first of its buffers for imprint
         self.order = []    # where any does: every track's id, in the order their effects are to be worked out
         self.wets = {}     # track id -> the group after its effects, for its cells rendered with them, where any listens
         self.arranged = []      # the groups as last put in order
@@ -230,8 +235,9 @@ class Mix:
                 msgs.append(message("/n_set", strip, "out", self.share(name, msgs)[0] if name else 0))
         return msgs
 
-    def effect(self, scope, effect, values, tracks, level, seconds_a_beat):
-        """Start an effect where `scope` says: (its node, the messages). `tracks` is {id: track}."""
+    def effect(self, scope, effect, values, tracks, level, seconds_a_beat, before=None):
+        """Start an effect where `scope` says: (its node, the messages). `tracks` is {id: track}. It goes after those there
+        already, or `before` one: another of its kind that is ringing out, and must not pass that on to it."""
         msgs = []
         if scope[0] == "track":
             bus = self.ensure(tracks[scope[1]], level(tracks[scope[1]]), msgs)[0]
@@ -241,7 +247,7 @@ class Mix:
         else:
             bus, group = 0, ALLFX
         node = self.node()
-        msgs.append(message("/s_new", effect.name, node, 1, group, "in", bus, "out", bus,
+        msgs.append(message("/s_new", effect.name, node, *((1, group) if before is None else (2, before)), "in", bus, "out", bus,
                             *self.settings(effect, values, 0.0, seconds_a_beat)))
         return node, msgs
 
@@ -250,6 +256,9 @@ class Mix:
         from 0 to 1, for a control with a shape; beats: is a time: in beats."""
         args = []
         for k, v in values.items():
+            if k == "sound" and isinstance(v, str):
+                args += [k, self.prints.get(v, -1)]
+                continue
             if isinstance(v, str):          # by: the bus of the track named, or one with nothing on it if it has gone
                 args += [k, self.tracks.get(self.named.get(v), (NOWHERE,))[0]]
                 continue
@@ -261,6 +270,10 @@ class Mix:
                 k, v = "time", v * seconds_a_beat
             args += [k, float(v)]
         return args
+
+    def has_sound(self, values):
+        """Whether the recording an effect plays through, if it names one, is there and ready."""
+        return not isinstance(values.get("sound"), str) or values["sound"] in self.prints
 
     def changes(self, effect, node, run, m, spb):
         """What moves an effect through the stretches of a run, once it has begun with the first: [(seconds, messages)]."""
@@ -467,6 +480,51 @@ def uncueing(buffer):
     return [message("/b_close", buffer), message("/b_free", buffer)]
 
 
+def kernel(path, rate):
+    """A project's sound made ready to play others through: (a file of it, frames). Its first seconds only, fading at the
+    end if there was more, and at a level that leaves what goes through it about as loud. Made once and kept."""
+    from . import frozen
+    path = Path(path)
+    key = (str(path), path.stat().st_mtime_ns, int(rate))
+    if key not in kernels:
+        was, got = frozen.read(path, IMPRINT + 0.1)
+        frames, whole = min(len(got) // 2, int(IMPRINT * was)), len(got) // 2
+        got = got[:frames * 2]
+        if whole > frames:
+            fade = int(0.5 * was)
+            for i in range(fade):
+                got[2 * (frames - fade + i)] *= 1 - i / fade
+                got[2 * (frames - fade + i) + 1] *= 1 - i / fade
+        if int(rate) != int(was):               # it must run at the server's own rate
+            step, n = was / rate, int(frames * rate / was)
+            got = array.array("f", (got[2 * j + c] + (got[2 * min(j + 1, frames - 1) + c] - got[2 * j + c]) * (i * step - j)
+                                    for i in range(n) for j in (min(int(i * step), frames - 1),) for c in (0, 1)))
+            frames = n
+        power = max(sum(v * v for v in got[side::2]) for side in (0, 1))
+        by = power ** -0.5 if power > 0 else 0.0
+        if not kernels:
+            kernels[None] = tempfile.mkdtemp(prefix="tesserae-imprints-")
+            atexit.register(shutil.rmtree, kernels[None], True)
+        out = Path(kernels[None]) / f"{len(kernels)}.wav"
+        out.write_bytes(frozen.wav(array.array("f", (v * by for v in got)), int(rate)))
+        kernels[key] = (str(out), frames)
+    return kernels[key]
+
+
+kernels = {}
+
+
+def imprinting(buffer, path, rate):
+    """Messages that make a recording ready in two buffers, by way of the two after: (to read it, to prepare it, to clear up).
+    A server that is playing must have finished each before it is sent the next, or it prepares silence."""
+    made, frames = kernel(path, rate)
+    size = PART * math.ceil(frames / (PART // 2))
+    return ([message("/b_alloc", buffer + side, size, 1) for side in (0, 1)]
+            + [message("/b_allocReadChannel", buffer + 2 + side, made, 0, 0, side) for side in (0, 1)],
+            [message("/b_gen", buffer + side, "PreparePartConv", buffer + 2 + side, PART) for side in (0, 1)],
+            [message("/b_free", buffer + 2 + side) for side in (0, 1)])
+
+
 def osc_score(first, timed, total, preroll=PREROLL):
     """A score for scsynth's offline mode, as bytes: `first` at the start, then [(seconds, messages)] in order."""
     out = []
@@ -585,6 +643,10 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
     for i, (name, (found, seconds)) in enumerate(sorted(score.sounds().items())):
         mix.sounds[name] = (MOST_BUFFERS // 2 + i, seconds)
         timed.append((-0.05, [message("/b_allocRead", MOST_BUFFERS // 2 + i, str(found))]))
+    files, last = score.sounds(), {}
+    for i, name in enumerate(sorted(score.imprinted() & set(files))):
+        mix.prints[name] = PRINTS + 4 * i
+        timed.append((-0.05, sum(imprinting(mix.prints[name], files[name][0], rate), [])))
     for track in filter(mine, project.tracks):
         # All are made before anything plays. An effect makes the track it is on when it starts, which can be long after
         # the track's first notes, and those would have nowhere to go.
@@ -607,10 +669,15 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
         if effect.name not in loaded:
             loaded.add(effect.name)
             first += definition_messages([effect.path])
+        if not mix.has_sound(run[0][2]):
+            mix.missed.add(run[0][2]["sound"])
+            continue
         start, stop = max(run[0][0], b), run[-1][1]
         spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
         here = next(x for x in run if x[1] > start)         # the stretch of it that it begins in
-        node, msgs = mix.effect(scope, effect, here[2], tracks, level, spb(start))
+        old = last.get((scope, name))
+        node, msgs = mix.effect(scope, effect, here[2], tracks, level, spb(start), old[0] if old and abs(old[1] - start) < 1e-9 else None)
+        last[scope, name] = node, stop
         if start > here[0]:
             msgs.append(message("/n_set", node, *mix.settings(effect, here[2], (start - here[0]) / (here[1] - here[0]), spb(start))))
         timed.append((at(start), msgs))
@@ -734,6 +801,7 @@ class Server:
         atexit.register(self.close)
         self.loaded = {}       # SynthDef name -> the file it was loaded from
         self.held = {}         # a rendered cell's file -> [its buffer, whether it is read in]
+        self.prints = {}       # a file made ready for imprint -> [the first of its buffers, whether it is, what is still to be sent]
         self.streams = {}      # buffer -> what it is cued for: {"path", "frame", "ready", "until": the clock time it is done with}
         self.failures = []     # /fail replies, newest last
         self.levels = []       # the meters as last heard: a peak for each control bus from the first
@@ -784,6 +852,12 @@ class Server:
             for held in self.held.values():
                 if held[0] == args[1]:
                     held[1] = True
+        elif address == "/done" and args[:1] in (["/b_allocReadChannel"], ["/b_gen"]):
+            for held in self.prints.values():       # the right side is the last to be read, and to be prepared
+                if args[1] == held[0] + (3 if args[0] == "/b_allocReadChannel" else 1) and held[2]:
+                    for msg in held[2].pop(0):
+                        self.send(msg)
+                    held[1] = not held[2]
         elif address == "/done" and args[:1] == ["/b_read"] and args[1] in self.streams:
             self.streams[args[1]]["ready"] = True
 
@@ -802,7 +876,7 @@ class Server:
     def spare(self):
         """The number of a buffer nothing is using, or None."""
         used = {held[0] for held in self.held.values()} | set(self.streams)
-        return next((n for n in range(FIRST_TAKE, MOST_BUFFERS) if n not in used), None)
+        return next((n for n in range(FIRST_TAKE, PRINTS) if n not in used), None)
 
     def cue(self, path, frame=0):
         """Begin to make a long file ready to play from a frame on: its buffer, or None if there are none left."""
@@ -851,10 +925,32 @@ class Server:
         buffer, ready = self.held[path]
         return buffer if ready else None
 
+    def imprint(self, path):
+        """The first of the buffers a recording is ready in for imprint, or None while it is still being made ready."""
+        path = str(path)
+        if path not in self.prints:
+            used = {held[0] for held in self.prints.values()}
+            free = next((n for n in range(PRINTS, MOST_BUFFERS - 3, 4) if n not in used), None)
+            if free is None:
+                return None
+            try:
+                msgs, *then = imprinting(free, path, self.mix.rate)
+            except (OSError, ValueError):
+                return None
+            self.prints[path] = [free, False, then]
+            for msg in msgs:
+                self.send(msg)
+        buffer, ready, _ = self.prints[path]
+        return buffer if ready else None
+
     def let_go(self, wanted):
         """Forget the files that are not among those wanted. Only while nothing plays."""
         for path in [p for p in self.held if p not in wanted and self.held[p][1]]:
             self.send(message("/b_free", self.held.pop(path)[0]))
+        for path in [p for p in self.prints if p not in wanted and self.prints[p][1]]:
+            first = self.prints.pop(path)[0]
+            self.send(message("/b_free", first))
+            self.send(message("/b_free", first + 1))
         for cue in self.streams.values():
             if cue["path"] not in wanted:
                 cue["until"] = 0
@@ -923,6 +1019,11 @@ class Server:
         self.sock.close()
 
 
+def recording(settings):
+    """The buffer among an effect's settings, as sent, that holds the recording it plays through, if it has one."""
+    return settings[settings.index("sound") + 1] if "sound" in settings else None
+
+
 class Player:
     """Sends the notes a little ahead of the clock; call pump() often."""
 
@@ -985,7 +1086,9 @@ class Player:
         found = self.score.sounds()
         buffers = {name: (self.server.hold(path), seconds) for name, (path, seconds) in found.items()}
         self.server.mix.sounds = {name: got for name, got in buffers.items() if got[0] is not None}
-        return len(self.server.mix.sounds) == len(found)
+        prints = {name: self.server.imprint(found[name][0]) for name in self.score.imprinted() if name in found}
+        self.server.mix.prints = {name: first for name, first in prints.items() if first is not None}
+        return len(self.server.mix.sounds) == len(found) and len(self.server.mix.prints) == len(prints)
 
     def send_replays(self, b, end, when, m):
         """Keep the sounds replay( ) has started in step with the song. Where the song starts or jumps to the middle of
@@ -1115,13 +1218,23 @@ class Player:
                 self.server.send(bundle(when + FX_TAIL, free))
         for key, stretches in wanted.items():
             for effect, at, a, z, values in stretches:
+                if not mix.has_sound(values):           # still being made ready: it starts once it is
+                    continue
                 now = mix.settings(effect, values, (at - a) / (z - a), spb(a))
+                before = None
+                if key in self.fx and recording(self.fx[key][1]) != recording(now):     # it is read once, as the effect starts
+                    node = before = self.fx.pop(key)[0]
+                    off, free = mix.closing(effect, node)
+                    self.server.send(bundle(clock(at), off))
+                    if free:
+                        self.server.send(bundle(clock(at) + FX_TAIL, free))
                 if key not in self.fx:
                     try:
                         self.server.load(effect.path, effect.name)
                     except AudioError:
                         break
-                    node, msgs = mix.effect(key[0], effect, {}, tracks, lambda t: strip_level(self.project, t), spb(a))
+                    given = {k: v for k, v in values.items() if k == "sound"}       # which is read as it starts, and not after
+                    node, msgs = mix.effect(key[0], effect, given, tracks, lambda t: strip_level(self.project, t), spb(a), before)
                     for t in tracks.values():
                         self.levels.setdefault(t.id, strip_level(self.project, t))
                     self.server.send(bundle(clock(at), msgs + [message("/n_set", node, *now)] if now else msgs))

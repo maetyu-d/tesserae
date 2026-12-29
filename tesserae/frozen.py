@@ -74,7 +74,8 @@ def notes_key(score, track, part, wet=False):
         m, start = score.tempo_map, float(part.start)
         more.append([(name, sound_of(score.effects[name]), [(round(m.seconds(start + a) - m.seconds(start), 5),
                                                               round(m.seconds(start + b) - m.seconds(start), 5), repr(sorted(v.items())))
-                                                             for a, b, v in run]) for name, run in score.track_effects(track, part)])
+                                                             for a, b, v in run], score.project.sounds.get(run[0][2].get("sound"), {}).get("file"))
+                     for name, run in score.track_effects(track, part)])
     return digest(sound_of(score.library.get(track.instrument)), sorted(
         (round(at, 5), round(held, 5), e.pitch is not None and round(e.pitch, 6), sorted((k, round(float(v), 6)) for k, v in e.controls.items()),
          repr(e.glide), repr(e.moves)) + ((repr(e.sample),) if e.sample else ()) for at, held, e in notes), *more)
@@ -172,6 +173,13 @@ def write(inst, track, notes, score, part, wet=False):
     if wet:
         spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
         for name, run in score.track_effects(track, part):
+            if isinstance(run[0][2].get("sound"), str):
+                sound, files = run[0][2]["sound"], score.sounds()
+                if sound not in files:
+                    continue
+                if sound not in mix.prints:
+                    mix.prints[sound] = audio.PRINTS + 4 * len(mix.prints)
+                    first += sum(audio.imprinting(mix.prints[sound], files[sound][0], RATE), [])
             effect, run = score.effects[name], [(start + a, start + b, values) for a, b, values in run]
             first += audio.definition_messages([effect.path])
             node, msgs = mix.effect(("track", track.id), effect, run[0][2], {track.id: track}, lambda t: 1.0, spb(run[0][0]))
@@ -196,9 +204,11 @@ def write(inst, track, notes, score, part, wet=False):
     return audio.osc_score(first, events, end + RING), end + RING
 
 
-def read(path):
-    """The samples of a stereo WAV of floats, as scsynth writes it: (rate, array of left, right, left, ...)."""
-    data = Path(path).read_bytes()
+def read(path, seconds=None):
+    """The samples of a stereo WAV of floats, as scsynth writes it: (rate, array of left, right, left, ...). `seconds`: about
+    how much of it to read, from the start."""
+    with open(path, "rb") as f:
+        data = f.read() if seconds is None else f.read(4096 + int(seconds * RATE) * 8)
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise ValueError("not a WAV file")
     at, rate, kind = 12, RATE, None

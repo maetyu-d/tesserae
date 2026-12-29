@@ -20,7 +20,7 @@ python3 -m tesserae examples/01-start.tesserae
 python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
 
-## A course in twenty-four examples
+## A course in twenty-five examples
 
 The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
@@ -94,6 +94,7 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
 | 24 | `24-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold: |
+| 25 | `25-in-between` | Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once. | fx( ) with \carve, \morph, \smear, \freeze and \imprint; sound: with one of the project's own sounds |
 
 ## Dividing the grid
 
@@ -639,27 +640,44 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 - **As with any effect,** `mix:` can sweep it in, `to:` puts it on a bus or the whole song, and it can last for a cell, a section or the song. Asked for again with another `by:`, it changes over from that beat.
 - **What it cannot do.** Two tracks cannot shape each other in the same section, and an instrument with no `out` can neither shape nor be shaped.
 
+**One track making room for another.** `fx(\carve, by: \kick)` in the bass's code turns the bass down only where the kick is sounding, in pitch as well as in time, so both can be heard and the bass is not made quieter as a whole. While the kick is silent the bass is untouched, and it is never late. `depth:` is the most it can be turned down, in decibels; `thresh:` is how loud the other has to be to count, lower for a quiet one; `release:` is the seconds it takes to come back.
+
+**Turning one track into another.** `fx(\morph, by: \voice, amount: over([0, 1]))` goes from this track at 0 to the other at 1. On the way each part of the sound is at a level between the two, so it is heard as one sound changing and not as two crossing over. Mute the other track, or it is heard as well. Where one of them is silent the middle of a morph is nearly silent too, so it works best between two sounds that are both held.
+
 `examples/24-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, by each in turn, and by a voice that is moved and then held.
+
+**Clouds and still moments.** These two work on a track by itself.
+- `fx(\smear, time: 2)` blurs everything into a cloud that takes about `time` seconds to clear. Notes keep their pitch and lose their edges. `mix:` below 1 leaves some of the notes in front of it.
+- `fx(\freeze)` holds the instant it is asked for, for as long as the code plays. Ask while something is sounding: `chord(0, step: 1/2, hold: 1) | fx(\freeze) | rest(15/2)`. It listens for about a tenth of a second first. `hold: 0` lets the track through again, and `hold: 1` after that takes a new instant.
+
+**Playing through a recording.** `fx(\imprint, sound: \piano)` plays the track through one of the project's own sounds as if that were the room it was in: a clap rings like the piano, or speaks with a word. `sound:` names a file brought in with File > Import Audio; what `record( )` makes as the song plays cannot be used. The first 6 seconds of it count. Short, sharp sounds take on the most from it, `mix:` is how much is heard, and `gain:` makes up the level. What is heard through it is 20 milliseconds late. With another `sound:` it changes over from that beat, and the one before rings out.
+
+`examples/25-in-between.tesserae` has a section for each of these five.
 
 Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
 
 | Effect | What it does | Controls and where they start |
 | --- | --- | --- |
 | `\bandpass` | keeps a band | `mix` 1, `cutoff` 1000, `width` 1 |
+| `\carve` | makes room for another track | `by` a track, `mix` 1, `depth` 12, `thresh` 0.02, `release` 0.15 |
 | `\chorus` | thickening | `mix` 0.5, `rate` 0.3, `depth` 0.004 |
 | `\compress` | evens out the level | `mix` 1, `thresh` 0.2, `ratio` 4, `attack` 0.005, `release` 0.15, `gain` 1 |
 | `\crush` | fewer bits and a lower sample rate | `mix` 1, `bits` 8, `rate` 8000 |
 | `\delay` | echoes | `mix` 0.4, `time` 0.375, `feedback` 0.45, `tone` 4000 |
 | `\drive` | distortion | `mix` 1, `gain` 4, `tone` 6000 |
+| `\freeze` | holds one instant | `mix` 1, `hold` 1 |
 | `\hall` | a large, long space | `mix` 0.3, `time` 4, `damp` 0.5, `size` 1 |
 | `\highpass` | takes the bottom off | `mix` 1, `cutoff` 400, `res` 0.2 |
+| `\imprint` | played through a recording | `sound` one of the project's, `mix` 0.5, `gain` 1 |
 | `\lowpass` | takes the top off | `mix` 1, `cutoff` 1200, `res` 0.2 |
+| `\morph` | part of the way to another track | `by` a track, `mix` 1, `amount` 0.5 |
 | `\pan` | moving from side to side | `mix` 1, `rate` 0.5, `depth` 1 |
 | `\phaser` | a sweeping phase | `mix` 0.6, `rate` 0.25, `depth` 0.7, `feedback` 0.3 |
 | `\ping` | echoes that cross from side to side | `mix` 0.4, `time` 0.375, `feedback` 0.5, `tone` 4000 |
 | `\reverb` | a room | `mix` 0.3, `room` 0.7, `damp` 0.4 |
 | `\ring` | ring modulation | `mix` 1, `freq` 220 |
 | `\shift` | pitch moved up or down | `mix` 1, `semitones` 12, `grain` 0.1 |
+| `\smear` | blurred into a cloud | `mix` 1, `time` 1 |
 | `\transfer` | shaped by another track, smoothly | `by` a track, `mix` 1, `gain` 1, `smooth` 3 |
 | `\tremolo` | the level wavering | `mix` 1, `rate` 6, `depth` 0.6 |
 | `\vocode` | shaped by another track, in time | `by` a track, `mix` 1, `gain` 1, `release` 0.01, `breath` 0, `shift` 0, `hold` 0 |

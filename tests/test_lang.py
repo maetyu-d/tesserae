@@ -908,6 +908,15 @@ class Stochastic(unittest.TestCase):
             self.assertIn(words, str(run(code).error), code)
         self.assertIn("t has no out", str(run("fx(\\vocode, by: \\talk)", {"t": "t has no out", "talk": ""}).error))
 
+    def test_an_effect_that_plays_through_a_sound(self):
+        FX = {"imprint": {"mix": 0.5, "gain": 1, "sound": -1}}
+        run = lambda code, sounds=("bells",): self.run_cell(code, effects=FX, sounds=frozenset(sounds))
+        self.assertEqual(run("fx(\\imprint, sound: \\bells) | note(60)").effects, [(0.0, None, "imprint", (("sound", "bells"),))])
+        for code, words in (("fx(\\imprint)", "imprint needs one of the project's own sounds"), ("fx(\\imprint, sound: 3)", "sound: is the name of"),
+                            ("fx(\\imprint, sound: \\door)", "no sound file called door (it has: bells)")):
+            self.assertIn(words, str(run(code).error), code)
+        self.assertIn("it has none: drop one on the window", str(run("fx(\\imprint, sound: \\door)", ()).error))
+
     def test_a_rest_as_a_pitch(self):
         r = self.run_cell("scale(\\midi) | note(_, step: 1) | note(60, step: 1) | note(_ + 12, step: 1) | note([64, _], step: 1)")
         self.assertEqual([(e.beat, e.pitch) for e in r.events], [(1, 60), (3, 64)])
