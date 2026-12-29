@@ -20,7 +20,7 @@ python3 -m tesserae examples/01-start.tesserae
 python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
 
-## A course in twenty-five examples
+## A course in twenty-six examples
 
 The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
@@ -95,6 +95,12 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 | --- | --- | --- | --- |
 | 24 | `24-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold: |
 | 25 | `25-in-between` | Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once. | fx( ) with \carve, \morph, \smear, \freeze and \imprint; sound: with one of the project's own sounds |
+
+**A piece from one series**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 26 | `26-sunflower` | A full piece in which every number is from the Fibonacci series: acid, a slow tune over held chords, the acid again and larger, and a long ending sung through a vocoder. | seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1 |
 
 ## Dividing the grid
 
@@ -653,6 +659,8 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 **Playing through a recording.** `fx(\imprint, sound: \piano)` plays the track through one of the project's own sounds as if that were the room it was in: a clap rings like the piano, or speaks with a word. `sound:` names a file brought in with File > Import Audio; what `record( )` makes as the song plays cannot be used. The first 6 seconds of it count. Short, sharp sounds take on the most from it, `mix:` is how much is heard, and `gain:` makes up the level. What is heard through it is 20 milliseconds late. With another `sound:` it changes over from that beat, and the one before rings out.
 
 `examples/25-in-between.tesserae` has a section for each of these five.
+
+`examples/26-sunflower.tesserae` is a whole piece that ends this way: for its last 34 bars the pad and the tune are each sung through a voice that is not heard. Every number in its code is from the Fibonacci series, from the tempos and the lengths of the sections to the notes of the tune.
 
 Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
 

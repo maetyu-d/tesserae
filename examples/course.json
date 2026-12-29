@@ -193,5 +193,16 @@
     "new": "fx( ) with \\carve, \\morph, \\smear, \\freeze and \\imprint; sound: with one of the project's own sounds"
    }
   ]
+ },
+ {
+  "part": "A piece from one series",
+  "lessons": [
+   {
+    "file": "26-sunflower",
+    "title": "Sunflower",
+    "about": "A full piece in which every number is from the Fibonacci series: acid, a slow tune over held chords, the acid again and larger, and a long ending sung through a vocoder.",
+    "new": "seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1"
+   }
+  ]
  }
 ]

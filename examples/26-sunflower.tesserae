@@ -1,0 +1,465 @@
+{
+  "tempo": 233,
+  "beats_per_bar": 8,
+  "seed": 233,
+  "setup": "// 26 · Sunflower: a full piece in which every number is from the Fibonacci series, 1 1 2 3 5 8 13 21 34 55 89 144 233:\n//   acid, then a slow tune over held chords, then the acid again and larger, then a long ending sung through a vocoder.\n// New here: seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists\n// Try: in the acid track's code, change the 13 in line to 21, for a squeal. In the form, change tempo(144) to tempo(89).\n// Next: that is the course. File > New starts an empty song of your own.\n\n// The one rule: every number in the code is one of the series, or one of them over another (8/13), or one with its\n// point moved (0.21). The tempos are 233, 89 and 144. A bar is 8 beats, the sections are 8, 13, 5, 8, 13, 8, 13 and\n// 21 bars, and there are 13 tracks. A sunflower's seeds lie in 34 spirals one way and 55 the other; the ending\n// starts 55 bars into these 89.\n\n// The notes are A minor's, counted from the G below, so that 1 is A, the keynote. Then 1 2 3 5 8 are the keynote,\n// second, third, fifth and octave, and 13 and 21 the sixth and seventh above that: the series is the tune.\nscale(\\mixolydian, root: G3)\n// a bar's number, counting from 1\ndef number = bar + 1\n\n// The roots of the chords, a bar each: up the series, 1 1 2 3 5 8 13 21, where the bass plays 8 as 1, 13 as -1 and\n// 21 as 0, the same notes lower. Carried on, 34 55 89 144 233 are the notes -1 -1 -2 -3 -5: the series comes back\n// upside down. The last eight count home: 21 13 8 5 3 2 1 1.\n// skip is how many bars of them a section leaves out: the form says\nskip = 0\ndef root = seq(bar + skip, 1, 1, 2, 3, 5, 1, -1, 0, -1, -1, -2, -3, -5, 0, -1, 1, -2, 3, 2, 1, 1)\n// seven chords of five notes, each note a number of the series above or below G\nla = [-2, 0, 1, 3, 5]\nti = [-3, -1, 1, 2, 5]\ndo = [-2, 0, 2, 3, 5]\nre = [-3, -1, 1, 3, 5]\nmi = [-3, -2, 0, 2, 5]\nfa = [-1, 1, 3, 5, 8]\nso = [-3, -1, 0, 2, 5]\ndef chords = seq(bar + skip, la, la, ti, do, mi, la, fa, so, fa, fa, mi, re, ti, so, fa, la, mi, do, ti, la, la)\n\n// claps and snares on the second and fourth quarters\ndef back = steps([_, 1], step: 2)\n// where the 303's filter starts and ends in a section, and how much hall there is: the form says\nlow = 233\nhigh = 610\nwet = 0.13\nfx(\\compress, to: \\drums, thresh: 0.05, ratio: 5, attack: 0.005, release: 0.13, gain: 2, mix: 0.21)\nfx(\\hall, to: \\all, time: 5, damp: 0.5, mix: wet)\n",
+  "form": "// 21 bars of acid, 13 slow, 21 of acid, 34 of ending. Each tempo is the next number down or up the series\nSeeds(low: 144, high: 610) | Shoots(low: 377, high: 987) | tempo(89, beats: 13) | Night(wet: 0.34) | Rain(wet: 0.34, skip: 5) | tempo(233, beats: 8) | Bloom(low: 610, high: 2584) | Blaze(low: 1597, high: 4181) | tempo(144) | Turning(wet: 0.21) | Sunflower(wet: 0.21) | @\n",
+  "tracks": [
+    {
+      "id": 1,
+      "name": "kick",
+      "instrument": "kick_oto309",
+      "code": "bus(\\drums)\nset(amp: 0.5)\n// for the ending: sixteenths 0, 8 and 13 of a bar, and 5 as well in every second bar\ndef boom = steps([1, _, _, _, _, _, _, _, 1, _, _, _, _, 1, _, _], step: 1/2)\ndef slow = boom.then(boom.with([5/2, 1]))\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 2,
+      "name": "hat",
+      "instrument": "hihatElectro",
+      "code": "bus(\\drums)\nset(amp: 0.21, rel: 0.05)\ndef off = steps([_, 1], step: 1)\n// Loud and soft go by the Fibonacci word, long short long long short…, 13 letters against bars of 16 sixteenths.\n// The lengths go round in 5\ndef word = seq(t / 2, 1, 3/8, 1, 1, 3/8, 1, 3/8, 1, 1, 3/8, 1, 1, 3/8)\ndef ring = seq(t / 2, 0.05, 0.03, 0.05, 0.13, 0.03)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 3,
+      "name": "clap",
+      "instrument": "clapOto309",
+      "code": "bus(\\drums)\nset(amp: 0.8)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 4,
+      "name": "snare",
+      "instrument": "snareOto309",
+      "code": "bus(\\drums)\nset(amp: 0.34, rel: 0.13)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "acid",
+      "instrument": "boustroAccent303",
+      "code": "scale(\\mixolydian, root: G1)\n// 13 pitches: up the series to 13 and back down, and the 0 under the keynote\ndef line = seq(t / 2, 1, 1, 2, 3, 5, 8, 13, 8, 5, 3, 2, 1, 0)\n// 8 for the slides: the third and seventh of them are not plucked, and glide\ndef pluck = seq(t / 2, 1, 1, 0, 1, 1, 1, 0, 1)\ndef slip = seq(t / 2, 0, 0, 1/3, 0, 0, 0, 1/3, 0)\n// 5 for the accents. The three rounds meet again after 520 notes, which is longer than any section\ndef push = seq(t / 2, 1, 0, 0, 1/2, 0)\ndef bubble() { note(line, step: 1/2, t_hit: pluck, glide: slip, t_accent: push, cutoff: low + sectionProgress * (high - low)) }\n// echoes three sixteenths apart\nfx(\\ping, beats: 3/2, feedback: 0.34, tone: 2584, mix: 0.13)\nset(amp: 0.5, rq: 0.21, decay: 0.13, sweep: 1597)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "squeal",
+      "instrument": "boustroSlide303",
+      "code": "// the other 303, two octaves up, on sixteenths 0, 3, 5, 8 and 13 of the bar\nset(amp: 1.3, cutoff: 987, sweep: 2584, decay: 0.21, rq: 0.21)\nfx(\\ping, beats: 5/2, feedback: 0.5, mix: 0.21)\ndef cry = steps([13, _, _, 8, _, 5, _, _, 13, _, _, _, _, 21, _, _], step: 1/2, hold: [3/2, 1, 3/2, 5/2, 3/2], t_hit: [1, 0, 0, 1, 0], glide: [0, 1/3, 1/3, 0, 1/2])\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "bass",
+      "instrument": "boustroHotrod309",
+      "code": "scale(\\mixolydian, root: G2)\nset(amp: 0.5, cutoff: 377, wander: 55, release: 0.13)\n// the bar of eight divided 2 1 2 2 1: the first five letters of the Fibonacci word\ndef pulse = steps([1, _, 1, 1, _, 1, _, 1], step: 1, hold: 1/2)\n// and 3 3 2 for the ending\ndef lean = steps([1, _, _, 1, _, _, 1, _], step: 1, hold: [2, 2, 1])\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 8,
+      "name": "pad",
+      "instrument": "boustroSH101PWM",
+      "code": "// held chords in the slow part, stabs in the second acid, and in the ending the choir: see ooh\nset(amp: 0.13, cutoff: 610, resonance: 0.2, sweep: 0.5, attack: 1.3, decay: 0.5, sustain: 0.8, release: 3)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 9,
+      "name": "lead",
+      "instrument": "prophet5pwmStrings",
+      "code": "// The tune is the series counted down, three numbers at a time, each bar starting one number further on:\n// 13 8 5, 8 5 3, 5 3 2… through 0 and out below it. The three notes last 5, 2 and 1 beats.\nset(amp: 0.21, att: 0.3, rel: 0.8, cutoff: 2584, lforate: 5, lfowidth: 0.3)\ndef dusk = steps([13, 8, 5, 8, 5, 3, 5, 3, 2, 3, 2, 1, 2, 1, 1], step: [5, 2, 1])\ndef rain = steps([1, 1, 0, 1, 0, -1, 0, -1, -1, -1, -1, -2, -1, -2, -3, -2, -3, -5, -3, -5, -8, -5, -8, -13], step: [5, 2, 1])\ndef fall = dusk.then(rain)\n// counted up, to end the second acid, and down from 21 to 1 to end the piece\ndef rise = steps([0, 1, 1, 1, 1, 2, 1, 2, 3, 2, 3, 5, 3, 5, 8, 5, 8, 13, 8, 13, 21], step: [5, 2, 1]).then(steps([21], step: 8))\ndef home = steps([21, 13, 8, 13, 8, 5, 8, 5, 3, 5, 3, 2, 3, 2, 1, 2, 1, 1, 1, 1, 0], step: [5, 2, 1]).then(steps([1], step: 8))\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 10,
+      "name": "bell",
+      "instrument": "kalimba",
+      "code": "scale(\\mixolydian, root: G5)\n// the series itself, a number a bar, three beats into each\nset(amp: 0.21, rel: 3)\ndef five = steps([_, 13, _, 8, _, 5, _, 3, _, 2], step: [3, 5])\ndef eight = steps([_, 1, _, 1, _, 0, _, -1, _, -1, _, -2, _, -3, _, -5], step: [3, 5])\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 11,
+      "name": "keys",
+      "instrument": "FMRhodes1",
+      "code": "set(amp: 0.8, rel: 0.8)\nfx(\\chorus, rate: 0.3, depth: 0.003, mix: 0.34)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 12,
+      "name": "ooh",
+      "instrument": "sillyVoice",
+      "code": "// never heard itself: in the ending the pad takes on its vowels, an oh and then a yeah in every bar.\n// It sings very low, where a voice has most to say about its vowels\nscale(\\mixolydian, root: G1)\nset(amp: 0.5, att: 0.13, rel: 0.21, lag: 0.5, vibDepth: 0)\n",
+      "gain": 0.8,
+      "mute": true,
+      "solo": false
+    },
+    {
+      "id": 13,
+      "name": "say",
+      "instrument": "sillyVoice",
+      "code": "// never heard itself: its five syllables to a bar, 2 1 2 2 1, are how the tune is sung in the ending\nscale(\\mixolydian, root: G1)\nset(amp: 0.5, att: 0.03, rel: 0.13, lag: 0.13, vibDepth: 0)\n",
+      "gain": 0.8,
+      "mute": true,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 14,
+      "name": "Seeds",
+      "bars": 8,
+      "code": "// one at a time: the 303 alone, then the hat in bar 2, the kick in 3, the bass in 5 and the clap in 8\n"
+    },
+    {
+      "id": 15,
+      "name": "Shoots",
+      "bars": 13,
+      "code": "// everyone, and the roots start up the series\n"
+    },
+    {
+      "id": 16,
+      "name": "Night",
+      "bars": 5,
+      "code": "// the tempo falls from 233 to 89 over the first 13 beats. Held chords, and the tune\n"
+    },
+    {
+      "id": 17,
+      "name": "Rain",
+      "bars": 8,
+      "code": "// the tune goes on down, through 0\n"
+    },
+    {
+      "id": 18,
+      "name": "Bloom",
+      "bars": 13,
+      "code": "// the tempo climbs back over the first bar. The acid again with the filter open, stabs, and the tune on top\n"
+    },
+    {
+      "id": 19,
+      "name": "Blaze",
+      "bars": 8,
+      "code": "// the tune counted upwards, to 21\n"
+    },
+    {
+      "id": 20,
+      "name": "Turning",
+      "bars": 13,
+      "code": "// at 144: the pad and the tune are sung, each through a voice that is not heard\n"
+    },
+    {
+      "id": 21,
+      "name": "Sunflower",
+      "bars": 21,
+      "code": "// the 13 chords once more, and then 8 bars home\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 5,
+      "section": 14,
+      "code": "bubble()\n"
+    },
+    {
+      "track": 2,
+      "section": 14,
+      "code": "if(number < 2, { rest(2) }, { play(off) })\n"
+    },
+    {
+      "track": 1,
+      "section": 14,
+      "code": "if(number < 3, { rest(2) }, { note(step: 2) })\n"
+    },
+    {
+      "track": 7,
+      "section": 14,
+      "code": "if(number < 5, { rest(8) }, { play(pulse.shift(root - 1)) })\n"
+    },
+    {
+      "track": 3,
+      "section": 14,
+      "code": "if(number < 8, { rest(8) }, { play(back) })\n"
+    },
+    {
+      "track": 5,
+      "section": 15,
+      "code": "bubble()\n"
+    },
+    {
+      "track": 2,
+      "section": 15,
+      "code": "note(step: 1/2, accent: word, rel: ring)\n"
+    },
+    {
+      "track": 1,
+      "section": 15,
+      "code": "note(step: 2)\n"
+    },
+    {
+      "track": 3,
+      "section": 15,
+      "code": "play(back)\n"
+    },
+    {
+      "track": 7,
+      "section": 15,
+      "code": "play(pulse.shift(root - 1))\n"
+    },
+    {
+      "track": 8,
+      "section": 16,
+      "code": "note(chords, step: 8, hold: 8, cutoff: over([377, 987, 610]))\n"
+    },
+    {
+      "track": 9,
+      "section": 16,
+      "code": "play(dusk, glide: 1/3, bend: wow(0.05, 3))\n"
+    },
+    {
+      "track": 10,
+      "section": 16,
+      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five)\n"
+    },
+    {
+      "track": 7,
+      "section": 16,
+      "code": "set(amp: 0.34, cutoff: 233, release: 0.5) | note(root, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 8,
+      "section": 17,
+      "code": "note(chords, step: 8, hold: 8, cutoff: over([377, 987, 610]))\n"
+    },
+    {
+      "track": 9,
+      "section": 17,
+      "code": "play(rain, glide: 1/3, bend: wow(0.05, 3))\n"
+    },
+    {
+      "track": 10,
+      "section": 17,
+      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(eight)\n"
+    },
+    {
+      "track": 7,
+      "section": 17,
+      "code": "set(amp: 0.34, cutoff: 233, release: 0.5) | note(root, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 5,
+      "section": 17,
+      "code": "// back for the last three bars, far off and nearly shut: every second note of the line\nif(number < 5 + 1, { rest(8) }, { note(line, step: 1, t_hit: pluck, glide: slip, amp: 0.13, cutoff: 144 + sectionProgress * 233) })\n"
+    },
+    {
+      "track": 5,
+      "section": 18,
+      "code": "fx(\\drive, gain: 3, tone: 5000, mix: 0.5) | set(amp: 0.5, sweep: 2584) | bubble()\n"
+    },
+    {
+      "track": 1,
+      "section": 18,
+      "code": "// 13 hits that close in while the tempo winds up, then every second beat\nif(number == 1, { note(hits: 13, step: 8, rush: 3, accent: curve([1/5, 1])) }, { note(step: 2) })\n"
+    },
+    {
+      "track": 2,
+      "section": 18,
+      "code": "if(number == 1, { rest(8) }, { note(step: 1/2, accent: word, rel: ring) })\n"
+    },
+    {
+      "track": 3,
+      "section": 18,
+      "code": "if(number == 1, { rest(8) }, { play(back) })\n"
+    },
+    {
+      "track": 7,
+      "section": 18,
+      "code": "set(amp: 0.5, cutoff: 610) | play(pulse.shift(root - 1))\n"
+    },
+    {
+      "track": 8,
+      "section": 18,
+      "code": "// stabs, 3 3 2 sixteenths\nset(amp: 0.13, cutoff: 2584, attack: 0.005, release: 0.13) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 1, hold: 1/2)\n"
+    },
+    {
+      "track": 9,
+      "section": 18,
+      "code": "set(amp: 0.3) | play(fall)\n"
+    },
+    {
+      "track": 10,
+      "section": 18,
+      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five.then(eight))\n"
+    },
+    {
+      "track": 6,
+      "section": 18,
+      "code": "if(number < 5, { rest(8) }, { play(cry) })\n"
+    },
+    {
+      "track": 5,
+      "section": 19,
+      "code": "fx(\\drive, gain: 5, tone: 5000, mix: 0.5) | set(amp: 0.5, sweep: 2584) | bubble()\n"
+    },
+    {
+      "track": 1,
+      "section": 19,
+      "code": "note(step: 2)\n"
+    },
+    {
+      "track": 2,
+      "section": 19,
+      "code": "note(step: 1/2, accent: word, rel: ring)\n"
+    },
+    {
+      "track": 3,
+      "section": 19,
+      "code": "play(back)\n"
+    },
+    {
+      "track": 4,
+      "section": 19,
+      "code": "// a roll through the last bar\nif(number < 8, { rest(8) }, { note(hits: 21, step: 8, rush: 2, accent: curve([1/8, 1])) })\n"
+    },
+    {
+      "track": 7,
+      "section": 19,
+      "code": "set(amp: 0.5, cutoff: 610) | play(pulse.shift(root - 1))\n"
+    },
+    {
+      "track": 8,
+      "section": 19,
+      "code": "set(amp: 0.13, cutoff: 2584, attack: 0.005, release: 0.13) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 3/2, hold: 1/2) | note(chords, step: 1, hold: 1/2)\n"
+    },
+    {
+      "track": 9,
+      "section": 19,
+      "code": "set(amp: 0.3) | play(rise)\n"
+    },
+    {
+      "track": 6,
+      "section": 19,
+      "code": "play(cry)\n"
+    },
+    {
+      "track": 8,
+      "section": 20,
+      "code": "fx(\\vocode, by: \\ooh, gain: 8, release: 0.05) | set(amp: 0.13, cutoff: 5000, sweep: 0, attack: 0.05, sustain: 1, release: 0.5) | note(chords, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 12,
+      "section": 20,
+      "code": "note(1, step: 5, hold: 5, vowel: 3) | note(1, step: 3, hold: 2, vowel: over([2, 0]))\n"
+    },
+    {
+      "track": 9,
+      "section": 20,
+      "code": "fx(\\vocode, by: \\say, gain: 8, release: 0.03) | set(amp: 0.21, att: 0.03, rel: 0.3, cutoff: 5000) | play(fall)\n"
+    },
+    {
+      "track": 13,
+      "section": 20,
+      "code": "set(vowel: [0, 2, 1, 3, 2]) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2) | note(1, step: 2, hold: 3/2) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2)\n"
+    },
+    {
+      "track": 11,
+      "section": 20,
+      "code": "note(chords, step: 5, hold: 5) | note(chords, step: 3, hold: 2, accent: 5/8)\n"
+    },
+    {
+      "track": 7,
+      "section": 20,
+      "code": "set(amp: 0.5, cutoff: 377) | if(number < 2, { rest(8) }, { play(lean.shift(root - 1)) })\n"
+    },
+    {
+      "track": 1,
+      "section": 20,
+      "code": "set(amp: 0.34) | if(number < 3, { rest(8) }, { play(slow) })\n"
+    },
+    {
+      "track": 4,
+      "section": 20,
+      "code": "// a little behind the beat\nif(number < 3, { rest(8) }, { play(back, late: 1/34) })\n"
+    },
+    {
+      "track": 2,
+      "section": 20,
+      "code": "swing(55) | if(number < 3, { rest(1/2) }, { note(step: 1/2, amp: 0.21, accent: seq(t / 2, 1, 3/8, 5/8, 3/8), rel: 0.05) })\n"
+    },
+    {
+      "track": 8,
+      "section": 21,
+      "code": "fx(\\vocode, by: \\ooh, gain: 8, release: 0.05) | set(amp: 0.13, cutoff: 5000, sweep: 0, attack: 0.05, sustain: 1, release: 0.5) | note(chords, step: 8, hold: 8)\n"
+    },
+    {
+      "track": 12,
+      "section": 21,
+      "code": "note(1, step: 5, hold: 5, vowel: 3) | note(1, step: 3, hold: 2, vowel: over([2, 0]))\n"
+    },
+    {
+      "track": 9,
+      "section": 21,
+      "code": "fx(\\vocode, by: \\say, gain: 8, release: 0.03) | set(amp: 0.21, att: 0.03, rel: 0.3, cutoff: 5000) | play(fall.then(home))\n"
+    },
+    {
+      "track": 13,
+      "section": 21,
+      "code": "set(vowel: [0, 2, 1, 3, 2]) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2) | note(1, step: 2, hold: 3/2) | note(1, step: 2, hold: 3/2) | note(1, step: 1, hold: 1/2)\n"
+    },
+    {
+      "track": 11,
+      "section": 21,
+      "code": "note(chords, step: 5, hold: 5) | note(chords, step: 3, hold: 2, accent: 5/8)\n"
+    },
+    {
+      "track": 10,
+      "section": 21,
+      "code": "fx(\\ping, beats: 3, feedback: 0.5, mix: 0.34) | play(five.then(eight))\n"
+    },
+    {
+      "track": 7,
+      "section": 21,
+      "code": "set(amp: 0.5, cutoff: 377) | play(lean.shift(root - 1))\n"
+    },
+    {
+      "track": 1,
+      "section": 21,
+      "code": "// the drums stop three bars before the end\nset(amp: 0.34) | if(21 - bar > 3, { play(slow) }, { rest(8) })\n"
+    },
+    {
+      "track": 4,
+      "section": 21,
+      "code": "if(21 - bar > 3, { play(back, late: 1/34) }, { rest(8) })\n"
+    },
+    {
+      "track": 3,
+      "section": 21,
+      "code": "set(amp: 0.3) | if(21 - bar > 3, { play(back) }, { rest(8) })\n"
+    },
+    {
+      "track": 2,
+      "section": 21,
+      "code": "swing(55) | if(21 - bar > 3, { note(step: 1/2, amp: 0.21, accent: seq(t / 2, 1, 3/8, 5/8, 3/8), rel: 0.05) }, { rest(1/2) })\n"
+    }
+  ],
+  "next_id": 22,
+  "version": 2
+}
