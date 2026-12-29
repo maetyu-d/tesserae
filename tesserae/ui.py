@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, exporting, frozen, importing, instruments, lang, recovery, soundfiles
+from . import audio, bake, exporting, frozen, importing, instruments, lang, recovery, soundfiles, stage
 from .model import Project, Track
 from .score import FORM_BARS, Score
 
@@ -3706,6 +3706,9 @@ class Main(QMainWindow):
         self.export_watch = QTimer(self, interval=100, timeout=self.show_export)
         self.loading = False
         self.marks = []           # instructions lit in the editor
+        self.stage = None         # the window for an audience, while it is open
+        self.stage_kept = None    # what its picture is made from that only an edit changes: kept between frames
+        self.edits = 0            # how many times anything has been worked out afresh
         self.settings = app_settings()
         self.cell_text = self.settings.value("cells", "over")          # what arrangement cells show with their notes
         if self.cell_text not in ("over", "notes", "caption", "board"):
@@ -4087,6 +4090,28 @@ class Main(QMainWindow):
         m = self.menus["View"] = mb.addMenu("View")
         self.show_cells = toggle(m, "Cell Grid", lambda: self.load_editor(), "Ctrl+G", True)
         self.show_flow = toggle(m, "Signal Flow", self.flow_toggled, "Ctrl+Shift+F", self.settings.value("flow", False, type=bool))
+        self.show_stage = toggle(m, "Stage", self.stage_toggled, "Ctrl+Shift+P")      # for an audience: never open unasked
+        sub = m.addMenu("Stage Options")
+        kept = self.settings
+        self.stage_look = dict(shows=kept.value("stage/shows", "both"), colours=kept.value("stage/colours", "colour"),
+                               text=kept.value("stage/text", "medium"), trails=kept.value("stage/trails", "fade"))
+        for kind, choices in (("shows", (("both", "Code and Blocks"), ("code", "Code Only"), ("blocks", "Blocks Only"),
+                                         ("cycles", "Light Cycles Only"))),
+                              ("trails", (("fade", "Trails That Fade"), ("stay", "Trails That Stay"), ("off", "No Light Cycles"))),
+                              ("colours", (("colour", "Colour"), ("mono", "White on Black"))),
+                              ("text", (("small", "Small Text"), ("medium", "Medium Text"), ("large", "Large Text")))):
+            if self.stage_look[kind] not in dict(choices):
+                self.stage_look[kind] = choices[0][0] if kind != "text" else "medium"
+            group = QActionGroup(self)
+            for key, text in choices:
+                group.addAction(toggle(sub, text, lambda kind=kind, key=key: self.set_stage(kind, key),
+                                       on=key == self.stage_look[kind]))
+            sub.addSeparator()
+        self.stage_follow = toggle(sub, "Follow the Song", self.follow_toggled, on=kept.value("stage/follow", True, type=bool))
+        self.stage_full = toggle(sub, "Full Screen", lambda: self.stage and self.stage.set_full(self.stage_full.isChecked()),
+                                 "Ctrl+Alt+F")
+        live(sub, able=[(self.stage_full, lambda: self.stage is not None)],
+             ticked=[(self.stage_full, lambda: bool(self.stage and self.stage.isFullScreen()))])
         m.addSeparator()
         sub = m.addMenu("Arrangement Cells Show")
         group = QActionGroup(self)
@@ -4478,6 +4503,131 @@ class Main(QMainWindow):
         QTimer.singleShot(0, self, self.fit)
         QTimer.singleShot(0, self, self.fit_code)
 
+    # -- the stage -------------------------------------------------------------
+    def stage_toggled(self):
+        """Open the window for an audience, or shut it."""
+        if self.show_stage.isChecked() and not self.stage:
+            self.stage = stage.Stage(self, **self.stage_look)
+            self.stage.closed.connect(self.stage_closed)
+            self.stage.present()
+            self.stage.frame()
+            self.announce("Stage open" + (", full screen on the other display." if self.stage.isFullScreen() else "."))
+        elif not self.show_stage.isChecked() and self.stage:
+            self.stage.close()
+
+    def stage_closed(self):
+        if self.stage:
+            self.stage.deleteLater()
+            self.stage = None
+            self.stage_kept = None
+            self.show_stage.setChecked(False)
+            self.announce("Stage closed.")
+
+    def set_stage(self, kind, key):
+        """What the stage shows, its colours or the size of its code: kept for next time."""
+        self.stage_look[kind] = key
+        self.settings.setValue("stage/" + kind, key)
+        if self.stage:
+            self.stage.choose(**self.stage_look)
+
+    def follow_toggled(self):
+        self.settings.setValue("stage/follow", self.stage_follow.isChecked())
+        self.stage_kept = None
+
+    def stage_scene(self):
+        """What the stage shows at this moment: the code and what is lit in it, and for each track the notes of the bar
+        being played with how loud it is. At rest it is the editor's code and the selected section's first bar, lying
+        flat. While the song plays it follows the song, unless that is turned off: the code is every track's cell in
+        whichever section is sounding, each under its track's name, and there is no cursor in any."""
+        p, k, t, s = self.project, self.selection[0], self.sel_track(), self.sel_section()
+        beat = self.grid.beat()
+        kept = self.stage_kept
+        token = (self.edits, int(time.monotonic() * 2), self.selection)     # an edit, or half a second, and it is found afresh
+        if not kept or kept["token"] != token or not (beat is None if kept["until"] is None else
+                                                      beat is not None and kept["from"] <= beat < kept["until"]):
+            parts = self.score.parts_at(beat) if beat is not None else []
+            part = next((q for q in parts if q.section is s), parts[0] if parts else None)
+            if beat is None:
+                part = self.score.first(s) if s else None
+            section = part.section if part else s or (p.sections[0] if p.sections else None)
+            metre = float(p.bar_beats(section)) if section else float(p.beats_per_bar)
+            bar = int(float(beat - part.start) // metre) if part and beat is not None else 0
+            steps = int(round(metre * 4))
+            steps = max(1, steps if steps <= 32 else int(round(metre * 2)) if metre * 2 <= 48 else int(round(metre)))
+            tracks = []
+            for i, track in enumerate(p.tracks if section else ()):
+                r = notes = None
+                if p.audible(track) and (part is None or part.plays(track)):
+                    r, low = self.score.result(track, section, part), (bar - 1) * metre
+                    notes = tuple((round(e.beat - bar * metre, 4), round(float(e.hold), 4),
+                                   None if e.pitch is None else float(e.pitch)) for e in r.events
+                                  if low <= e.beat < low + 2 * metre and not (e.sample and e.sample[0] == "record"))
+                tracks.append((track, TRACK_COLOURS[i % len(TRACK_COLOURS)], r, notes or (),
+                               (track.code if r.rule else p.cell(track, section)) if r else ""))
+            played = self.score.parts
+            now = played.index(part) if part in played and beat is not None else None
+            start = max(0, (now or 0) - 2)
+            ends = (float(part.start) + bar * metre, min(float(part.start) + (bar + 1) * metre, float(part.end))) \
+                if part and beat is not None else (None, None)
+            shown = None            # the cells shown in the editor's place: (name, colour, as worked out, code, effects asked for)
+            what = {"setup": "setup", "form": "form", "track": f"track {t.name}" if t else "",
+                    "section": f"section {s.name}" if s else "", "cell": f"{t.name} × {s.name}" if t and s else ""}[k]
+            if self.stage_follow.isChecked() and beat is not None and part and k != "form":
+                shown, what = [], section.name
+                for track, colour, r, _, source in tracks:
+                    if not r or not source.strip():
+                        continue
+                    asks = []
+                    for i, line in enumerate(source.split("\n")):
+                        ask = self.FX_ASK.search(line.split("//")[0])
+                        to = self.FX_TO.search(ask.group(2)) if ask else None
+                        if ask:
+                            asks.append((i, ask.group(1), (("all",) if to.group(1) == "all" else ("bus", to.group(1))) if to
+                                         else ("track", track.id)))
+                    shown.append((track.name, colour, r, source.rstrip("\n"), asks))
+            kept = self.stage_kept = {
+                "shown": shown,
+                "token": token, "from": ends[0], "until": ends[1], "part": part, "metre": metre, "bar": bar, "steps": steps,
+                "tracks": tracks, "playing": now, "form": tuple((q.section.name, i == now) for i, q in enumerate(played[start:start + 9], start)),
+                "title": "tesserae · {} · {}".format(Path(self.path).stem if self.path else "Untitled", what)}
+        part, metre, bar = kept["part"], kept["metre"], kept["bar"]
+        local = float(beat - part.start) if part and beat is not None else None
+        rows = []
+        for track, colour, r, notes, source in kept["tracks"]:
+            says = ""
+            if r and local is not None and not r.error:
+                j = bisect.bisect_right(r.trace, (local, float("inf")))
+                for at, until, _, a, b, _, _ in reversed(r.trace[max(0, j - 60):j]):
+                    if until > local and b > a:
+                        says = " ".join(source[a:b].split())[:48]
+                        break
+            heard = self.level(("track", track.id)) if self.server and beat is not None else None
+            rows.append(stage.Row(track.name, colour, says, round(meter_place(heard[0]) * 40) / 40 if heard else None, notes))
+        if kept["shown"] is not None and local is not None:         # following the song: every track's code
+            panels = []
+            for name, own, r, code, asks in kept["shown"]:
+                j = bisect.bisect_right(r.trace, (local, float("inf")))
+                lit = tuple(sorted({(a, min(b, len(code)), own if h == 0 else TRACK_COLOURS[h % len(TRACK_COLOURS)])
+                                    for at, until, h, a, b, _, _ in r.trace[max(0, j - 400):j]
+                                    if until > local and min(b, len(code)) > a}))
+                effects = tuple((line, FX_COLOURS[FX_FAMILY.get(fx, "")]) for line, fx, scope in asks
+                                if self.effect_running(scope, fx, beat, None))
+                panels.append(stage.Panel(name, own, code, None, lit, effects, str(r.error).split("\n")[0] if r.error else ""))
+        else:
+            own = TRACK_COLOURS[p.tracks.index(t) % len(TRACK_COLOURS)] if k == "cell" and t else None
+            lit = tuple(sorted({(a, b, own if own and h == 0 else TRACK_COLOURS[h % len(TRACK_COLOURS)]) for a, b, h, _, _ in self.marks}))
+            effects = tuple(sorted((line, FX_COLOURS[FX_FAMILY.get(name, "")])
+                                   for line, (name, running) in self.editor.fx_marks.items() if running))
+            watched = self.stage_follow.isChecked() and beat is not None        # a song being watched has no cursor in it
+            panels = [stage.Panel("", own or stage.INK, self.editor.toPlainText(),
+                                  None if watched else self.editor.textCursor().position(), lit, effects,
+                                  self.status.text() if self.heard[1] else "")]
+        return stage.Scene(
+            title=kept["title"], panels=tuple(panels), rows=tuple(rows), beats=metre,
+            origin=None if local is None else float(part.start) + bar * metre,
+            steps=kept["steps"], at=None if local is None else round((local - bar * metre) * 256) / 256, form=kept["form"],
+            where=re.sub(r"\s{2,}", "   ", self.where.text().strip()), still=bool(self.acc["motion"]), part=kept["playing"])
+
     # -- selection -------------------------------------------------------------
     def by_id(self, items, ident):
         return next((x for x in items if x.id == ident), None)
@@ -4613,6 +4763,7 @@ class Main(QMainWindow):
         self.refresh()
 
     def refresh(self):
+        self.edits += 1
         self.grid.check_height()
         if not (self.player and self.player.playing):
             self.show_where(None)           # at rest the readout says where Play would start
@@ -6134,6 +6285,8 @@ class Main(QMainWindow):
     def closeEvent(self, e):
         if self.confirm_discard() and self.leave_export():      # an export is stopped only once the window is sure to close
             self.export_watch.stop()
+            if self.stage:
+                self.stage.close()
             self.tick.stop()               # nothing more is sent once the sound is shut
             self.frames.stop()
             self.watch.stop()
@@ -6177,6 +6330,8 @@ class Main(QMainWindow):
         self.read_levels()
         if self.player and self.player.playing:
             self.grid.frame()
+        if self.stage:
+            self.stage.frame()
 
     def read_levels(self):
         """At every frame: take in how loud the sound says everything is, and ask again. It works them out afresh for each

@@ -20,7 +20,7 @@ python3 -m tesserae examples/01-start.tesserae
 python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
 
-## A course in twenty-one examples
+## A course in twenty-two examples
 
 The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
@@ -76,6 +76,12 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 | 19 | `19-brackets` | Nothing here says exactly when a note sounds. Each has a window to begin in and a window to end in. | bracket( ), deal( ), proportion( ), within( ) |
 | 20 | `20-overtones` | Every pitch is a partial of one low A, and one tune of six notes sets the whole song. | harmonics( ), formula( ), expand( ), stretch( ), sway( ) |
 | 21 | `21-pure` | Just intonation that follows the harmony, one tune passed between three players, and a lead that glides. | ratios( ), share( ), glide:, drift( ) |
+
+**For an audience**
+
+| | Lesson | What it shows | New in it |
+| --- | --- | --- | --- |
+| 22 | `22-trails` | A song made to be watched on the stage: each section shows something else the light cycles do. | View > Stage, with Light Cycles Only and Trails That Stay; notes held long to be seen as well as heard |
 
 ## Dividing the grid
 
@@ -197,7 +203,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 | --- | --- |
 | **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Export** the song, a section or each track |
 | **Edit** | Undo and Redo; Line Up Columns |
-| **View** | The cell grid and the signal flow; what arrangement cells show; zoom and fit; text size and accessibility |
+| **View** | The cell grid and the signal flow; the **Stage** for an audience, and how it looks; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
 | **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells; render it all to audio, or go back to code |
 | **Section** | Add, duplicate, split, rename, remove; bake the form; render it all to audio, or go back to code |
@@ -228,6 +234,30 @@ tesserae keeps a copy of whatever you have not saved, a few seconds behind you, 
 - **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
 
 With **Loop section** on, everything outside the looped section is dimmed. The playhead carries a flag with its bar and beat.
+
+### The stage
+
+**View > Stage** (Ctrl+Shift+P) opens a second window for an audience, in the way live coders show their screens. It is off until you ask for it, and it only shows: you go on writing in the main window, and nothing on the stage changes the song.
+
+- **The code**, large, is whatever you are editing, with your cursor, until the song plays. Then it follows the song: it shows every track's code for whichever section is sounding, each under its track's name in its track's colour, changing as the sections change, with no cursor, so a finished song can simply be watched. A track with nothing written in that section is left out, and one played by its track's rule shows the rule. Where there is more code than fits, each track keeps a fair share of the lines, the part that is sounding stays in view, and a `…` marks what is not shown. With the form selected it stays on the form. Each instruction lights in its track's colour while it plays, a line whose effect is running has a bar in the effect's colour beside it, and a mistake is shown underneath as it is in the editor. A line too long for the window carries on underneath.
+- **The blocks** are the bar being played: a row for each track, a tile for each quarter of a beat. A note lies flat in its track's colour until the playhead reaches it, stands up while it sounds, and then sinks slowly, so that by the end of a bar its notes stand as a skyline. A block is as tall as its note was loud when it started, and keeps that height while it sinks. The field is as large as the code leaves room for: beside a line or two it has most of the window. Each row is named at its near end, and with only the blocks on show the instruction its track is on is written beside the name.
+- **The light cycles.** Each note also sends a light cycle racing out over the floor from its tile, with a wall of light in its track's colour standing behind it. They use all of the window the code does not. How one runs is what its note was:
+
+  | The note | Its light cycle |
+  |---|---|
+  | louder | runs further |
+  | held longer | runs for at least as long as the note is held |
+  | high | turns often; a low one runs long and straight |
+  | a chord | sends one out for each note, in different directions |
+  | the track | its colour |
+
+  They turn only at right angles, go round the notes where they can, keep off the code and never cross a wall that is still alight. One with nowhere left to go crashes, in a flash with pieces thrown up; one that has run its course ends in a small ring. While its note is still held, one that crashes sets out again. A note walled in on all sides sends its cycle out from the nearest open floor. Nothing is left to chance, so a song paints much the same picture each time it is played.
+
+  **View > Stage Options** has the choices. **Light Cycles Only** gives them the whole window, with no code, and the notes lying in the middle. **Trails That Fade** (as it comes) dims the walls away over two bars. **Trails That Stay** keeps them, so each section paints a picture of its own: the floor is cleared when the next section starts, and if a note finds nowhere left to start before then, the oldest walls go. Runs are shorter, to leave room for more of them. **No Light Cycles** turns them off. `examples/22-trails.tesserae` is a song written for them, best seen with Light Cycles Only and Trails That Stay. The idea is from Evan Raskob's *TronCyclesPainting* (pixelist.info), an experiment in space-filling and performative drawing; none of its code is used.
+- **Along the bottom** are the sections of the form, with the one playing marked, and the bar, beat and tempo.
+- **Where it goes.** With a second screen or a projector connected it opens there, filling it, and the typing stays where it was. With one screen it opens as a window to place yourself or to capture for a stream. In the stage window, F or a double-click fills the screen, Esc leaves full screen and then closes it, and Space plays and stops.
+- **View > Stage Options** chooses code and blocks, code only, blocks only or light cycles only; what becomes of the trails; colour or white on black; the size of the code; **Follow the Song**, which can be turned off to keep the stage on the code in the editor while it plays; and full screen (Ctrl+Alt+F). The choices are remembered. The stage itself never opens unasked.
+- With **reduced motion** on, the blocks keep one height and only brighten for the beat they sound in, the playhead moves once a beat, and there are no light cycles.
 
 ### Accessibility
 
@@ -905,6 +935,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/exporting.py` | Exports in the background: the song, a section, or a file for each track; `tests/test_export.py` measures them against each other |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
 | `tesserae/recovery.py` | The copy kept of unsaved work; `tests/test_recovery.py` kills the app and gets it back |
+| `tesserae/stage.py` | The stage: the window for an audience; `tests/test_stage.py` drives it offscreen |
 | `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
 | `tests/test_space.py` | Pace, lattice, edges, crossing, the board view, the form map and the top bar |
 

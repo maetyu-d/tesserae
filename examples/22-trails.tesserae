@@ -1,0 +1,265 @@
+{
+  "tempo": 118,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// 22 · Trails: a song made to be watched. Every note sends a light cycle out over the stage, and each\n//   section shows a different thing they do.\n// New here: View > Stage, and in View > Stage Options, Light Cycles Only and Trails That Stay\n// Try: choose those two and play from the top. Then, in the last section, change one hold: 28 to 4.\n// Next: that is the course. File > New starts an empty song of your own.\n\n// Louder runs further. Held longer runs longer. High turns often, low runs straight.\n// A chord sends a cycle out for each of its notes. Each section starts on a clean floor.\nscale(\\minor, root: D3)\ndef tune = steps([7, _, 9, 11, _, 9, 7, 4, _, 6, 7, _, 4, _, 2, _], step: 1/2)\n// one room round the whole song\nfx(\\reverb, to: \\all, mix: 0.16, room: 0.8)\n",
+  "form": "// one cycle, then four at a time, then paths that cross, then a rise, a race, a pile-up, and calm\nOne | Fan | Weave | Swell | Race | Crash | Still | @\n",
+  "tracks": [
+    {
+      "id": 1,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "set(amp: 0.36)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 2,
+      "name": "clap",
+      "instrument": "clapOto309",
+      "code": "set(amp: 0.26)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 3,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.09)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 4,
+      "name": "low",
+      "instrument": "boustroSH101Sub",
+      "code": "scale(\\minor, root: D1)\nset(amp: 0.27)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "chords",
+      "instrument": "boustroSH101PWM",
+      "code": "// slow to open, so a chord swells as its four cycles spread\nset(amp: 0.1, attack: 0.08, release: 0.6)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "arp",
+      "instrument": "boustroSH101Pluck",
+      "code": "fx(\\delay, beats: 3/4, feedback: 0.35, mix: 0.25)\nset(amp: 0.16)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 7,
+      "name": "lead",
+      "instrument": "FMRhodes1",
+      "code": "fx(\\chorus, mix: 0.4)\nset(amp: 0.55)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 8,
+      "name": "One",
+      "bars": 4,
+      "code": "// one note, one cycle. Each track plays once, each higher than the last, so each turns more often\n"
+    },
+    {
+      "id": 9,
+      "name": "Fan",
+      "bars": 8,
+      "code": "// a chord fans out: a cycle for every note, each its own way\n"
+    },
+    {
+      "id": 10,
+      "name": "Weave",
+      "bars": 8,
+      "code": "// high and low together: the low ones cut long lines, the high ones fill in between\n"
+    },
+    {
+      "id": 11,
+      "name": "Swell",
+      "bars": 4,
+      "code": "// the same notes, louder and louder: each cycle gets further than the one before\n"
+    },
+    {
+      "id": 12,
+      "name": "Race",
+      "bars": 8,
+      "code": "// everybody at once\n"
+    },
+    {
+      "id": 13,
+      "name": "Crash",
+      "bars": 4,
+      "code": "// too many for the floor. The last bar is empty, and the picture stands\n"
+    },
+    {
+      "id": 14,
+      "name": "Still",
+      "bars": 8,
+      "code": "// the first four notes again, together, held for seven bars: four cycles with the whole floor\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 4,
+      "section": 8,
+      "code": "note(0, step: 16, hold: 4)\n"
+    },
+    {
+      "track": 5,
+      "section": 8,
+      "code": "rest(4) | note(4, step: 12, hold: 4)\n"
+    },
+    {
+      "track": 7,
+      "section": 8,
+      "code": "rest(8) | note(9, step: 8, hold: 4)\n"
+    },
+    {
+      "track": 6,
+      "section": 8,
+      "code": "rest(12) | note(14, step: 4, hold: 4)\n"
+    },
+    {
+      "track": 5,
+      "section": 9,
+      "code": "chord(0, voices: 4, step: 4, hold: 4) | chord(5, voices: 4, step: 4, hold: 4) | chord(2, voices: 4, step: 4, hold: 4) | chord(6, voices: 4, step: 4, hold: 4)\n"
+    },
+    {
+      "track": 4,
+      "section": 9,
+      "code": "note(0, step: 8, hold: 7) | note(2, step: 8, hold: 7)\n"
+    },
+    {
+      "track": 4,
+      "section": 10,
+      "code": "note(0, step: 4, hold: 3) | note(5, step: 4, hold: 3) | note(2, step: 4, hold: 3) | note(6, step: 4, hold: 3)\n"
+    },
+    {
+      "track": 7,
+      "section": 10,
+      "code": "play(tune)\n"
+    },
+    {
+      "track": 6,
+      "section": 10,
+      "code": "rest(16) | play(arp([0, 2, 4, 7], \\updown, step: 1), beats: 16)\n"
+    },
+    {
+      "track": 1,
+      "section": 10,
+      "code": "note(step: 4)\n"
+    },
+    {
+      "track": 6,
+      "section": 11,
+      "code": "// a run of quarter notes from a whisper to full\nnote([0, 4], hits: 16, step: 16, hold: 1/2, accent: curve([0.04, 0.3, 1.6]))\n"
+    },
+    {
+      "track": 3,
+      "section": 11,
+      "code": "note(hits: 32, step: 16, accent: curve([0.03, 0.3, 1.8]))\n"
+    },
+    {
+      "track": 4,
+      "section": 11,
+      "code": "note(4, step: 16, hold: 14)\n"
+    },
+    {
+      "track": 1,
+      "section": 12,
+      "code": "note(step: 1)\n"
+    },
+    {
+      "track": 2,
+      "section": 12,
+      "code": "rest(1) | note(step: 1)\n"
+    },
+    {
+      "track": 3,
+      "section": 12,
+      "code": "note(hits: 2, step: 1, accent: [0.4, 1.4])\n"
+    },
+    {
+      "track": 4,
+      "section": 12,
+      "code": "note(0, hits: 4, step: 3, hold: 1/2) | rest(1) | note(5, hits: 4, step: 3, hold: 1/2) | rest(1)\n"
+    },
+    {
+      "track": 5,
+      "section": 12,
+      "code": "chord(0, voices: 4, step: 4, hold: 1) | chord(5, voices: 4, step: 4, hold: 1) | chord(2, voices: 4, step: 4, hold: 1) | chord(6, voices: 4, step: 4, hold: 1)\n"
+    },
+    {
+      "track": 7,
+      "section": 12,
+      "code": "play(tune)\n"
+    },
+    {
+      "track": 1,
+      "section": 13,
+      "code": "note(hits: 24, step: 12) | rest(4)\n"
+    },
+    {
+      "track": 2,
+      "section": 13,
+      "code": "rest(1) | note(hits: 11, step: 11) | rest(4)\n"
+    },
+    {
+      "track": 3,
+      "section": 13,
+      "code": "note(hits: 48, step: 12) | rest(4)\n"
+    },
+    {
+      "track": 6,
+      "section": 13,
+      "code": "note([4, 7], hits: 48, step: 12, hold: 1/4) | rest(4)\n"
+    },
+    {
+      "track": 5,
+      "section": 13,
+      "code": "chord(4, voices: 4, hits: 12, step: 12, hold: 1/2) | rest(4)\n"
+    },
+    {
+      "track": 4,
+      "section": 13,
+      "code": "note(4, hits: 24, step: 12, hold: 1/4) | rest(4)\n"
+    },
+    {
+      "track": 4,
+      "section": 14,
+      "code": "note(0, step: 32, hold: 28)\n"
+    },
+    {
+      "track": 5,
+      "section": 14,
+      "code": "note(4, step: 32, hold: 28)\n"
+    },
+    {
+      "track": 7,
+      "section": 14,
+      "code": "note(9, step: 32, hold: 28)\n"
+    },
+    {
+      "track": 6,
+      "section": 14,
+      "code": "note(14, step: 32, hold: 28)\n"
+    }
+  ],
+  "next_id": 15,
+  "version": 2
+}
