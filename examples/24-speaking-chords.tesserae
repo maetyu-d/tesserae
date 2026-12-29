@@ -2,8 +2,8 @@
   "tempo": 104,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 24 · Speaking Chords: one track gives another its shape. The chords never stop, and what you hear of them is\n//   the rhythm of a drum or the vowels of a voice.\n// New here: fx(\\vocode, by: ) and fx(\\transfer, by: ), where by: names the track that does the shaping\n// Try: unmute voice to hear what is shaping the chords in Vowels. Then change by: \\voice there to by: \\beat.\n// Next: that is the course. File > New starts an empty song of your own.\n\n// beat and voice are muted, and still work: a track is heard by the others before its fader.\nscale(\\minor, root: A2)\nfx(\\reverb, to: \\all, mix: 0.14, room: 0.75)\n",
-  "form": "// the chords as they are, then shaped by a drum, by a voice, by the voice more smoothly, and by both in turn\nPlain | Drum | Vowels | Smooth | Both | Plain(bars: 2) | @\n",
+  "setup": "// 24 · Speaking Chords: one track gives another its shape. The chords never stop, and what you hear of them is\n//   the rhythm of a drum or the vowels of a voice.\n// New here: fx(\\vocode, by: ) and fx(\\transfer, by: ), where by: names the track that does the shaping; shift: and hold:\n// Try: unmute voice to hear what is shaping the chords in Vowels. Then change by: \\voice there to by: \\beat.\n// Next: that is the course. File > New starts an empty song of your own.\n\n// beat and voice are muted, and still work: a track is heard by the others before its fader.\nscale(\\minor, root: A2)\nfx(\\reverb, to: \\all, mix: 0.14, room: 0.75)\n",
+  "form": "// the chords as they are, then shaped by a drum, by a voice, by the voice more smoothly, by both in turn, and by\n// a voice that grows small and then stops on one vowel\nPlain | Drum | Vowels | Smooth | Both | Held | Plain(bars: 2) | @\n",
   "tracks": [
     {
       "id": 1,
@@ -90,6 +90,12 @@
       "name": "Both",
       "bars": 8,
       "code": "// two bars of each\n"
+    },
+    {
+      "id": 12,
+      "name": "Held",
+      "bars": 8,
+      "code": "// shift: moves the vowels and not the notes; hold: 1 keeps the one being said\n"
     }
   ],
   "cells": [
@@ -182,8 +188,28 @@
       "track": 5,
       "section": 11,
       "code": "note(0, hits: 8, step: 8, hold: 0.6) | note(5, hits: 8, step: 8, hold: 0.6)\n"
+    },
+    {
+      "track": 6,
+      "section": 12,
+      "code": "// from a large voice to a small one, over four bars. Then a chord that begins to speak, and stays on that vowel\nfx(\\vocode, by: \\voice, gain: 3, shift: over([-12, 12])) | chord(0, voices: 4, step: 16, hold: 16) | fx(\\vocode, by: \\voice, gain: 3, shift: 0) | chord(5, voices: 4, step: 1, hold: 16) | fx(\\vocode, by: \\voice, gain: 3, shift: 0, hold: 1) | rest(15)\n"
+    },
+    {
+      "track": 4,
+      "section": 12,
+      "code": "set(vowel: [0, 2, 4, 1, 3]) | note([0, 0, 2, 0, 4], hits: 5, step: 4, hold: 0.7)\n"
+    },
+    {
+      "track": 1,
+      "section": 12,
+      "code": "note(step: 2)\n"
+    },
+    {
+      "track": 5,
+      "section": 12,
+      "code": "note(0, step: 16, hold: 15) | note(5, step: 16, hold: 15)\n"
     }
   ],
-  "next_id": 12,
+  "next_id": 13,
   "version": 2
 }

@@ -93,7 +93,7 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
-| 24 | `24-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell |
+| 24 | `24-speaking-chords` | Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves. | fx(\vocode, by: ) and fx(\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold: |
 
 ## Dividing the grid
 
@@ -627,14 +627,19 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 - **Passed by the form.** Settings are ordinary values, so `Verse(wet: 0.6)` in the form and `fx(\reverb, mix: wet)` in the section's code give each playing its own amount.
 
 **One track shaping another.** `fx(\vocode, by: \talk)` in a track's code gives that track the changing tone and rhythm of the track named `talk`: chords that say what a voice says, or that sound only where a drum is struck. What you hear keeps its own notes. `fx(\transfer, by: \talk)` does the same more finely and smoothly.
-- **Which to use.** `\vocode` is a bank of 24 filters and answers in about 4 milliseconds, so it keeps time with drums. `\transfer` works by Fourier transform and answers in about 20, which suits voices and slow sounds. It also costs the processor about a third as much.
+- **Which to use.** `\vocode` is a bank of 24 filters and answers in about 4 milliseconds, so it keeps time with drums. `\transfer` works by Fourier transform and answers in about 20, which suits voices and slow sounds. It also costs the processor under a third as much.
 - **To hear only the result,** mute the track named by `by:`. It is heard before its fader, so muting it or turning it down changes nothing about how it shapes the other. Its own effects do count.
 - **What works well.** Shape something bright and steady: a sound can only be shaped where it has something to shape. The other track can be anything that plays: notes, a chopped recording, or an audio file with `replay( )`.
-- **Settings.** `gain:` makes up the level, since a quiet track gives a quiet result. `release:` (`\vocode`) is how many seconds each band takes to fall: 0.2 blurs words into one another. `smooth:` (`\transfer`) is how much fine detail is evened out: higher keeps less of the other track's own notes.
+- **Settings of both.** `gain:` makes up the level, since a quiet track gives a quiet result.
+- **Settings of `\vocode`.** `release:` is how many seconds each band takes to fall: 0.2 blurs words into one another.
+  - `breath: 1` mixes in noise where the other track is mostly noise, as in an s or a t, so words are clearer. It matters most when the shaped sound is dull, with little of its own up there. It makes no sound while the shaped track is silent.
+  - `shift:` moves the other's tone by semitones and leaves the notes alone: `shift: 7` is a smaller voice, `shift: -7` a larger one, and `shift: over([-12, 12])` goes from one to the other.
+  - `hold: 1` keeps the tone as it is at that moment, a vowel for example, however long the chord lasts; `hold: 0` lets it move again. Ask for it while the other track is sounding: held in a gap, it keeps the silence.
+- **Settings of `\transfer`.** `smooth:` is how much fine detail is evened out: higher keeps less of the other track's own notes.
 - **As with any effect,** `mix:` can sweep it in, `to:` puts it on a bus or the whole song, and it can last for a cell, a section or the song. Asked for again with another `by:`, it changes over from that beat.
 - **What it cannot do.** Two tracks cannot shape each other in the same section, and an instrument with no `out` can neither shape nor be shaped.
 
-`examples/24-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, and by each in turn.
+`examples/24-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, by each in turn, and by a voice that is moved and then held.
 
 Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
 
@@ -657,7 +662,7 @@ Effects on one thing run in the order they were first asked for, and each thing 
 | `\shift` | pitch moved up or down | `mix` 1, `semitones` 12, `grain` 0.1 |
 | `\transfer` | shaped by another track, smoothly | `by` a track, `mix` 1, `gain` 1, `smooth` 3 |
 | `\tremolo` | the level wavering | `mix` 1, `rate` 6, `depth` 0.6 |
-| `\vocode` | shaped by another track, in time | `by` a track, `mix` 1, `gain` 1, `release` 0.01 |
+| `\vocode` | shaped by another track, in time | `by` a track, `mix` 1, `gain` 1, `release` 0.01, `breath` 0, `shift` 0, `hold` 0 |
 | `\width` | wider, or narrowed to mono at 0 | `mix` 1, `amount` 1.5 |
 
 **In the window.** Effects are drawn as bars along time, each named with its settings and coloured by the kind of thing it does: space, time, filter, dirt, movement, level or pitch.

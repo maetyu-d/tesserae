@@ -381,6 +381,40 @@ class Effects(unittest.TestCase):
             self.assertLess(first, later * 1.3, name)       # a chord that is only just starting is not thrown up
         self.assertGreater(self.level(self.samples(("", "")), 0.6, 0.95), 0.01)
 
+    def test_what_vocode_can_do_with_the_other_sound(self):
+        fx = lambda more: ("fx(\\vocode, by: \\two)" + more, "")
+        plain = self.samples(fx(""))
+        code = "scale(\\midi) | set(amp: 0.1) | note([57, 64, 69], step: 1/8, hold: 8) | fx(\\vocode, by: \\two, hold: 1) | rest(63/8)"
+        kept = self.samples(fx(""), change=lambda p, s: p.set_cell(p.tracks[0], p.sections[0], code))       # taken while two sounds
+        self.assertLess(self.level(plain, 0.6, 0.95), 0.001)
+        early, late = self.level(kept, 0.6, 0.95), self.level(kept, 3.0, 3.4)
+        self.assertGreater(early, 0.05)
+        self.assertAlmostEqual(late / early, 1, delta=0.1)
+        self.assertEqual(max(map(abs, self.samples(fx("\nfx(\\vocode, by: \\two, hold: 1)")))), 0)       # held before two is heard
+
+        def height(shift):
+            """How high what comes out lies: how fast it moves for how loud it is."""
+            def change(p, score):
+                p.tracks[0].instrument = "superSaw"
+                p.set_cell(p.tracks[0], p.sections[0], "scale(\\midi) | set(amp: 0.2, att: 0.01, fAtt: 0.01) | note([33, 40, 45], step: 8, hold: 8)")
+                p.set_cell(p.tracks[1], p.sections[0], "scale(\\midi) | set(amp: 0.4) | note(69, step: 2, hold: 1)")
+            x = self.samples((f"fx(\\vocode, by: \\two, shift: {shift})", ""), change=change)[4800:19200]
+            return (sum((a - b) ** 2 for a, b in zip(x, x[1:])) / sum(a * a for a in x)) ** 0.5
+        low, middle, high = height(-12), height(0), height(12)
+        self.assertGreater(middle, low * 1.4)           # an octave each way, and the notes are the same
+        self.assertGreater(high, middle * 1.4)
+
+    def test_breath_is_noise_where_the_other_is_noise(self):
+        def heard(more, hit, chord=self.LONG):
+            def change(p, score):
+                p.tracks[1].instrument = hit
+                p.set_cell(p.tracks[0], p.sections[0], chord)
+            x = self.samples((f"fx(\\vocode, by: \\two{more})", ""), change=change)[:9600]
+            return (sum((a - 2 * b + c) ** 2 for a, b, c in zip(x, x[1:], x[2:])) / len(x)) ** 0.5      # how much of it is high
+        self.assertGreater(heard(", breath: 1", "hihatElectro"), heard("", "hihatElectro") * 4)
+        self.assertLess(heard(", breath: 1", "boustroTone"), heard("", "boustroTone") * 1.1 + 1)            # a tone has none
+        self.assertLess(heard(", breath: 1", "hihatElectro", "rest(8)"), 1)                                 # nor does a silent track
+
     def test_shaping_does_not_depend_on_the_order_of_the_tracks(self):
         codes = (self.SHAPED[0], "fx(\\lowpass, cutoff: 200)")
         self.assertEqual(self.samples(codes), self.samples(codes, swap=True))

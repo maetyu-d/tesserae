@@ -184,7 +184,7 @@
     "file": "24-speaking-chords",
     "title": "Speaking Chords",
     "about": "Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves.",
-    "new": "fx(\\vocode, by: ) and fx(\\transfer, by: ), a muted track that shapes another, changing by: half way through a cell"
+    "new": "fx(\\vocode, by: ) and fx(\\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold:"
    }
   ]
  }

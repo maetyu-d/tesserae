@@ -69,15 +69,24 @@ make.(\width, 1, { |sig, amount=1.5|
 // sound that is only just starting, or is nearly silent, from being thrown up to many times its level.
 // A bank of filters: about four milliseconds late, so it keeps time with drums. It needs more
 // wires than scsynth has unless told otherwise, so tesserae starts it with -w 256.
-make.(\vocode, 1, { |sig, gain=1, release=0.01|
+//   shift   semitones to move the other's tone by, without moving the notes: each band listens lower or higher
+//   hold    1 keeps the tone as it was at that moment, until it is 0 again
+//   breath  noise mixed in where the other is mostly noise, as in an s or a t, which few sounds have enough top for.
+//           It has the upper bands to itself, so it is as loud as the other's, and is heard only while the sound is
+make.(\vocode, 1, { |sig, gain=1, release=0.01, shift=0, hold=0, breath=0|
     var key = In.ar(\by.kr(0), 2).sum * 0.5, sum = 0, bands = 24;
     var ratio = (11000 / 90) ** (1 / (bands - 1)), rq = (ratio.sqrt - ratio.sqrt.reciprocal) * 1.25;
-    var falls = Lag.kr(release, 0.02).clip(0.002, 4);
+    var falls = Lag.kr(release, 0.02).clip(0.002, 4), moved = shift.clip(-36, 36).neg.midiratio, open = hold < 0.5;
+    var high = Amplitude.ar(HPF.ar(key, 4000), 0.002, 0.02), low = Amplitude.ar(LPF.ar(key, 1500), 0.002, 0.02);
+    var hiss = Gate.ar(((high / (high + low).max(0.0001)) - 0.3 * 4).clip(0, 1), open);
+    var air = WhiteNoise.ar([1, 1]) * hiss * (Amplitude.ar(sig, 0.005, 0.1).reduce(\max) * 50).clip(0, 1) * breath.clip(0, 4);
     bands.do { |i|
-        var freq = 90 * (ratio ** i), slow = falls.max(1.5 / freq);
-        var other = Amplitude.ar(BPF.ar(BPF.ar(key, freq, rq), freq, rq), (slow * 0.3).min(0.01), slow);
+        var freq = 90 * (ratio ** i), slow = falls.max(1.5 / freq), from = (freq * moved).clip(20, 18000);
+        var other = Amplitude.ar(BPF.ar(BPF.ar(key, from, rq), from, rq), (slow * 0.3).min(0.01), slow);
         var own = BPF.ar(BPF.ar(sig, freq, rq), freq, rq);
+        other = Gate.ar(other, open);
         sum = sum + (own * (other / Amplitude.ar(own, 0, 0.05).reduce(\max).max(0.003)));
+        if(freq > 2500) { sum = sum + (BPF.ar(BPF.ar(air, freq, rq), freq, rq) * other * (SampleRate.ir / 2 / (freq * rq)).sqrt) };
     };
     sum * gain.clip(0, 20) * 2 });
 // The same by Fourier transform: finer and smoother, and about twenty milliseconds late.
