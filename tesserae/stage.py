@@ -761,10 +761,10 @@ class Stage(QWidget):
 
     def unit(self):
         """The height of the code's letters in pixels: everything else is sized from the window too."""
-        return max(9.0, self.height() / TEXTS[self.text])
+        return max(9.0, min(self.height(), self.width()) / TEXTS[self.text])
 
     def small(self):
-        return max(10.0, min(self.height() / 46.0, self.unit()))
+        return max(10.0, min(self.height() / 46.0, self.width() / 46.0, self.unit()))
 
     def layer(self, clear):
         fine = self.devicePixelRatioF()

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, exporting, frozen, importing, instruments, lang, recovery, soundfiles, stage
+from . import audio, bake, exporting, film, frozen, importing, instruments, lang, recovery, soundfiles, stage
 from .model import Project, Track
 from .score import FORM_BARS, Score
 
@@ -44,6 +44,8 @@ VOICE_H = 56            # a voice's row under its track: read-only, so shorter
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LINE_H = 15            # a line of code in an arrangement cell
 SECTION_COLOURS = ["#5b8cff", "#c77dff", "#2ee6a6", "#ffb454", "#ff6b8b", "#a6e22e", "#40d9e6", "#ff9e64"]
+STAGE_SHOWS = (("both", "Code and Blocks"), ("code", "Code Only"), ("blocks", "Blocks Only"), ("cycles", "Light Cycles Only"),
+               ("lines", "Lines Only"))
 TRACK_COLOURS = ["#ffb02e", "#38b6ff", "#ff5c8a", "#7ddc4a", "#b07cff", "#ff7a3d", "#2fd6b5", "#f5d93a"]
 BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD = "#17181c", "#22242a", "#34363e", "#f0f0f3", "#aeb2be", "#ffd9a0", "#ff6b5e"
 BASE, RAISED, FAINT = "#1b1c21", "#2b2d35", "#5c5f6a"
@@ -3651,7 +3653,9 @@ class Exporting(QDialog):
 
     WHAT = (("song", "The whole song"), ("section", "One section"), ("bars", "A range of bars"), ("sections", "Each section, as a file of its own"))
     PARTS = (("mix", "One mix"), ("tracks", "A file for each track"), ("buses", "A file for each bus"))
-    FORM = (("wav", "WAV"), ("aiff", "AIFF"))
+    FORM = (("wav", "WAV"), ("aiff", "AIFF"), ("mp4", "Video of the stage (MP4)"))
+    SIZE = (("1080", "1920 \u00d7 1080"), ("4k", "3840 \u00d7 2160"), ("square", "1080 \u00d7 1080, square"), ("tall", "1080 \u00d7 1920, upright"))
+    FPS = ((30, "30 a second"), (60, "60 a second"))
     DEPTH = (("16", "16-bit"), ("24", "24-bit"), ("float", "32-bit float"))
     RATE = ((44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz"))
     LEVEL = (("heard", "As heard, through the limiter"), ("open", "Before the limiter, as it is"), ("peak", "Loudest peak at \u22121 dB"),
@@ -3720,6 +3724,7 @@ class Exporting(QDialog):
         self.to = QLabel("to")
         self.what = box("What", self.WHAT, (self.section, self.first, self.to, self.last))
         self.parts = box("As", self.PARTS)
+        self.parts_row = form.rowCount() - 1
         self.depth, self.rate = QComboBox(), QComboBox()
         for made, name, choices in ((self.depth, "Bit depth", self.DEPTH), (self.rate, "Sample rate", self.RATE)):
             made.setAccessibleName(name)
@@ -3727,6 +3732,19 @@ class Exporting(QDialog):
                 made.addItem(words, value)
             made.currentIndexChanged.connect(self.changed)
         self.form = box("Format", self.FORM, (self.depth, self.rate))
+        self.shows, self.size, self.fps = QComboBox(), QComboBox(), QComboBox()
+        for made, name, choices in ((self.shows, "What the video shows", STAGE_SHOWS), (self.size, "Picture size", self.SIZE),
+                                    (self.fps, "Pictures a second", self.FPS)):
+            made.setAccessibleName(name)
+            for value, words in choices:
+                made.addItem(words, value)
+            made.currentIndexChanged.connect(self.changed)
+        self.shows.setToolTip("Its colours, text and trails are as View > Stage Options has them.")
+        self.seen = QHBoxLayout()
+        self.seen.addWidget(self.shows, 1)
+        self.seen.addWidget(self.size)
+        self.seen.addWidget(self.fps)
+        form.addRow("Picture", self.seen)
         self.level = box("Level", self.LEVEL)
         self.tail = number("Seconds after the last bar", 0, 60, 4, QDoubleSpinBox)
         self.tail.setDecimals(1)
@@ -3736,6 +3754,7 @@ class Exporting(QDialog):
         self.takes.setToolTip("More than one, and each is a file in which chance falls another way.")
         form.addRow("Performances", self.takes)
         column.addLayout(form)
+        self.rows = form
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.PlainText)
@@ -3775,7 +3794,8 @@ class Exporting(QDialog):
         self.last.setValue(max(o.bars) if o.what == "bars" else self.last.maximum())
         self.put(self.parts, o.parts)
         self.fill_levels(o.parts)
-        for made, value in ((self.form, o.form), (self.depth, o.depth), (self.rate, o.rate), (self.level, o.level), (self.ending, o.ending)):
+        for made, value in ((self.form, o.form), (self.depth, o.depth), (self.rate, o.rate), (self.level, o.level), (self.ending, o.ending),
+                            (self.shows, o.shows), (self.size, o.size), (self.fps, o.fps)):
             self.put(made, value)
         self.tail.setValue(o.tail)
         self.takes.setValue(o.takes)
@@ -3800,20 +3820,27 @@ class Exporting(QDialog):
     def options(self):
         return exporting.Options(what=self.what.currentData(), section=self.section.currentData() or "", bars=(self.first.value(), self.last.value()),
                                  parts=self.parts.currentData(), form=self.form.currentData(), depth=self.depth.currentData(), rate=self.rate.currentData(),
-                                 level=self.level.currentData(), ending=self.ending.currentData(), tail=self.tail.value(), takes=self.takes.value()).sound()
+                                 level=self.level.currentData(), ending=self.ending.currentData(), tail=self.tail.value(), takes=self.takes.value(),
+                                 shows=self.shows.currentData(), size=self.size.currentData(), fps=self.fps.currentData()).sound()
 
     @staticmethod
     def same(a, b):
-        """Whether two sets of options are the same but for which section or bars they are of, and seconds that are not used."""
-        strip = lambda o: {**o.to_dict(), "section": "", "bars": None, "tail": o.tail if o.ending == "tail" else 0}
+        """Whether two sets of options are the same but for which section or bars they are of, and what is not used."""
+        strip = lambda o: {**o.to_dict(), "section": "", "bars": None, "tail": o.tail if o.ending == "tail" else 0,
+                           **({} if o.form == "mp4" else {"shows": "", "size": "", "fps": 0})}
         return strip(a) == strip(b)
 
     def changed(self, *_):
         if self.filling:
             return
         self.filling = True
-        self.fill_levels(self.parts.currentData())
+        video = self.form.currentData() == "mp4"
+        self.fill_levels("mix" if video else self.parts.currentData())
         self.filling = False
+        self.rows.setRowVisible(self.seen, video)
+        self.rows.setRowVisible(self.parts_row, not video)      # its sound is the one mix, and in the one form
+        for made in (self.depth, self.rate):
+            made.setVisible(not video)
         o = self.options()
         self.section.setVisible(o.what == "section")
         for part in (self.first, self.to, self.last):
@@ -3842,8 +3869,9 @@ class Exporting(QDialog):
         self.able = True
         each = len(names) // max(1, len(seconds))
         after = {"rung": 2.0, "tail": o.tail, "cut": 0.0, "loop": 0.0}[o.ending]
-        size = sum((t + after) * o.rate * 2 * {"16": 2, "24": 3, "float": 4}[o.depth] for t in seconds) * each
-        kind = f"{dict(self.DEPTH)[o.depth]} {dict(self.FORM)[o.form]} at {dict(self.RATE)[o.rate]}"
+        rate = (film.bits(o.size, o.fps) + film.SOUND_BITS) / 8 if o.form == "mp4" else o.rate * 2 * {"16": 2, "24": 3, "float": 4}[o.depth]
+        size = sum(t + after for t in seconds) * rate * each
+        kind = f"video, {dict(self.SIZE)[o.size].split(',')[0]} at {o.fps} pictures a second" if o.form == "mp4" else f"{dict(self.DEPTH)[o.depth]} {dict(self.FORM)[o.form]} at {dict(self.RATE)[o.rate]}"
         longest = lasting(max(seconds) + (o.tail if o.ending == "tail" else 0.0))
         said = (f"1 file, {kind}: {longest}" if len(names) == 1 else f"{len(names)} files, {kind}: {longest}" +
                 (" each" if len(seconds) == 1 else " the longest")) + f", about {megabytes(size)}" + (" in all." if len(names) > 1 else ".")
@@ -4390,8 +4418,7 @@ class Main(QMainWindow):
         kept = self.settings
         self.stage_look = dict(shows=kept.value("stage/shows", "both"), colours=kept.value("stage/colours", "colour"),
                                text=kept.value("stage/text", "medium"), trails=kept.value("stage/trails", "fade"))
-        for kind, choices in (("shows", (("both", "Code and Blocks"), ("code", "Code Only"), ("blocks", "Blocks Only"),
-                                         ("cycles", "Light Cycles Only"), ("lines", "Lines Only"))),
+        for kind, choices in (("shows", STAGE_SHOWS),
                               ("trails", (("fade", "Trails That Fade"), ("stay", "Trails That Stay"), ("off", "No Light Cycles"))),
                               ("colours", (("colour", "Colour"), ("mono", "White on Black"))),
                               ("text", (("small", "Small Text"), ("medium", "Medium Text"), ("large", "Large Text")))):
@@ -6520,6 +6547,7 @@ class Main(QMainWindow):
         base = exporting.file_name(Path(self.path or self.source or "song").stem)
         folder = self.settings.value("export/folder", "") or ""
         work = exporting.Export(self.project, self.files, self.library, self.score.effects)
+        work.look, work.name = dict(self.stage_look), Path(self.path).stem if self.path else "Untitled"
         try:
             names = exporting.Export(self.project, self.files, self.library, self.score.effects, self.score).names(o, base)
         except audio.AudioError as e:

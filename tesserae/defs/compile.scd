@@ -57,5 +57,10 @@ SynthDef(\tesseraeFile, { |out=0, buf=0, amp=1, top=1000|
 SynthDef(\tesseraeWeigh, { |out=0, buf=0, a0=1, a1=0, a2=0, b1=0, b2=0, c0=1, c1=0, c2=0, d1=0, d2=0|
     Out.ar(out, SOS.ar(SOS.ar(DiskIn.ar(2, buf), a0, a1, a2, b1, b2), c0, c1, c2, d1, d2))
 }).writeDefFile(thisProcess.nowExecutingPath.dirname);
+// A meter's level, kept in a buffer as it goes, once for each block of sound: what the blocks on the stage stand as high
+// as in a film of it.
+SynthDef(\tesseraeTrace, { |meter=0, buf=0|
+    RecordBuf.kr(In.kr(meter, 1), buf, loop: 0)
+}).writeDefFile(thisProcess.nowExecutingPath.dirname);
 0.exit;
 )

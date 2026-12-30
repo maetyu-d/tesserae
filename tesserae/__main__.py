@@ -7,7 +7,11 @@ def main():
     p = argparse.ArgumentParser(prog="tesserae", description="A grid of code cells that plays through scsynth.")
     p.add_argument("project", nargs="?", type=Path)
     p.add_argument("--render", type=Path, metavar="WAV", help="write the project to a WAV file and exit")
+    p.add_argument("--film", type=Path, help=argparse.SUPPRESS)        # what tesserae starts itself with to draw a video
     a = p.parse_args()
+    if a.film:
+        from . import film
+        return film.run(a.film)
     if a.render:
         if not a.project:
             p.error("--render needs a project")

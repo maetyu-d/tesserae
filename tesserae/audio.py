@@ -19,6 +19,7 @@ STRIP, LIMITER = "tesseraeStrip", "tesseraeLimiter"
 RECORD, REPLAY = "tesseraeRecord", "tesseraeReplay"
 TAKE, STREAM = "tesseraeTake", "tesseraeStream"
 OWN = (STRIP, LIMITER, RECORD, REPLAY, TAKE, STREAM)
+TRACE = "tesseraeTrace"         # for a film: how loud each track is, all the way along
 FILE, WEIGH = "tesseraeFile", "tesseraeWeigh"       # for writing an export out, and measuring it
 TAPE = 1003           # the group the recorders run in: after everything else, before the limiter
 # Between the notes and the limiter, in this order: each track's effects, the track strips, each bus's
@@ -634,12 +635,14 @@ class Job:
     body: float = 0.0       # how long it lasts without what rings on
 
 
-def prepare(project, score, library, rate=48000, span=None, only=None, limited=True, tape=None, tail=TAIL):
+def prepare(project, score, library, rate=48000, span=None, only=None, limited=True, tape=None, tail=TAIL, traces=None):
     """Work out how to write the song, or the beats of it in `span`, as they sound when played from there: a Job.
     `only` leaves out every track but one, which is heard through its bus and the whole song's effects. tape is the
     song's own mix, as `mixdown` writes it, for that track to replay recordings of, or for this part of the song to replay
     those made before it; without it what is recorded is what is heard here. limited: whether the limiter is on.
-    `only` may be several tracks, which are then heard together. tail: seconds after the last bar."""
+    `only` may be several tracks, which are then heard together. tail: seconds after the last bar.
+    traces is a folder for how loud each track is all the way along, as its meter has it: a file for each, named after its
+    id, as `trace` reads them."""
     m = score.tempo_map
     group = None if only is None else tuple(only) if isinstance(only, (list, tuple, set)) else (only,)
     chosen = {t.id for t in group or ()}
@@ -763,6 +766,13 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
         timed.append((when, mix.take(track, buffers[found], level(track), into, seconds, wet)[1]))
     timed = sorted((x for x in timed if x[1]), key=lambda x: x[0])
     total = over + tail
+    if traces is not None:
+        first += definition_messages([DEFS / f"{TRACE}.scsyndef"])
+        for i, track in enumerate(filter(mine, project.tracks)):
+            buffer = MOST_BUFFERS // 2 - 1 - i          # between the rendered cells' and the named sounds'
+            first += [message("/b_alloc", buffer, math.ceil((total + pre + LATE) * rate / 64) + 1, 1),
+                      message("/s_new", TRACE, mix.node(), 1, ROOT, "meter", mix.meter(("track", track.id)), "buf", buffer)]
+            timed.append((total, [message("/b_write", buffer, str(Path(traces) / f"{track.id}.wav"), "WAV", "float", -1, 0, 0)]))
     return Job(osc_score(first, timed, total + LATE, pre), total, limited, tuple(sorted(mix.missed)), over)
 
 
@@ -772,6 +782,14 @@ def write(job, path, rate=48000, kind="int16", progress=None, stop=None):
         raw = Path(tmp) / "out.wav"
         nrt(job.osc, raw, rate, job.seconds + preroll(rate), kind, progress, stop)
         cut(raw, path, start_of(job, rate), round(job.seconds * rate))
+
+
+def trace(path, rate=48000):
+    """What `prepare` had written of how loud a track was: an amplitude for each block of 64 frames, from where the song begins."""
+    data = Path(path).read_bytes()
+    out = array.array("f")
+    out.frombytes(data[data_start(path):][:(len(data) - data_start(path)) // 4 * 4])
+    return out[round(preroll(rate) * rate / 64):]
 
 
 def start_of(job, rate):

@@ -9,12 +9,13 @@ import math
 import operator
 import random
 import re
+import shutil
 import struct
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from . import audio
+from . import audio, film
 from .model import Project
 from .score import Score
 
@@ -23,7 +24,7 @@ RING = 20.0             # seconds, at most, that an ending is waited for
 QUIET = 10 ** (-66 / 20)        # under this it has rung out
 CEILING = 10 ** (-1 / 20)       # the peak that a level is brought to: -1 dB
 TARGET = -14.0          # LUFS, which the streaming services play at
-FORMS = {"wav": ("WAV", ".wav"), "aiff": ("AIFF", ".aiff")}
+FORMS = {"wav": ("WAV", ".wav"), "aiff": ("AIFF", ".aiff"), "mp4": ("MP4", ".mp4")}
 DEPTHS = {"16": "int16", "24": "int24", "float": "float"}
 RATES = (44100, 48000, 96000)
 
@@ -35,19 +36,25 @@ class Options:
     section: str = ""
     bars: tuple = (1, 1)        # the first and the last, counting from 1
     parts: str = "mix"          # "mix", "tracks" or "buses": one file, or one for each
-    form: str = "wav"           # "wav" or "aiff"
+    form: str = "wav"           # "wav", "aiff" or "mp4", a video of the stage
     depth: str = "24"           # "16", "24" or "float"
     rate: int = 48000
     level: str = "heard"        # "heard" (through the limiter), "open" (before it), "peak" (to -1 dB) or "loud" (to -14 LUFS)
     ending: str = "rung"        # "rung" (until it is quiet), "tail" (so many seconds), "cut" (at the last bar) or "loop"
     tail: float = 4.0
     takes: int = 1              # performances: more than one, and each has chance fall another way
+    shows: str = "both"         # what a video shows, of the stage's own choices
+    size: str = "1080"          # one of film.SIZES
+    fps: int = 60
 
     def __post_init__(self):
         self.bars = tuple(int(b) for b in self.bars)[:2]
 
     def sound(self):
-        """Itself with only what can be: a set of tracks is not limited or made as loud as a song, since they are to add up."""
+        """Itself with only what can be: a set of tracks is not limited or made as loud as a song, since they are to add up.
+        A video is of the whole song's sound, and has it in the one form."""
+        if self.form == "mp4" and (self.parts, self.depth, self.rate) != ("mix", "24", 48000):
+            return Options(**{**asdict(self), "parts": "mix", "depth": "24", "rate": 48000}).sound()
         level = self.level if self.parts == "mix" or self.level in ("open", "peak") else "open"
         return Options(**{**asdict(self), "level": level, "takes": max(1, min(int(self.takes), 16))})
 
@@ -66,7 +73,8 @@ class Options:
             got["tail"] = float(d["tail"])
         made = cls(**got)
         allowed = dict(what=("song", "section", "bars", "sections"), parts=("mix", "tracks", "buses"), form=tuple(FORMS), depth=tuple(DEPTHS),
-                       rate=RATES, level=("heard", "open", "peak", "loud"), ending=("rung", "tail", "cut", "loop"))
+                       rate=RATES, level=("heard", "open", "peak", "loud"), ending=("rung", "tail", "cut", "loop"),
+                       shows=("both", "code", "blocks", "cycles", "lines"), size=tuple(film.SIZES), fps=film.RATES)
         for name, some in allowed.items():
             if getattr(made, name) not in some:
                 setattr(made, name, getattr(usual, name))
@@ -79,6 +87,7 @@ PRESETS = {         # the ones that come with it
     "Stems for a DAW": Options(parts="tracks", depth="float", level="open"),
     "Loop": Options(what="section", ending="loop"),
     "To share": Options(depth="16", rate=44100, level="loud"),
+    "Video": Options(form="mp4"),
 }
 
 
@@ -230,6 +239,7 @@ class Export:
         if score is not None:
             self.project, self.score = project, score
             return
+        self.look, self.name = {}, ""       # for a video: the stage's colours, text and trails, and what the song is called
         copy = Project.from_json(project.to_json())
         copy.seed = project.seed            # the performance that is showing, which a file does not keep
         self.project = copy
@@ -337,7 +347,8 @@ class Export:
         o = o.sound()
         tail = {"rung": RING, "tail": o.tail, "cut": 0.0, "loop": RING}[o.ending]
         one = (max(self.seconds(o)) + tail) * o.rate * 8
-        return round(one * (len(self.groups(o)[0]) + 2))
+        picture = sum(self.seconds(o)) * o.takes * film.bits(o.size, o.fps) / 8 if o.form == "mp4" else 0
+        return round(one * (len(self.groups(o)[0]) + 2) + picture)
 
     # -- writing -------------------------------------------------------------------
 
@@ -357,14 +368,15 @@ class Export:
         folder = where.parent if single else where
         groups, left = self.groups(o)
         done = Done(left_out=left, mistakes=self.mistakes())
-        head, kind = FORMS[o.form][0], DEPTHS[o.depth]
+        head, kind = FORMS[o.form][0] if o.form != "mp4" else "WAV", DEPTHS[o.depth]
+        sung = 0.12 if o.form == "mp4" else 1.0         # how much of the work is the sound: most of a video's is the picture
         tail = {"rung": RING, "tail": o.tail, "cut": 0.0, "loop": RING}[o.ending]
         batches = [(seed, project, score, spans, span) for seed, project, score, spans in self.performances(o) for _, span in spans]
         steps, missed, at, lasted = [0.0] * (len(batches) * (len(groups) + 1)), set(), 0, set()
 
-        def told(i, low=0.0, high=1.0):
+        def told(i, low=0.0, high=1.0, share=sung):
             def tell(part):
-                steps[i] = low + (high - low) * part
+                steps[i] = (low + (high - low) * part) * share
                 if progress:
                     progress(min(1.0, sum(steps) / len(steps)))
             return tell
@@ -394,7 +406,7 @@ class Export:
                     for g, (_, tracks) in enumerate(groups):
                         self.check(stop)
                         job = audio.prepare(project, score, self.library, o.rate, span=span, only=tracks, tape=tape, tail=tail,
-                                            limited=o.level == "heard" and tracks is None)
+                                            limited=o.level == "heard" and tracks is None, traces=tmp if o.form == "mp4" else None)
                         missed.update(job.missed)
                         jobs.append(job)
                         raws.append(tmp / f"raw {g}.wav")
@@ -445,8 +457,13 @@ class Export:
                     if held:                    # as loud as it can be without its peaks going over
                         gains[g] = CEILING / peaks[g]
                     path = Path(ready) / names[at]
-                    audio.convert(s, path, o.rate, frames, head, kind, gains[g], told(slot + 1 + g, 0.8, 1.0), stop)
+                    sound = tmp / "sound.wav" if o.form == "mp4" else path
+                    audio.convert(s, sound, o.rate, frames, head, kind, gains[g], told(slot + 1 + g, 0.8, 1.0), stop)
                     s.unlink()
+                    if o.form == "mp4":
+                        self.film(o, project, seed, span or (0.0, float(score.length)), self.name or base or path.stem, jobs[g].body, frames / o.rate, sound, tmp, path,
+                                  told(slot + 1 + g, sung, 1.0, 1.0), stop)
+                        sound.unlink()
                     steps[slot + 1 + g] = 1.0
                     after_gain = peaks[g] * gains[g]
                     done.files.append(where if single else folder / names[at])
@@ -459,6 +476,16 @@ class Export:
                 (Path(ready) / name).replace(path)
         done.missed, done.seconds, done.alike = sorted(missed), max(lasted) / o.rate, len(lasted) == 1
         return done
+
+    def film(self, o, project, seed, span, name, body, seconds, sound, traces, path, progress, stop):
+        """Draw the stage to go with a sound that has been written, and put the two in one file."""
+        look = {**{k: v for k, v in self.look.items() if k in ("colours", "text", "trails")}, "shows": o.shows}
+        try:
+            if not film.make(dict(project=project.to_json(), seed=seed, name=name, span=[float(b) for b in span], body=body, seconds=seconds, sound=sound,
+                                  traces=traces, look=look, size=o.size, fps=o.fps, out=path), progress, stop):
+                raise audio.Stopped()
+        except film.FilmError as e:
+            raise audio.AudioError(audio.FULL if shutil.disk_usage(path.parent).free < 1 << 24 else str(e)) from e
 
     def taped(self, score, span, apart):
         """Whether what is written needs the song's own mix to replay: tracks written apart that replay a recording, or a
