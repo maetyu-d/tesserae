@@ -2,6 +2,8 @@
 
 A grid of code cells that plays through SuperCollider. Tracks run down the side, sections of time run along the top, and each cell holds a few lines of code that write that track's notes for that stretch of time. Every track plays a compiled SynthDef through scsynth, as in boustro.
 
+![The tesserae window playing Sundown, lesson 26: tracks down the side, sections along the top, code and notes in each cell, and the chosen cell's code below with the line that is playing lit](docs/screenshot.png)
+
 Projects are saved as `.tesserae` files. Files from when it was called tessera (`.tessera`) still open.
 
 ## Run
