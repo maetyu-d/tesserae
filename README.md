@@ -22,7 +22,7 @@ python3 -m tesserae examples/01-start.tesserae
 python3 -m tesserae examples/01-start.tesserae --render song.wav
 ```
 
-## A course in twenty-six examples
+## A course in twenty-seven examples
 
 The examples are lessons, in order: each adds a few things to what the ones before it used, and the later ones are whole pieces made by one method. They are under **Help > Lessons**, grouped by part, and **Next Lesson** (Ctrl+Shift+E) opens the one after the one you are in.
 
@@ -96,8 +96,9 @@ A lesson opens on its setup, which begins with what the lesson shows, what is **
 
 | | Lesson | What it shows | New in it |
 | --- | --- | --- | --- |
-| 25 | `25-vinegar-engine` | A full piece: an acid track whose drums are cut from its own recording, adapted from boustro. | a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room |
-| 26 | `26-sundown` | A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself. | seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell |
+| 25 | `25-coming-round` | Arpeggios after Philip Glass, phased against themselves after Steve Reich: two marimbas play the same six notes, and the second slides a sixteenth later in each section until it has come round to the first again. The piece tapes itself as it goes, and each section's tape comes back in the next, slowed, doubled in speed and blurred, until the tapes are stacked into a choir, sung by a voice that is not heard, and chopped into breakbeats. | rotate( ) and phase( ) together, so that each section starts where the last one held; a chord read by bar; one tape played at half, twice and a quarter of its speed; tapes through \vocode; drums made of slices, bent to a length with speed: \fit |
+| 26 | `26-vinegar-engine` | A full piece: an acid track whose drums are cut from its own recording, adapted from boustro. | a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room |
+| 27 | `27-sundown` | A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself. | seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell |
 
 ## Dividing the grid
 
@@ -529,6 +530,8 @@ Tools after Steve Reich, Philip Glass and Morton Feldman, all on phrases. Most t
 
 `examples/18-process.tesserae` puts one eight-note pattern through all of these: it is built up a note at a time over eight rounds, phased against itself while a third part plays what results, turned into arpeggios that grow by a note a bar, and at last slowed, scattered across the octaves and left with uneven silences.
 
+`examples/25-coming-round.tesserae` is a whole piece made of two of them. Two marimbas play one arpeggio through a cycle of eight chords, and the second plays `fig.rotate(behind / 4).phase(1/4, 24)`: `behind` is how many sixteenths it starts a section behind the first, which the form hands to each section in turn, and the phase slides it one more over four bars. After six sections it is in step again. A third part waits out each slide with `rest(24)` and then plays `result.rotate(24)`, the second half of what the two make between them. The piece also tapes itself: bar 5 of every section is recorded, and in the next section three more parts play that tape, at half speed an octave down, at twice the speed as a loop that drifts against the players (`hits: 15` in the room of 16), and through `\smear` as a cloud. In its last two slides a choir is made the same way: one track replays the tape at six pitches at once, a playhead to each, through `\smear` and then `\vocode` by a muted voice that chants four syllables to the bar. How loud such a choir is comes from the voice and not from the tapes, so it is the voice's `amp:` that grows from bar to bar. Its breakbeats are made of the tapes too, with no drum in the piece: a kick is a sixteenth of a marimba played four times slower, a snare is a thick chord through `\drive` and `\crush`, and a fourth part replays 24 slices out of order, some of them squeezed or stretched to another length with `speed: \fit`, so that their pitch bends as the rhythm does.
+
 ### Long tones, echoes and beats
 
 **Movement inside a note.** `amp: over([0, 0.2, 0])` moves a control while the note sounds, from the start of its hold to the end: `note(0, step: 64, hold: 64, amp: over([0, 0.2, 0.05, 0.2, 0]))` is one tone that breathes for sixty-four beats, as Éliane Radigue's do. It works on any control the instrument has (`cutoff: over([200, 4000])` is a filter sweep), and beside `glide:`, which moves the pitch, so `note(7, hold: 32, glide: 32)` is Alvin Lucier's slow sweep. Like a glide it is done by moving the sounding note in small steps; an instrument that fixes a control when the note starts will not follow, and Bake leaves such cells as they are.
@@ -602,7 +605,7 @@ The song can record its own sound while it plays and play that back, whole or in
 
 **In another order.** `replay(\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)` plays the recording's eight slices in that order, one to a step; `_` in the order is a rest.
 
-`examples/26-sundown.tesserae` builds all its breaks this way. It tapes 13 sixteenths of its own drums once, and from then on a track of cuts replays the slices in other orders, in threes and fives, in rolls that close in, and at other pitches, and at the end of each acid section it plays a whole taped bar back slowed down. Its ending does the same to the whole band: six bars are taped, each named after its chord, and over the drums the last eight bars are single beats of those tapes, struck 2, 3, 5, 8, 13 and 21 times, one after another.
+`examples/27-sundown.tesserae` builds all its breaks this way. It tapes 13 sixteenths of its own drums once, and from then on a track of cuts replays the slices in other orders, in threes and fives, in rolls that close in, and at other pitches, and at the end of each acid section it plays a whole taped bar back slowed down. Its ending does the same to the whole band: six bars are taped, each named after its chord, and over the drums the last eight bars are single beats of those tapes, struck 2, 3, 5, 8, 13 and 21 times, one after another.
 
 **What to know.**
 - A recording holds what sounded, replays included, so a replay recorded again and again piles up on itself.
@@ -612,7 +615,7 @@ The song can record its own sound while it plays and play that back, whole or in
 
 `examples/10-resample.tesserae` has a band play four bars while a tape track records the last two. The tape track then plays only what it caught: as it was, backwards, in another order, stuttering, at half speed, and squeezed into single beats.
 
-`examples/25-vinegar-engine.tesserae` is a whole track made this way. Two bars of drums are recorded at the start as `\plate`, and every break after that is cut from them: 32 slices reordered, reversed, rolled and slowed, with each kind of bar written once and named. It is boustro's *Vinegar Engine*, with the same notes, chops and sections, set for tesserae's own sounds and effects.
+`examples/26-vinegar-engine.tesserae` is a whole track made this way. Two bars of drums are recorded at the start as `\plate`, and every break after that is cut from them: 32 slices reordered, reversed, rolled and slowed, with each kind of bar written once and named. It is boustro's *Vinegar Engine*, with the same notes, chops and sections, set for tesserae's own sounds and effects.
 
 ### Effects
 
@@ -659,7 +662,7 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 
 `examples/24-in-between.tesserae` has a section for each of these five.
 
-`examples/26-sundown.tesserae` is a whole piece whose ending is made this way: the pad and the tune both sing the syllables of one voice that is not heard, and duck under the kick with `\carve`. Every number in its code is from the Fibonacci series, from the tempos and the lengths of the sections to the notes of the tune, except in its two slow sections, whose chords and melody are written freely.
+`examples/27-sundown.tesserae` is a whole piece whose ending is made this way: the pad and the tune both sing the syllables of one voice that is not heard, and duck under the kick with `\carve`. Every number in its code is from the Fibonacci series, from the tempos and the lengths of the sections to the notes of the tune, except in its two slow sections, whose chords and melody are written freely.
 
 Effects on one thing run in the order they were first asked for, and each thing has one of each kind.
 

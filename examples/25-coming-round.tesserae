@@ -1,0 +1,559 @@
+{
+  "tempo": 108,
+  "beats_per_bar": 6,
+  "seed": 6,
+  "setup": "// 25 · Coming Round: arpeggios after Philip Glass, phased against themselves after Steve Reich. Two marimbas play the\n//   same six notes. In each section the second slides a sixteenth later and holds there, and after six it has come round.\n//   The piece tapes itself as it goes: a bar of each section comes back in the next, slowed, doubled in speed and blurred, and\n//   in Four and Five the tapes are stacked at six pitches and sung by a voice that is not heard: a choir of the piece itself.\n//   From Four on the tapes are chopped into breakbeats too: kick, snare and hats are all slivers of the marimbas.\n// New here: rotate( ) and phase( ) together, so that each section starts where the last one held; a chord read by bar;\n//   one tape played at half, twice and a quarter of its speed; tapes through \\vocode;\n//   drums made of slices, and slices bent to fit a length with speed: \\fit\n// Try: in the setup, change \\updown to \\converge, or a chord's notes. In two's cells, change 24 to 48 for a slower slide.\n// Next: 26 · Vinegar Engine\n\n// Play it from the top: the tapes are made as it goes, and each section plays the tape of the one before.\n\nscale(\\minor, root: A3)\ndef number = bar + 1\n// Glass: a few chords, each in the notes nearest the last, and one to a bar\nla = [0, 2, 4, 7]\nfa = [0, 2, 5, 7]\ndo = [-1, 2, 4, 6]\nmi = [-1, 1, 4, 6]\nre = [0, 3, 5, 7]\ndef now = seq(bar, la, fa, do, mi, la, fa, re, mi)\ndef root = seq(bar, 0, -2, -5, -3, 0, -2, -4, -3)\n// the chord spelled up and back down: six sixteenths, so four times a bar\ndef fig = arp(now, \\updown, step: 1/4)\n// Reich: how far the second marimba is behind the first when a section starts, in sixteenths\nbehind = 0\nfx(\\compress, to: \\breaks, thresh: 0.15, ratio: 4)\nfx(\\reverb, to: \\all, mix: 0.16, room: 0.8)\n",
+  "form": "// alone, then joined a note at a time; six slides of a sixteenth, each held; and home, where a chord ends it\nAlone | Enter | One(behind: 0) | Two(behind: 1) | Three(behind: 2) | Four(behind: 3) | Five(behind: 4) | Home(behind: 5) | End | @\n",
+  "tracks": [
+    {
+      "id": 1,
+      "name": "one",
+      "instrument": "marimba1",
+      "code": "// the first player never changes\nset(amp: 0.3, pan: -0.6)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 2,
+      "name": "two",
+      "instrument": "marimba1",
+      "code": "// the second plays the same, and slides: over 24 beats, four bars, it falls a sixteenth further behind, then holds\nset(amp: 0.3, pan: 0.6)\ndef slide = fig.rotate(behind / 4).phase(1/4, 24)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 3,
+      "name": "top",
+      "instrument": "kalimba",
+      "code": "// what results: the highest notes of the two together, an octave up\nset(amp: 0.09, rel: 1)\ndef result = from(\\one).with(from(\\two)).top().transpose(12)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 4,
+      "name": "pulse",
+      "instrument": "FMRhodes1",
+      "code": "// Reich: a chord in even eighths that swells and dies over each bar\nset(amp: 0.3)\ndef swell = curve([0, 0.3, 0])\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 5,
+      "name": "organ",
+      "instrument": "organReed",
+      "code": "// Glass: the chord held, a bar at a time\nset(amp: 0.45, att: 1, rel: 1)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 6,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\minor, root: A1)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.16)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 16,
+      "name": "slow",
+      "instrument": "boustroTone",
+      "code": "// Play it from the top: every tape is of the section before. Bar 5 of every section is taped, once its slide has settled. This part plays the tape of the section before at half\n// speed: an octave down, and the gap between the two marimbas twice as wide. Each section ends on a stutter of its own tape.\ndef half(tape) { replay(tape, speed: 1/2, step: 12, amp: 0.45) }\ndef fill(tape) { replay(tape, slices: 24, order: [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 0, 1, 2, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0], step: 1/4, amp: 0.5) }\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 17,
+      "name": "fast",
+      "instrument": "boustroTone",
+      "code": "// the tape at twice the speed, an octave up, 15 times in the 16 that would fit: each comes a little later than the last,\n// so the loop drifts against the players as a tape loop does\ndef loop(tape) { replay(tape, speed: 2, hits: 15, step: 48, amp: 0.3) }\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 18,
+      "name": "haze",
+      "instrument": "boustroTone",
+      "code": "// the tape with its edges blurred away: a cloud of the bar that was taped\nfx(\\smear, time: 4, mix: 1)\ndef blur(tape) { replay(tape, step: 6, amp: 0.8) }\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 19,
+      "name": "voice",
+      "instrument": "sillyVoice",
+      "code": "// Never heard itself: the choir takes its syllables. It chants four to a bar, as long as the marimbas' figure, on five\n// vowels, so the vowels come round a place later every bar. It sings very low, where a voice has most to say about them.\nscale(\\minor, root: A1)\nset(amp: 0.5, att: 0.03, rel: 0.13, lag: 0.13, vibDepth: 0, kAmp: 0.13)\ndef chant = steps([0, 0, 2, 0], step: 3/2, hold: 4/3)\n",
+      "gain": 0.8,
+      "mute": true,
+      "solo": false
+    },
+    {
+      "id": 20,
+      "name": "choir",
+      "instrument": "boustroTone",
+      "code": "// The tape of the section before, played at several pitches at once, a playhead to each; blurred until it has no\n// attacks left; and then given the voice's syllables, so that it sings.\nfx(\\smear, time: 2, mix: 0.7)\nfx(\\vocode, by: \\voice, gain: 12, release: 0.05, breath: 0.5)\n",
+      "gain": 0.45,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 21,
+      "name": "thud",
+      "instrument": "boustroTone",
+      "code": "// A kick: one sixteenth of the first tape, a marimba alone, four times slower and so two octaves down\nbus(\\breaks)\nfx(\\highpass, cutoff: 40)\nfx(\\lowpass, cutoff: 1500)\nfx(\\drive, gain: 8, tone: 4000)\nfx(\\compress, thresh: 0.5, gain: 1.4)\n// a bar is 24 sixteenths, and _ is a rest\nka = [0, _, 0, _, _, _, _, _, _, _, 0, _, _, _, 0, _, _, _, 0, _, _, 0, _, _]\nkb = [0, _, _, 0, _, _, 0, _, _, _, 0, 0, _, _, _, 0, _, _, 0, _, _, _, _, 0]\nkc = [0, _, _, _, _, _, 0, _, _, 0, _, _, _, _, 0, _, 0, _, _, _, _, _, _, _]\ndef beats = seq(bar, ka, kb, ka, kc)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 22,
+      "name": "crack",
+      "instrument": "boustroTone",
+      "code": "// A snare: the thickest tape, crushed until its chords are nearly noise\nbus(\\breaks)\nfx(\\drive, gain: 13, tone: 9000)\nfx(\\crush, bits: 5, rate: 7000)\nfx(\\highpass, cutoff: 500)\nfx(\\compress, thresh: 0.5, gain: 3)\nsa = [_, _, _, _, 3, _, _, 9, _, 7, _, _, 3, _, _, _, _, 9, _, _, 3, _, _, 7]\nsb = [_, _, _, _, 3, _, _, _, _, 7, _, _, _, 3, _, _, 9, _, _, _, 3, _, 7, _]\nsc = [_, _, _, _, 3, _, _, 7, _, _, _, _, 3, _, _, 9, _, _, _, _, _, _, _, _]\ndef beats = seq(bar, sa, sb, sa, sc)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 23,
+      "name": "tick",
+      "instrument": "boustroTone",
+      "code": "// Hats: the same tape at four times the speed, with only its top left\nbus(\\breaks)\nfx(\\drive, gain: 8, tone: 15000)\nfx(\\crush, bits: 7, rate: 15000)\nfx(\\highpass, cutoff: 3500)\nfx(\\compress, thresh: 0.5, gain: 2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 24,
+      "name": "chops",
+      "instrument": "boustroTone",
+      "code": "// The tape of the section before in 24 slices, played out of order as a break is. warp( ) fits a slice to a length that is\n// not its own, so the shorter the stroke the higher it is; bounce( ) is one slice struck faster and faster.\nbus(\\breaks)\nfx(\\highpass, cutoff: 200)\nfx(\\drive, gain: 3, tone: 7000)\ndef cut(tape, list) { replay(tape, slices: 24, order: list, step: 1/4, hold: 3/16, amp: [1.8, 0.4, 0.9, 0.4, 1.8, 0.6]) }\ndef warped(tape, which, size) { replay(tape, slice: which, slices: 12, step: size, speed: \\fit, amp: 1.2) }\ndef roll(tape, which, many, size, low, high) { replay(tape, slice: which, slices: 24, hits: many, step: size, pitch: curve([low, high]), amp: 1.2) }\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 7,
+      "name": "Alone",
+      "bars": 8,
+      "code": "// the eight chords once, on one marimba\n"
+    },
+    {
+      "id": 8,
+      "name": "Enter",
+      "bars": 8,
+      "code": "// the second marimba is filled in a note a bar, in step with the first\n"
+    },
+    {
+      "id": 9,
+      "name": "One",
+      "bars": 8,
+      "code": "// a sixteenth apart: the slide takes the first four bars\n"
+    },
+    {
+      "id": 10,
+      "name": "Two",
+      "bars": 8,
+      "code": "// an eighth apart\n"
+    },
+    {
+      "id": 11,
+      "name": "Three",
+      "bars": 8,
+      "code": "// three sixteenths: half way round, and as far apart as the two can be\n"
+    },
+    {
+      "id": 12,
+      "name": "Four",
+      "bars": 8,
+      "code": "// on the way back, and a choir begins: the tape of Three, sung. The breaks come in, a part at a time\n"
+    },
+    {
+      "id": 13,
+      "name": "Five",
+      "bars": 8,
+      "code": "// a sixteenth short of where it began, and everything at once\n"
+    },
+    {
+      "id": 14,
+      "name": "Home",
+      "bars": 8,
+      "code": "// the last slide ends in step again; the breaks go on under it, and run down into the chord\n"
+    },
+    {
+      "id": 15,
+      "name": "End",
+      "bars": 4,
+      "code": "// one chord, over the first bar slowed to a stop\n"
+    }
+  ],
+  "cells": [
+    {
+      "track": 1,
+      "section": 7,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 6,
+      "section": 7,
+      "code": "if(number > 4, { note(root, step: 6, hold: 5) }, { rest(6) })\n"
+    },
+    {
+      "track": 1,
+      "section": 8,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 8,
+      "code": "play(fig.build(seq(bar, 1, 2, 3, 4, 5, 6, 6, 6)))\n"
+    },
+    {
+      "track": 6,
+      "section": 8,
+      "code": "note(root, step: 6, hold: 5)\n"
+    },
+    {
+      "track": 1,
+      "section": 9,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 9,
+      "code": "play(slide)\n"
+    },
+    {
+      "track": 3,
+      "section": 9,
+      "code": "// silent while the second marimba slides, and then the second half of what the two play\nrest(24) | play(result.rotate(24))\n"
+    },
+    {
+      "track": 6,
+      "section": 9,
+      "code": "note(root, step: 6, hold: 5)\n"
+    },
+    {
+      "track": 1,
+      "section": 10,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 10,
+      "code": "play(slide)\n"
+    },
+    {
+      "track": 3,
+      "section": 10,
+      "code": "// silent while the second marimba slides, and then the second half of what the two play\nrest(24) | play(result.rotate(24))\n"
+    },
+    {
+      "track": 5,
+      "section": 10,
+      "code": "note(now, step: 6, hold: 6)\n"
+    },
+    {
+      "track": 6,
+      "section": 10,
+      "code": "note(root, step: 6, hold: 5)\n"
+    },
+    {
+      "track": 1,
+      "section": 11,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 11,
+      "code": "play(slide)\n"
+    },
+    {
+      "track": 3,
+      "section": 11,
+      "code": "// silent while the second marimba slides, and then the second half of what the two play\nrest(24) | play(result.rotate(24))\n"
+    },
+    {
+      "track": 5,
+      "section": 11,
+      "code": "note(now, step: 6, hold: 6)\n"
+    },
+    {
+      "track": 4,
+      "section": 11,
+      "code": "note(now, hits: 12, step: 6, hold: 1/4, amp: swell)\n"
+    },
+    {
+      "track": 6,
+      "section": 11,
+      "code": "// two against the marimbas' three\nnote(root, step: 1, hold: 3/4, amp: 0.1) | note(root + 4, step: 1, hold: 3/4, amp: 0.1)\n"
+    },
+    {
+      "track": 1,
+      "section": 12,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 12,
+      "code": "play(slide)\n"
+    },
+    {
+      "track": 3,
+      "section": 12,
+      "code": "// silent while the second marimba slides, and then the second half of what the two play\nrest(24) | play(result.rotate(24))\n"
+    },
+    {
+      "track": 5,
+      "section": 12,
+      "code": "note(now, step: 6, hold: 6)\n"
+    },
+    {
+      "track": 4,
+      "section": 12,
+      "code": "note(now, hits: 12, step: 6, hold: 1/4, amp: swell)\n"
+    },
+    {
+      "track": 6,
+      "section": 12,
+      "code": "// two against the marimbas' three\nnote(root, step: 1, hold: 3/4, amp: 0.1) | note(root + 4, step: 1, hold: 3/4, amp: 0.1)\n"
+    },
+    {
+      "track": 1,
+      "section": 13,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 13,
+      "code": "play(slide)\n"
+    },
+    {
+      "track": 3,
+      "section": 13,
+      "code": "// silent while the second marimba slides, and then the second half of what the two play\nrest(24) | play(result.rotate(24))\n"
+    },
+    {
+      "track": 5,
+      "section": 13,
+      "code": "note(now, step: 6, hold: 6)\n"
+    },
+    {
+      "track": 6,
+      "section": 13,
+      "code": "// two against the marimbas' three\nnote(root, step: 1, hold: 3/4, amp: 0.1) | note(root + 4, step: 1, hold: 3/4, amp: 0.1)\n"
+    },
+    {
+      "track": 1,
+      "section": 14,
+      "code": "play(fig)\n"
+    },
+    {
+      "track": 2,
+      "section": 14,
+      "code": "play(slide)\n"
+    },
+    {
+      "track": 6,
+      "section": 14,
+      "code": "if(number < 5, { note(root, step: 6, hold: 5) }, { rest(6) })\n"
+    },
+    {
+      "track": 1,
+      "section": 15,
+      "code": "note([0, 4, 7], step: 12)\n"
+    },
+    {
+      "track": 2,
+      "section": 15,
+      "code": "note([0, 2, 7], step: 12)\n"
+    },
+    {
+      "track": 5,
+      "section": 15,
+      "code": "note(la, step: 12, hold: 8)\n"
+    },
+    {
+      "track": 6,
+      "section": 15,
+      "code": "note(0, step: 12, hold: 8)\n"
+    },
+    {
+      "track": 16,
+      "section": 7,
+      "code": "// bar 5 is taped\n// The lines are read downwards, one after another\nhead 0 0 v\nrest(12)\nrest(12)\nrecord(\\alone, beats: 6)\nrest(12)\nrest(12)\n"
+    },
+    {
+      "track": 16,
+      "section": 8,
+      "code": "// the section before in slow motion, twice; bar 5 is taped\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\alone)\nrest(12)\nrecord(\\enter, beats: 6)\nhalf(\\alone)\nrest(12)\n"
+    },
+    {
+      "track": 16,
+      "section": 9,
+      "code": "// the section before in slow motion, twice; bar 5 is taped\n// and a stutter of it ends the section\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\enter)\nrest(12)\nrecord(\\one, beats: 6)\nhalf(\\enter)\nrest(6)\nfill(\\one)\n"
+    },
+    {
+      "track": 16,
+      "section": 10,
+      "code": "// the section before in slow motion, twice; bar 5 is taped\n// and a stutter of it ends the section\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\one)\nrest(12)\nrecord(\\two, beats: 6)\nhalf(\\one)\nrest(6)\nfill(\\two)\n"
+    },
+    {
+      "track": 16,
+      "section": 11,
+      "code": "// the section before in slow motion, twice; bar 5 is taped\n// and a stutter of it ends the section\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\two)\nrest(12)\nrecord(\\three, beats: 6)\nhalf(\\two)\nrest(6)\nfill(\\three)\n"
+    },
+    {
+      "track": 16,
+      "section": 12,
+      "code": "// the section before in slow motion, twice; bar 5 is taped\n// and a stutter of it ends the section\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\three)\nrest(12)\nrecord(\\four, beats: 6)\nhalf(\\three)\nrest(6)\nfill(\\four)\n"
+    },
+    {
+      "track": 16,
+      "section": 13,
+      "code": "// the section before in slow motion, twice; bar 5 is taped\n// and a stutter of it ends the section\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\four)\nrest(12)\nrecord(\\five, beats: 6)\nhalf(\\four)\nrest(6)\nfill(\\five)\n"
+    },
+    {
+      "track": 16,
+      "section": 14,
+      "code": "// the last slow motion, then the first tape of all, and that tape backwards into the last chord\n// The lines are read downwards, one after another\nhead 0 0 v\nhalf(\\five)\nrest(12)\nhalf(\\alone)\nrest(6)\nreplay(\\alone, speed: -1, step: 6, amp: 0.6)\n"
+    },
+    {
+      "track": 16,
+      "section": 15,
+      "code": "// the first bar once more, at a quarter of its speed\nreplay(\\alone, speed: 1/4, step: 24, amp: 0.6)\n"
+    },
+    {
+      "track": 17,
+      "section": 11,
+      "code": "loop(\\two)\n"
+    },
+    {
+      "track": 17,
+      "section": 12,
+      "code": "loop(\\three)\n"
+    },
+    {
+      "track": 18,
+      "section": 10,
+      "code": "blur(\\one)\n"
+    },
+    {
+      "track": 18,
+      "section": 11,
+      "code": "blur(\\two)\n"
+    },
+    {
+      "track": 18,
+      "section": 12,
+      "code": "blur(\\three)\n"
+    },
+    {
+      "track": 18,
+      "section": 13,
+      "code": "blur(\\four)\n"
+    },
+    {
+      "track": 18,
+      "section": 14,
+      "code": "if(number < 5, { blur(\\five) }, { rest(6) })\n"
+    },
+    {
+      "track": 19,
+      "section": 12,
+      "code": "// louder every two bars: how loud the choir is comes from here, not from the tapes\nset(vowel: [0, 2, 4, 1, 3]) | play(chant, amp: seq(bar, 0.4, 0.4, 0.5, 0.5, 0.7, 0.7, 0.9, 0.9))\n"
+    },
+    {
+      "track": 19,
+      "section": 13,
+      "code": "set(vowel: [0, 2, 4, 1, 3]) | play(chant, amp: seq(bar, 1.1, 1.1, 1.2, 1.2, 1.3, 1.3, 1.4, 1.4))\n"
+    },
+    {
+      "track": 20,
+      "section": 12,
+      "code": "// a voice more every two bars: the tape as it was, an octave down, an octave up, and a fifth up\nhead 0 0\nhead 0 1\nhead 0 2\nhead 0 3\nreplay(\\three, step: 6, amp: 0.8)\nrest(12) | replay(\\three, speed: 1/2, hits: 3, step: 36, amp: 0.8)\nrest(24) | replay(\\three, speed: 2, hits: 8, step: 24, amp: 0.8)\nrest(36) | replay(\\three, pitch: 7, hits: 3, step: 12, amp: 0.8)\n"
+    },
+    {
+      "track": 20,
+      "section": 13,
+      "code": "// all four from the start, on a tape that has the choir in it already; then a fourth down, and a fifth above the octave\nhead 0 0\nhead 0 1\nhead 0 2\nhead 0 3\nhead 0 4\nhead 0 5\nreplay(\\four, step: 6, amp: 0.8)\nreplay(\\four, speed: 1/2, step: 12, amp: 0.8)\nreplay(\\four, speed: 2, hits: 16, step: 48, amp: 0.8)\nreplay(\\four, pitch: 7, hits: 12, step: 48, amp: 0.8)\nrest(12) | replay(\\four, pitch: -5, hits: 4, step: 36, amp: 0.8)\nrest(24) | replay(\\four, pitch: 19, hits: 12, step: 24, amp: 0.8)\n"
+    },
+    {
+      "track": 4,
+      "section": 13,
+      "code": "note(now, hits: 12, step: 6, hold: 1/4, amp: swell)\n"
+    },
+    {
+      "track": 21,
+      "section": 13,
+      "code": "replay(\\alone, slices: 24, order: beats, step: 1/4, hold: 3/4, speed: 1/4, amp: 1)\n"
+    },
+    {
+      "track": 21,
+      "section": 14,
+      "code": "replay(\\alone, slices: 24, order: beats, step: 1/4, hold: 3/4, speed: 1/4, amp: 1)\n"
+    },
+    {
+      "track": 22,
+      "section": 13,
+      "code": "replay(\\three, slices: 24, order: beats, step: 1/4, hold: 3/8, amp: 1)\n"
+    },
+    {
+      "track": 22,
+      "section": 14,
+      "code": "replay(\\three, slices: 24, order: beats, step: 1/4, hold: 3/8, amp: 1)\n"
+    },
+    {
+      "track": 21,
+      "section": 12,
+      "code": "replay(\\alone, slices: 24, order: beats, step: 1/4, hold: 3/4, speed: 1/4, amp: 1)\n"
+    },
+    {
+      "track": 22,
+      "section": 12,
+      "code": "// from the third bar\nif(number < 3, { rest(6) }, { replay(\\three, slices: 24, order: beats, step: 1/4, hold: 3/8, amp: 1) })\n"
+    },
+    {
+      "track": 23,
+      "section": 12,
+      "code": "// from the fifth bar\nif(number < 5, { rest(3/2) }, { replay(\\three, slices: 24, order: [0, 5, 2, 7, 4, 9], step: 1/4, hold: 1/8, speed: 4, amp: [1, 0.4, 0.7, 0.4]) })\n"
+    },
+    {
+      "track": 23,
+      "section": 13,
+      "code": "replay(\\three, slices: 24, order: [0, 5, 2, 7, 4, 9], step: 1/4, hold: 1/8, speed: 4, amp: [1, 0.4, 0.7, 0.4])\n"
+    },
+    {
+      "track": 23,
+      "section": 14,
+      "code": "if(number < 8, { replay(\\three, slices: 24, order: [0, 5, 2, 7, 4, 9], step: 1/4, hold: 1/8, speed: 4, amp: [1, 0.4, 0.7, 0.4]) }, { rest(3/2) })\n"
+    },
+    {
+      "track": 24,
+      "section": 12,
+      "code": "// the breaks begin plainly, cut and with room between, and bend more as the section goes\n// The lines are read downwards, one after another\nhead 0 0 v\n// bars 1 and 2\ncut(\\three, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nrest(3)\ncut(\\three, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nrest(3)\n// bars 3 and 4\ncut(\\three, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\ncut(\\three, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\ncut(\\three, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nwarped(\\three, 0, 3/4)\nwarped(\\three, 2, 3/8)\nwarped(\\three, 2, 3/8)\nwarped(\\three, 5, 1)\nwarped(\\three, 5, 1/4)\nwarped(\\three, 5, 1/4)\n// bars 5 and 6\ncut(\\three, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\ncut(\\three, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\nwarped(\\three, 8, 1/8)\nwarped(\\three, 8, 1/4)\nwarped(\\three, 8, 3/8)\nwarped(\\three, 8, 1/2)\nwarped(\\three, 8, 3/4)\nwarped(\\three, 1, 1)\ncut(\\three, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\n// bars 7 and 8\ncut(\\three, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\nroll(\\three, 4, 2, 1/2, 0, 0)\nroll(\\three, 4, 3, 1/2, 0, 3)\nroll(\\three, 4, 6, 1, 3, 7)\nroll(\\three, 4, 12, 1, 7, 19)\nwarped(\\three, 0, 3/4)\nwarped(\\three, 2, 3/8)\nwarped(\\three, 2, 3/8)\nwarped(\\three, 5, 1)\nwarped(\\three, 5, 1/4)\nwarped(\\three, 5, 1/4)\nroll(\\three, 12, 16, 1, 12, 5)\nroll(\\three, 12, 6, 1, 5, 0)\nroll(\\three, 12, 3, 1, 0, -12)\n"
+    },
+    {
+      "track": 24,
+      "section": 13,
+      "code": "// cut, then bent, then rolled: strokes that crowd together and spread out again\n// The lines are read downwards, one after another\nhead 0 0 v\n// bars 1 and 2\ncut(\\four, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\ncut(\\four, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\ncut(\\four, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nwarped(\\four, 0, 3/4)\nwarped(\\four, 2, 3/8)\nwarped(\\four, 2, 3/8)\nwarped(\\four, 5, 1)\nwarped(\\four, 5, 1/4)\nwarped(\\four, 5, 1/4)\n// bars 3 and 4\ncut(\\four, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\ncut(\\four, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\ncut(\\four, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nroll(\\four, 4, 2, 1/2, 0, 0)\nroll(\\four, 4, 3, 1/2, 0, 3)\nroll(\\four, 4, 6, 1, 3, 7)\nroll(\\four, 4, 12, 1, 7, 19)\n// bars 5 and 6\ncut(\\four, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\nwarped(\\four, 8, 1/8)\nwarped(\\four, 8, 1/4)\nwarped(\\four, 8, 3/8)\nwarped(\\four, 8, 1/2)\nwarped(\\four, 8, 3/4)\nwarped(\\four, 1, 1)\ncut(\\four, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nwarped(\\four, 0, 3/4)\nwarped(\\four, 2, 3/8)\nwarped(\\four, 2, 3/8)\nwarped(\\four, 5, 1)\nwarped(\\four, 5, 1/4)\nwarped(\\four, 5, 1/4)\n// bars 7 and 8\ncut(\\four, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nroll(\\four, 4, 2, 1/2, 0, 0)\nroll(\\four, 4, 3, 1/2, 0, 3)\nroll(\\four, 4, 6, 1, 3, 7)\nroll(\\four, 4, 12, 1, 7, 19)\nroll(\\four, 12, 16, 1, 12, 5)\nroll(\\four, 12, 6, 1, 5, 0)\nroll(\\four, 12, 3, 1, 0, -12)\nwarped(\\four, 8, 1/8)\nwarped(\\four, 8, 1/4)\nwarped(\\four, 8, 3/8)\nwarped(\\four, 8, 1/2)\nwarped(\\four, 8, 3/4)\nwarped(\\four, 1, 1)\nroll(\\four, 0, 24, 3, -12, 24)\n"
+    },
+    {
+      "track": 24,
+      "section": 14,
+      "code": "// the same on the tape of Five; and at the end it runs down\n// The lines are read downwards, one after another\nhead 0 0 v\n// bars 1 and 2\ncut(\\five, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nroll(\\five, 4, 2, 1/2, 0, 0)\nroll(\\five, 4, 3, 1/2, 0, 3)\nroll(\\five, 4, 6, 1, 3, 7)\nroll(\\five, 4, 12, 1, 7, 19)\nwarped(\\five, 0, 3/4)\nwarped(\\five, 2, 3/8)\nwarped(\\five, 2, 3/8)\nwarped(\\five, 5, 1)\nwarped(\\five, 5, 1/4)\nwarped(\\five, 5, 1/4)\ncut(\\five, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\n// bars 3 and 4\ncut(\\five, [12, 13, _, 3, 16, _, 16, 16, 20, _, 22, 23])\nwarped(\\five, 8, 1/8)\nwarped(\\five, 8, 1/4)\nwarped(\\five, 8, 3/8)\nwarped(\\five, 8, 1/2)\nwarped(\\five, 8, 3/4)\nwarped(\\five, 1, 1)\ncut(\\five, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nroll(\\five, 12, 16, 1, 12, 5)\nroll(\\five, 12, 6, 1, 5, 0)\nroll(\\five, 12, 3, 1, 0, -12)\n// bars 5 and 6, more air\ncut(\\five, [0, _, 0, 3, 4, _, 10, 7, _, 8, 2, _])\nrest(3)\nwarped(\\five, 0, 3/4)\nwarped(\\five, 2, 3/8)\nwarped(\\five, 2, 3/8)\nwarped(\\five, 5, 1)\nwarped(\\five, 5, 1/4)\nwarped(\\five, 5, 1/4)\nrest(3)\n// bars 7 and 8\nroll(\\five, 4, 2, 1/2, 0, 0)\nroll(\\five, 4, 3, 1/2, 0, 3)\nroll(\\five, 4, 6, 1, 3, 7)\nroll(\\five, 4, 12, 1, 7, 19)\nrest(3)\nroll(\\five, 12, 16, 1, 12, 5)\nroll(\\five, 12, 6, 1, 5, 0)\nroll(\\five, 12, 3, 1, 0, -12)\nwarped(\\five, 0, 1)\nwarped(\\five, 0, 2)\n"
+    }
+  ],
+  "next_id": 25,
+  "version": 2
+}

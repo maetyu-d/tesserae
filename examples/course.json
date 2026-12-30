@@ -187,13 +187,19 @@
   "part": "Full pieces",
   "lessons": [
    {
-    "file": "25-vinegar-engine",
+    "file": "25-coming-round",
+    "title": "Coming Round",
+    "about": "Arpeggios after Philip Glass, phased against themselves after Steve Reich: two marimbas play the same six notes, and the second slides a sixteenth later in each section until it has come round to the first again. The piece tapes itself as it goes, and each section's tape comes back in the next, slowed, doubled in speed and blurred, until the tapes are stacked into a choir, sung by a voice that is not heard, and chopped into breakbeats.",
+    "new": "rotate( ) and phase( ) together, so that each section starts where the last one held; a chord read by bar; one tape played at half, twice and a quarter of its speed; tapes through \\vocode; drums made of slices, bent to a length with speed: \\fit"
+   },
+   {
+    "file": "26-vinegar-engine",
     "title": "Vinegar Engine",
     "about": "An acid track whose drums are cut from its own recording: two sliding 303s, a tune and a choir over breaks taken off tape. Adapted from boustro.",
     "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
    },
    {
-    "file": "26-sundown",
+    "file": "27-sundown",
     "title": "Sundown",
     "about": "A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself.",
     "new": "seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell"
