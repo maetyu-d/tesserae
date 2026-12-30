@@ -3,7 +3,9 @@ each instruction lit as it plays: the code being worked on, or while a song is f
 section sounding. Beside it is a field of blocks, a row for each track, which stand up as their notes sound and are as
 tall as they were loud. Each note also sends a light cycle out over the floor, which leaves a wall of light behind it in
 its track's colour: how far it runs is how loud the note was and how long it was held, how often it turns is how high
-it was, and it never crosses a wall that is still alight, so a busy passage paints the window, or ends in crashes. That
+it was, and it never crosses a wall that is still alight, so a busy passage paints the window, or ends in crashes. Each
+and there a wall puts out a branch over the open floor, which puts out branches half its size, and they theirs, down
+to fine lines. That
 idea is taken from Evan Raskob's TronCyclesPainting (pixelist.info); none of its code is here. The stage only shows: the
 code is written in the main window, and nothing here changes the song."""
 import heapq
@@ -12,7 +14,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (QAction, QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap,
                            QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
@@ -33,6 +35,9 @@ STEP = 0.125            # beats a light cycle takes to cross a tile
 LIFE = (8, 52)          # the tiles a cycle runs for: the quietest note's, and the loudest's
 AGAIN = 6               # tiles' worth of time before one that crashes sets out again, where its note is still held
 WALL = 0.6              # how high the wall behind it stands, in tiles
+TWIG = (1.3, 1.8, 2.4, 3.3)  # how long the branch a wall puts out may be, in tiles; each branch of a branch is half as long
+SHY = 0.12              # how far short of a tile it may not enter a branch stops, in tiles
+TWIGS = 4               # how many times over they branch: the first two stand as low walls, the rest lie on the floor
 BURST = 0.75            # beats the flash lasts where one ends
 FADES = {"fade": (0.25, 0.92, 64), "stay": (1.0, 0.975, float("inf"))}      # beats between one dimming of the walls and
 #                         the next, what is left of their light each time, and the steps until a tile can be crossed again
@@ -170,6 +175,7 @@ class Stage(QWidget):
         self.glows = {}             # (colour, size, the screen's fineness) -> a cycle's light, drawn once
         self.bursts = []            # (beat, tile, row, whether it crashed): where cycles have just ended
         self.marks = deque()        # (step, from tile, to tile, row): the walls still alight, oldest first
+        self.grown = {}             # one of those -> the branches it put out, where it put out any
         self.taken = {}             # tile -> the step a wall was last laid on it
         self.dimmed = None          # the last time the walls were dimmed, counted in dimmings
         self.part = None            # which section the walls were painted in
@@ -295,7 +301,7 @@ class Stage(QWidget):
         if self.marks or self.cycles or self.old:
             self.all = True
         self.hits.clear()
-        self.cycles, self.bursts, self.taken = [], [], {}
+        self.cycles, self.bursts, self.taken, self.grown = [], [], {}, {}
         self.trail = self.fresh = self.dimmed = self.heard_at = self.old = self.part = None
         self.marks.clear()
 
@@ -305,6 +311,7 @@ class Stage(QWidget):
         if self.marks and self.trail and self.trail[0] == self.trail_of():
             self.old = (self.trail[1], now)
         self.cycles, self.bursts, self.taken, self.trail, self.fresh, self.all = [], [], {}, None, None, True
+        self.grown = {}
         self.marks.clear()
 
     def fading(self):
@@ -349,7 +356,11 @@ class Stage(QWidget):
             step = int(when / STEP + 1e-6)
             if c["to"]:                             # it has crossed a tile: its wall stands there now
                 self.marks.append((step, c["at"], c["to"], c["row"]))
-                self.light(g, c["at"], c["to"], c["row"])
+                twigs = c.pop("twigs", None)
+                c.pop("shaped", None)
+                if twigs:
+                    self.grown[self.marks[-1]] = twigs
+                self.light(g, c["at"], c["to"], c["row"], twigs)
                 c["at"], c["to"] = c["to"], None
             if c["out"] > c["gone"]:                # it has crashed, and is waiting to set out again
                 c["gone"] += 1
@@ -390,17 +401,19 @@ class Stage(QWidget):
                     c["hand"] = 4 - c["hand"]
             c["to"], c["gone"], c["ran"] = to, c["gone"] + 1, c["ran"] + 1
             self.taken[to] = step
+            c["twigs"] = self.twigs(c["at"], to, c["row"], opened)
             heapq.heappush(coming, (c["born"] + c["gone"] * STEP, n, c))
         self.cycles = sorted((c for _, _, c in coming), key=lambda c: c["n"])
         self.bursts = [b for b in self.bursts if now - b[0] < BURST]
         step = int(now / STEP)
         while self.marks and step - self.marks[0][0] > clears:
-            self.marks.popleft()
+            self.grown.pop(self.marks.popleft(), None)
         if self.trails == "stay" and len(self.marks) > 40 and (full or len(self.marks) > FULL * len(free)):   # the oldest third goes
             keep = list(self.marks)[len(self.marks) // 3:]
-            running = self.cycles
+            running, grown = self.cycles, self.grown
             self.clear(now)
             self.marks.extend(keep)
+            self.grown = {mark: grown[mark] for mark in keep if mark in grown}
             self.cycles = running
             for at, a, b, _ in keep:
                 self.taken[a] = self.taken[b] = at
@@ -459,8 +472,9 @@ class Stage(QWidget):
     def trail_of(self):
         return self.geometry_of(), self.width(), self.height(), self.devicePixelRatioF(), self.colours
 
-    def light(self, g, a, b, row):
-        """Stand a tile of wall, from the middle of one tile to the middle of the next, in the picture of the walls."""
+    def light(self, g, a, b, row, twigs=None):
+        """Stand a tile of wall, from the middle of one tile to the middle of the next, in the picture of the walls, and
+        any branches it has put out."""
         if not (self.trail and self.trail[0] == self.trail_of()):
             self.all = True             # the picture is made again, with this in it, when the window is next drawn
             return
@@ -468,9 +482,10 @@ class Stage(QWidget):
             q = QPainter(picture)
             try:
                 self.wall(q, g, (a[0] + .5, a[1] + .5), (b[0] + .5, b[1] + .5), row)
+                self.draw_twigs(q, g, twigs, row)
             finally:
                 q.end()
-        self.dirty = self.dirty.united(self.tile_rect(g, a)).united(self.tile_rect(g, b))
+        self.dirty = self.dirty.united(self.tile_rect(g, a)).united(self.tile_rect(g, b)).united(self.twig_rect(g, twigs))
 
     def pictures(self):
         """The pictures the walls are in: the one shown, and any being made to take its place."""
@@ -480,10 +495,13 @@ class Stage(QWidget):
     def stand(self, picture, g, marks, step, fading):
         """Stand many tiles of wall in a picture, each as bright as it would by now have been left. Those that run on
         from one another, and have been dimmed as often, are drawn as one, which is far quicker."""
-        every, together = max(1, int(round(fading[0] / STEP))), {}
-        for at, a, b, row in marks:
+        every, together, twigs = max(1, int(round(fading[0] / STEP))), {}, {}
+        for mark in marks:
+            at, a, b, row = mark
             along = 0 if a[0] != b[0] else 1
             together.setdefault((row, at // every, along, a[1 - along]), []).append(min(a[along], b[along]))
+            if mark in self.grown:
+                twigs.setdefault((row, at // every), []).extend(self.grown[mark])
         q = QPainter(picture)
         try:
             for (row, dims, along, across), starts in together.items():
@@ -497,6 +515,8 @@ class Stage(QWidget):
                     ends = (first + .5, across + .5), (last + 1.5, across + .5)
                     self.wall(q, g, *(ends if along == 0 else [end[::-1] for end in ends]), row, strength)
                     first = last = at
+            for (row, dims), some in twigs.items():
+                self.draw_twigs(q, g, some, row, fading[1] ** max(0, step // every - dims))
         finally:
             q.end()
 
@@ -521,6 +541,103 @@ class Stage(QWidget):
         p.drawPolygon(QPolygonF([foot[0], foot[1], top[1], top[0]]))
         p.setPen(QPen(ink(0.95), max(1.5, size / 11.0), Qt.SolidLine, Qt.FlatCap))
         p.drawLine(*top)
+        p.restore()
+
+    def twigs(self, a, b, row, opened):
+        """The branches that the tile of wall between two tiles puts out: [(how many branchings in, from, to)], in tiles.
+        One wall in eight puts one out, at a right angle to it and a few tiles long. At its end and half way along it
+        another leaves it, half as long, to one side and the other, and so on down to fine lines. Which side, where and how long are fixed by where
+        the wall is and whose it is. A branch stops short of any tile that is not open: one with a wall still alight on
+        it, or under the code. A cycle that comes later goes through branches as if they were not there."""
+        along, own = 0 if a[0] != b[0] else 1, (a, b)
+        x, y = min(a[0], b[0]), min(a[1], b[1])
+        h = (x * 73856093 ^ y * 19349663 ^ (along + 1) * 83492791 ^ (row + 1) * 2654435761) & 0xffffffff
+        h = ((h ^ h >> 13) * 0x5bd1e995) & 0xffffffff
+        h ^= h >> 15
+        if h % 8:
+            return []
+        out = []
+
+        def reach(x, y, dx, dy, long):
+            """How far a branch gets before the next tile is one it may not enter."""
+            at, way, gone = (x if dx else y), dx or dy, 0.0
+            while True:
+                edge = math.floor(at) + 1 if way > 0 else math.ceil(at) - 1
+                if gone + abs(edge - at) > long:
+                    return long
+                gone, at = gone + abs(edge - at), edge
+                tile = (edge if way > 0 else edge - 1, math.floor(y)) if dx else (math.floor(x), edge if way > 0 else edge - 1)
+                if tile not in own and not opened(tile):
+                    return gone - SHY
+
+        def grow(x, y, dx, dy, long, depth, k):
+            long = reach(x, y, dx, dy, long)
+            if long < 0.05:
+                return
+            out.append((depth, (x, y), (x + dx * long, y + dy * long)))
+            if depth + 1 < TWIGS:
+                hand = 1 if h >> k % 29 & 1 else -1
+                grow(x + dx * long, y + dy * long, -dy * hand, dx * hand, long / 2, depth + 1, 2 * k + 1)        # at its end
+                grow(x + dx * long / 2, y + dy * long / 2, dy * hand, -dx * hand, long / 2, depth + 1, 2 * k + 2)    # and half way
+        side, at, long = (1 if h >> 4 & 1 else -1), (0.3, 0.7)[h >> 5 & 1], TWIG[(h >> 6) % len(TWIG)]
+        if along == 0:
+            grow(x + .5 + at, y + .5, 0, side, long, 0, 7)
+        else:
+            grow(x + .5, y + .5 + at, side, 0, long, 0, 7)
+        return out
+
+    def twig_rect(self, g, twigs):
+        """The part of the window some branches are in."""
+        if not twigs:
+            return QRect()
+        ends = [self.place(g, *end) for _, a, b in twigs for end in (a, b)]
+        xs, ys = [e.x() for e in ends], [e.y() for e in ends]
+        return QRectF(min(xs), min(ys) - WALL * g[0], max(xs) - min(xs), max(ys) - min(ys) + WALL * g[0]).toAlignedRect().adjusted(-3, -3, 3, 3)
+
+    def shaped(self, g, twigs):
+        """Branches as they are drawn, worked out once: for each depth of branching, [(how much it faces the light, a
+        sheet)] for those that stand, and the lines along their tops, or along the floor."""
+        out = []
+        for depth in range(TWIGS):
+            some = [(a, b) for at, a, b in twigs if at == depth]
+            if some:
+                high = WALL / 2 ** (depth + 1) if depth < 2 else 0.0
+                sheets = [((0.26 if a[0] != b[0] else 0.18) / (depth + 1),
+                           QPolygonF([self.place(g, *a), self.place(g, *b), self.place(g, *b, high), self.place(g, *a, high)]))
+                          for a, b in some] if high else []
+                out.append((depth, sheets, [QLineF(self.place(g, *a, high), self.place(g, *b, high)) for a, b in some]))
+        return out
+
+    def of_cycle(self, g, c):
+        """A running cycle's branches as they are drawn, and the part of the window they are in: kept while it crosses a tile."""
+        twigs = c.get("twigs")
+        if not twigs:
+            return None
+        if c.get("shaped", (None,))[0] != (g, id(twigs)):
+            c["shaped"] = ((g, id(twigs)), self.shaped(g, twigs), self.twig_rect(g, twigs))
+        return c["shaped"]
+
+    def draw_twigs(self, p, g, twigs, row, strength=1.0, shaped=None):
+        """Draw branches: the first as a wall half as high as the one it leaves, the next half as high again, and those
+        after as lines of light on the floor, each finer and fainter than the last. Light adds to light here too."""
+        if not twigs or strength <= 0:
+            return
+        colour, size = self.hue(self.scene.rows[row].colour if row < len(self.scene.rows) else INK), g[0]
+
+        def ink(alpha):
+            c = QColor(colour)
+            c.setAlphaF(min(1.0, alpha * strength))
+            return c
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setCompositionMode(QPainter.CompositionMode_Plus)
+        for depth, sheets, lines in shaped or self.shaped(g, twigs):
+            p.setPen(Qt.NoPen)
+            for facing, sheet in sheets:
+                p.setBrush(ink(facing))
+                p.drawPolygon(sheet)
+            p.setPen(QPen(ink(0.8 * 0.75 ** depth), max(0.8, size / (16.0 + 6.0 * depth)), Qt.SolidLine, Qt.FlatCap))
+            p.drawLines(lines)
         p.restore()
 
     def walls(self):
@@ -551,6 +668,9 @@ class Stage(QWidget):
         a = g[0]
         colour = self.hue(self.scene.rows[c["row"]].colour if c["row"] < len(self.scene.rows) else INK)
         self.wall(p, g, (c["at"][0] + .5, c["at"][1] + .5), (x, y), c["row"])
+        kept = c["to"] and self.of_cycle(g, c)
+        if kept:                        # the branches of the wall it is laying come up as it crosses the tile
+            self.draw_twigs(p, g, c["twigs"], c["row"], abs(x - c["at"][0] - .5) + abs(y - c["at"][1] - .5), kept[1])
         middle, glow = self.place(g, x, y, 0.2), self.glow(colour, a * 1.05)
         p.drawPixmap(middle - QPointF(a * 1.05, a * 1.05), glow)
         p.setPen(Qt.NoPen)
@@ -864,6 +984,9 @@ class Stage(QWidget):
             found = found.united(blocks.toAlignedRect().adjusted(-2, -2, 2, 2))
         for c in self.cycles:
             found = found.united(self.tile_rect(g, c["at"]).united(self.tile_rect(g, c["to"] or c["at"])))
+            kept = self.of_cycle(g, c)
+            if kept:
+                found = found.united(kept[2])
         for _, tile, _, crashed in self.bursts:
             found = found.united(self.tile_rect(g, tile, 2.4 if crashed else 1.3))
         return found

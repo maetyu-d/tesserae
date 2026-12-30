@@ -586,6 +586,54 @@ class Window(unittest.TestCase):
         self.assertTrue(st.marks)
         st.grab()
 
+    def test_walls_put_out_branches_that_branch(self):
+        import math
+        w = self.w
+        st = self.open()
+        w.set_stage("shows", "cycles")
+        self.run_song()
+        self.assertTrue(st.grown)
+        free, most = st.free_tiles(), max(stage.TWIG)
+        for mark, twigs in st.grown.items():
+            self.assertIn(mark, st.marks)
+            first = [t for t in twigs if t[0] == 0]
+            self.assertEqual(len(first), 1)                    # one from the wall
+            for depth, a, b in twigs:
+                self.assertTrue(a[0] == b[0] or a[1] == b[1])  # never aslant
+                self.assertLessEqual(abs(a[0] - b[0]) + abs(a[1] - b[1]), most / 2 ** depth + 1e-9)    # each half the last
+                self.assertIn((math.floor((a[0] + b[0]) / 2), math.floor((a[1] + b[1]) / 2)), free)    # and none over the code
+            wall = (mark[1][0] != mark[2][0], mark[1][1] != mark[2][1])
+            for _, a, b in first:                              # they leave the wall square to it
+                self.assertEqual((a[0] != b[0], a[1] != b[1]), wall[::-1])
+        self.assertEqual({t[0] for twigs in st.grown.values() for t in twigs}, set(range(stage.TWIGS)))
+        self.assertLess(len(st.grown), len(st.marks) / 2)      # most walls have none
+        for c in st.cycles:                                    # one coming up is drawn again as it does
+            if c.get("twigs"):
+                self.assertTrue(st.moving().contains(st.twig_rect(st.geometry_of(), c["twigs"]).center()))
+        grown = dict(st.grown)
+        self.play(16.0)                                        # gone back: they go with their walls
+        self.assertEqual(st.grown, {})
+        self.run_song()
+        self.assertEqual(st.grown, grown)                      # and the same ones come again
+        a, b = next((a, b) for x in range(40) for a, b in (((x, 0), (x + 1, 0)), ((0, x), (0, x + 1)))
+                    if st.twigs(a, b, 0, lambda tile: True))
+        full = st.twigs(a, b, 0, lambda tile: True)
+        self.assertEqual(full, st.twigs(a, b, 0, lambda tile: True))
+        self.assertNotEqual(full, st.twigs(a, b, 1, lambda tile: True) or None)        # each track's are its own
+        shut = st.twigs(a, b, 0, lambda tile: False)           # with a wall on every side they keep to their own tiles
+        self.assertTrue(shut)
+        for _, c, d in shut:
+            self.assertIn((math.floor((c[0] + d[0]) / 2), math.floor((c[1] + d[1]) / 2)), (a, b))
+        self.assertLess(len(shut), len(full))
+        lit = lambda: (lambda im: sum(im.pixelColor(x, y).alpha() > 0 for x in range(0, im.width(), 3) for y in range(0, im.height(), 3)))(
+            st.walls().toImage())
+        with_them = lit()
+        st.grown, st.trail = {}, None
+        self.assertGreater(with_them, lit() * 1.02)            # there is more to see for them
+        w.player = None
+        st.frame()
+        self.assertEqual(st.grown, {})
+
     def test_how_a_cycle_runs_is_what_its_note_was(self):
         st = self.open()
         rows = lambda level: (stage.Row("a", "#ffffff", level=level),)
@@ -701,7 +749,8 @@ class Window(unittest.TestCase):
         apart = [abs(before.pixelColor(x, y).alpha() - after.pixelColor(x, y).alpha())
                  for x in range(0, before.width(), 2) for y in range(0, before.height(), 2)]
         self.assertGreater(sum(before.pixelColor(x, y).alpha() > 20 for x in range(0, 640, 2) for y in range(0, 360, 2)), 200)
-        self.assertLess(sum(d > 40 for d in apart), len(apart) * 0.005)        # but for the seams between tiles
+        # but for the seams between tiles, and the points where a branch crosses a wall's bright edge
+        self.assertLess(sum(d > 40 for d in apart), len(apart) * 0.01)
 
     def test_trails_can_stay_or_be_turned_off(self):
         w, p = self.w, self.w.project
