@@ -219,7 +219,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 
 | Menu | What is in it |
 | --- | --- |
-| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Export** the song, a section or each track |
+| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Export…**, with its choices of what, format, level and ending |
 | **Edit** | Undo and Redo; Line Up Columns |
 | **View** | The cell grid and the signal flow; the **Stage** for an audience, and how it looks; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
@@ -909,11 +909,27 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 
 ### Export
 
-The three exports in the **File** menu write WAV files in the background. Go on working or playing meanwhile: what is written is the project as it was when you asked. The bottom of the window shows how far it has got, with a **Stop** button. Nothing appears until it is complete, and a set of tracks appears all together, so stopping leaves no new files and any earlier ones as they were.
+**File > Export…** (Ctrl+E) opens a window of choices, and then asks where to put the result. It writes in the background. Go on working or playing meanwhile: what is written is the project as it was when you asked. The bottom of the window shows how far it has got, with a **Stop** button. Nothing appears until it is complete, and a set of files appears all together, so stopping leaves no new files and any earlier ones as they were.
 
-- **Export Song…** (Ctrl+E) writes the whole song as you hear it.
-- **Export Section…** writes the selected section the first time the form plays it, with four seconds after it for what rings on. Effects are as they are at that point in the song, and recordings made earlier in the song are there to replay, but the echoes of the section before are not.
-- **Export Each Track…** writes a file for every track into a folder you choose, to finish in another program. Each is what you hear with that track soloed: its effects, `gain( )`, its fader, its bus and the effects on the whole song. The files all start at bar 1 and are the same length, so put them at the start of the other program's timeline and they line up. They are not limited, and are 32-bit float, so nothing in them clips. Tracks that are muted, or that never play, are left out, and you are told which.
+| Choice | What it can be |
+|---|---|
+| **What** | The whole song, one section, a range of bars, or each section as a file of its own. |
+| **As** | One mix, a file for each track, or a file for each bus. |
+| **Format** | WAV or AIFF; 16-bit, 24-bit or 32-bit float; 44.1, 48 or 96 kHz. |
+| **Level** | As heard, through the limiter; before the limiter; the loudest peak at −1 dB; or a loudness of −14 LUFS, which is what streaming services play at. |
+| **Ending** | Until it has rung out; so many seconds after the last bar; cut at the last bar; or made to loop. |
+| **Performances** | More than one, and each is a file in which chance falls another way. |
+
+The window says how many files there will be, how long and about how large, warns if the disk has too little room to work in, and names anything that will be missing: tracks left out, and cells that are silent for a mistake in their code. Afterwards the bottom of the window gives the file's peak and its loudness in LUFS, and says so if anything was cut off for being over full scale.
+
+- **Presets.** **Master** is the song as heard, in 24 bits, until it has rung out. **Stems for a DAW** is a file for each track in 32-bit float. **Loop** is one section made to go round. **To share** is 16-bit at 44.1 kHz and −14 LUFS. **Keep…** keeps your own choices under a name, and the window opens with whatever you chose last.
+- **A section, or a range of bars,** is the song at that point. Effects are as they are there, and recordings made earlier in the song are there to replay, but the echoes of what came before are not. A section is as the form first plays it. Bars are counted as the counter at the top counts them.
+- **A file for each track** is what you hear with that track soloed: its effects, `gain( )`, its fader, its bus and the effects on the whole song. **A file for each bus** is the tracks on that bus together, and one more file for the tracks on none. Either way the files all start together and are the same length, so put them at the start of another program's timeline and they line up. Tracks that are muted, or that never play, are left out.
+- **Tracks and buses are never limited,** since they are to add up to the song. Their level is either as they are, or all turned by the same amount so that the loudest peak is at −1 dB. Where there is a set for each section or performance, each set has an amount of its own. In 32-bit float nothing clips; in 16 or 24 bits, anything over full scale is cut off, and you are told.
+- **Until it has rung out** goes on after the last bar for as long as anything can be heard, up to twenty seconds, and stops there. Something that never dies away is faded over the last two seconds.
+- **More than one performance** is drawn afresh for each, the form too if there is chance in it. A section or a range of bars is taken from where that performance plays it, and performances that never do are passed over. A track that has code but happens to be silent still gets its file.
+- **To loop,** what rings on after the last bar is laid over the start, and the file is exactly as long as the bars. Played round and round, it has no gap and no cut-off echo.
+- **−14 LUFS** is measured as ITU-R BS.1770 says. A song is not turned up so far that its peaks pass −1 dB; if that stops it short, you are told how loud it came out.
 
 Together the track files add up to the song before its limiter. The exception is a compressor, drive or anything else on a bus or the whole song that answers to how loud it is: it treats one track differently from all of them together. An instrument with chance built into its sound also varies a little from one export to the next. For the cleanest files, take such effects off before exporting.
 
@@ -1010,7 +1026,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/soundfiles.py` | Bringing sound files in from outside |
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
-| `tesserae/exporting.py` | Exports in the background: the song, a section, or a file for each track; `tests/test_export.py` measures them against each other |
+| `tesserae/exporting.py` | Exports in the background, as the Export window's choices say: which part, in how many files, their format, level and ending; `tests/test_export.py` measures them against each other |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
 | `tesserae/recovery.py` | The copy kept of unsaved work; `tests/test_recovery.py` kills the app and gets it back |
 | `tesserae/stage.py` | The stage: the window for an audience; `tests/test_stage.py` drives it offscreen |

@@ -8,6 +8,7 @@ import json
 import math
 import os
 import random
+import shutil
 import tempfile
 import re
 import sys
@@ -3644,6 +3645,252 @@ class Question(QDialog):
         self.accept()
 
 
+class Exporting(QDialog):
+    """What an export is to be: which part of the song, in how many files, of what kind, how loud and how it ends. The
+    choices that were made last time are there to begin with, and a set of them can be kept under a name."""
+
+    WHAT = (("song", "The whole song"), ("section", "One section"), ("bars", "A range of bars"), ("sections", "Each section, as a file of its own"))
+    PARTS = (("mix", "One mix"), ("tracks", "A file for each track"), ("buses", "A file for each bus"))
+    FORM = (("wav", "WAV"), ("aiff", "AIFF"))
+    DEPTH = (("16", "16-bit"), ("24", "24-bit"), ("float", "32-bit float"))
+    RATE = ((44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz"))
+    LEVEL = (("heard", "As heard, through the limiter"), ("open", "Before the limiter, as it is"), ("peak", "Loudest peak at \u22121 dB"),
+             ("loud", "Loudness of \u221214 LUFS, for streaming"))
+    APART = (("open", "Before the limiter, as they are"), ("peak", "Loudest peak at \u22121 dB, all by the same amount"))
+    ENDING = (("rung", "Until it has rung out"), ("tail", "So long after the last bar"), ("cut", "Cut at the last bar"),
+              ("loop", "What rings on laid over the start, to loop"))
+    CUSTOM = "Your own choices"
+
+    def __init__(self, main, work, options, kept, section=None):
+        """work: an exporting.Export of the project. kept: {name: Options} that the user has kept. section: the one that is
+        selected, for a choice of one section to begin at."""
+        super().__init__(main)
+        self.setWindowTitle("Export")
+        self.setAccessibleName("Export")
+        self.setWindowModality(Qt.WindowModal)
+        if sys.platform == "darwin":
+            self.setWindowFlags(Qt.Sheet)
+        self.work, self.kept, self.filling = work, dict(kept), True
+        self.mixed = "heard"            # the level that was chosen for a mix, to come back to
+        self.sections = [x for x in work.project.sections if work.score.first(x)]
+        self.picked = section if section and any(x.id == section for x in self.sections) else (self.sections[0].id if self.sections else "")
+        bars = max(1, len(exporting.bar_lines(work.project, work.score)) - 1)
+        column, form = QVBoxLayout(self), QFormLayout()
+        column.setContentsMargins(*[round(18 * Z)] * 4)
+        column.setSpacing(round(10 * Z))
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+
+        def box(name, choices, more=None):
+            made = QComboBox()
+            made.setAccessibleName(name)
+            for value, words in choices:
+                made.addItem(words, value)
+            made.currentIndexChanged.connect(self.changed)
+            row = QHBoxLayout()
+            row.addWidget(made, 1)
+            for extra in more or ():
+                row.addWidget(extra)
+            form.addRow(name, row)
+            return made
+
+        def number(name, low, high, value, kind=QSpinBox):
+            made = kind()
+            made.setAccessibleName(name)
+            made.setRange(low, high)
+            made.setValue(value)
+            made.valueChanged.connect(self.changed)
+            return made
+        self.preset, self.keep, self.drop = QComboBox(), QPushButton("Keep\u2026"), QPushButton("Remove")
+        self.preset.setAccessibleName("Preset")
+        self.keep.setAccessibleName("Keep these choices as a preset")
+        self.drop.setAccessibleName("Remove this preset")
+        for b in (self.keep, self.drop):
+            b.setAutoDefault(False)
+        row = QHBoxLayout()
+        row.addWidget(self.preset, 1)
+        row.addWidget(self.keep)
+        row.addWidget(self.drop)
+        form.addRow("Preset", row)
+        self.section = QComboBox()
+        self.section.setAccessibleName("Section")
+        for x in self.sections:
+            self.section.addItem(x.name, x.id)
+        self.section.currentIndexChanged.connect(self.changed)
+        self.first, self.last = number("First bar", 1, bars, 1), number("Last bar", 1, bars, bars)
+        self.to = QLabel("to")
+        self.what = box("What", self.WHAT, (self.section, self.first, self.to, self.last))
+        self.parts = box("As", self.PARTS)
+        self.depth, self.rate = QComboBox(), QComboBox()
+        for made, name, choices in ((self.depth, "Bit depth", self.DEPTH), (self.rate, "Sample rate", self.RATE)):
+            made.setAccessibleName(name)
+            for value, words in choices:
+                made.addItem(words, value)
+            made.currentIndexChanged.connect(self.changed)
+        self.form = box("Format", self.FORM, (self.depth, self.rate))
+        self.level = box("Level", self.LEVEL)
+        self.tail = number("Seconds after the last bar", 0, 60, 4, QDoubleSpinBox)
+        self.tail.setDecimals(1)
+        self.tail.setSuffix(" s")
+        self.ending = box("Ending", self.ENDING, (self.tail,))
+        self.takes = number("Performances", 1, 16, 1)
+        self.takes.setToolTip("More than one, and each is a file in which chance falls another way.")
+        form.addRow("Performances", self.takes)
+        column.addLayout(form)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+        self.summary.setStyleSheet(f"color:{DIM}")
+        self.summary.setMinimumHeight(round(54 * Z))
+        self.summary.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        column.addWidget(self.summary)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.go = self.buttons.addButton("Export\u2026", QDialogButtonBox.AcceptRole)
+        self.buttons.button(QDialogButtonBox.Cancel).setAutoDefault(False)      # or Return would press it, as the first of the two
+        self.go.setDefault(True)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        column.addWidget(self.buttons)
+        self.preset.activated.connect(self.choose_preset)
+        self.keep.clicked.connect(self.ask_keep)
+        self.drop.clicked.connect(lambda: self.remove(self.preset.currentText()))
+        self.setMinimumWidth(round(560 * Z))
+        self.show_options(options)
+        self.what.setFocus()
+
+    def presets(self):
+        return {**exporting.PRESETS, **self.kept}
+
+    @staticmethod
+    def put(box, value):
+        at = box.findData(value)
+        box.setCurrentIndex(max(at, 0))
+
+    def show_options(self, o):
+        """Set every choice from some options."""
+        self.filling = True
+        o = o.sound()
+        self.put(self.what, o.what)
+        self.put(self.section, o.section if any(x.id == o.section for x in self.sections) else self.picked)
+        self.first.setValue(min(o.bars))
+        self.last.setValue(max(o.bars) if o.what == "bars" else self.last.maximum())
+        self.put(self.parts, o.parts)
+        self.fill_levels(o.parts)
+        for made, value in ((self.form, o.form), (self.depth, o.depth), (self.rate, o.rate), (self.level, o.level), (self.ending, o.ending)):
+            self.put(made, value)
+        self.tail.setValue(o.tail)
+        self.takes.setValue(o.takes)
+        self.filling = False
+        self.changed()
+
+    def fill_levels(self, parts):
+        """A set of tracks or buses has to add up, so it has fewer levels to choose from."""
+        want = self.LEVEL if parts == "mix" else self.APART
+        if [self.level.itemData(i) for i in range(self.level.count())] != [v for v, _ in want]:
+            was, block = self.level.currentData(), self.level.blockSignals(True)
+            if parts == "mix":
+                was = self.mixed
+            elif was:
+                self.mixed = was
+            self.level.clear()
+            for value, words in want:
+                self.level.addItem(words, value)
+            self.put(self.level, was if was in dict(want) else "open")
+            self.level.blockSignals(block)
+
+    def options(self):
+        return exporting.Options(what=self.what.currentData(), section=self.section.currentData() or "", bars=(self.first.value(), self.last.value()),
+                                 parts=self.parts.currentData(), form=self.form.currentData(), depth=self.depth.currentData(), rate=self.rate.currentData(),
+                                 level=self.level.currentData(), ending=self.ending.currentData(), tail=self.tail.value(), takes=self.takes.value()).sound()
+
+    @staticmethod
+    def same(a, b):
+        """Whether two sets of options are the same but for which section or bars they are of, and seconds that are not used."""
+        strip = lambda o: {**o.to_dict(), "section": "", "bars": None, "tail": o.tail if o.ending == "tail" else 0}
+        return strip(a) == strip(b)
+
+    def changed(self, *_):
+        if self.filling:
+            return
+        self.filling = True
+        self.fill_levels(self.parts.currentData())
+        self.filling = False
+        o = self.options()
+        self.section.setVisible(o.what == "section")
+        for part in (self.first, self.to, self.last):
+            part.setVisible(o.what == "bars")
+        self.tail.setVisible(o.ending == "tail")
+        names = list(self.presets())
+        fits = [n for n in names if self.same(self.presets()[n], o)]
+        now = self.preset.currentText() if self.preset.currentText() in fits else fits[0] if fits else self.CUSTOM
+        block = self.preset.blockSignals(True)
+        self.preset.clear()
+        self.preset.addItems(names + ([self.CUSTOM] if now == self.CUSTOM else []))
+        self.preset.setCurrentText(now)
+        self.preset.blockSignals(block)
+        self.drop.setEnabled(now in self.kept)
+        self.summary.setText(self.described(o))
+        self.go.setEnabled(self.able)
+
+    def described(self, o):
+        """What these options would write, in words, and anything that will be missing from it."""
+        self.able = False
+        try:
+            names, seconds = self.work.names(o), self.work.seconds(o)
+            left = self.work.groups(o)[1]
+        except audio.AudioError as e:
+            return f"Nothing to export: {e}."
+        self.able = True
+        each = len(names) // max(1, len(seconds))
+        after = {"rung": 2.0, "tail": o.tail, "cut": 0.0, "loop": 0.0}[o.ending]
+        size = sum((t + after) * o.rate * 2 * {"16": 2, "24": 3, "float": 4}[o.depth] for t in seconds) * each
+        kind = f"{dict(self.DEPTH)[o.depth]} {dict(self.FORM)[o.form]} at {dict(self.RATE)[o.rate]}"
+        longest = lasting(max(seconds) + (o.tail if o.ending == "tail" else 0.0))
+        said = (f"1 file, {kind}: {longest}" if len(names) == 1 else f"{len(names)} files, {kind}: {longest}" +
+                (" each" if len(seconds) == 1 else " the longest")) + f", about {megabytes(size)}" + (" in all." if len(names) > 1 else ".")
+        if o.ending == "rung":
+            said += " Longer if it rings on."
+        if left:
+            said += " Left out: " + ", ".join(f"{name} ({why})" for name, why in left[:3]) + (f" and {len(left) - 3} more" if len(left) > 3 else "") + "."
+        room, free = self.work.room(o), shutil.disk_usage(tempfile.gettempdir()).free
+        if room > free:
+            said += f" It needs about {megabytes(room)} of disk while it works, and only {megabytes(free)} is free."
+        wrong = self.work.mistakes()
+        if wrong:
+            said += f" {len(wrong)} cell{'s have' if len(wrong) != 1 else ' has'} a mistake in the code and will be silent."
+        return said
+
+    def choose_preset(self, *_):
+        name = self.preset.currentText()
+        if name in self.presets():
+            o = self.presets()[name]
+            self.show_options(exporting.Options(**{**o.to_dict(), "section": self.section.currentData() or "",
+                                                   "bars": (self.first.value(), self.last.value())}))
+
+    def ask_keep(self):
+        name, ok = QInputDialog.getText(self, "Keep as a Preset", "A name for these choices:")
+        if ok and not self.keep_as(name) and name.strip():
+            QMessageBox.information(self, "Keep as a Preset", f"“{name.strip()}” is a name that comes with tesserae. Choose another.")
+
+    def keep_as(self, name):
+        """Keep the choices as they are under a name. One of the names that come with it cannot be written over."""
+        name = " ".join(name.split())[:40]
+        if not name or name in exporting.PRESETS or name == self.CUSTOM:
+            return False
+        self.kept[name] = self.options()
+        self.changed()
+        self.preset.setCurrentText(name)
+        self.drop.setEnabled(True)
+        return True
+
+    def remove(self, name):
+        if self.kept.pop(name, None) is not None:
+            self.changed()
+
+
+def megabytes(size):
+    return f"{size / 1e9:.1f} GB" if size >= 9.5e8 else f"{size / 1e6:.0f} MB" if size >= 9.5e6 else f"{size / 1e6:.1f} MB" if size >= 1e5 else f"{max(1, round(size / 1e3))} kB"
+
+
 class Access(QDialog):
     """The accessibility choices. Each takes effect as it is changed, and is remembered."""
 
@@ -4124,11 +4371,9 @@ class Main(QMainWindow):
         self.sounds_menu = m.addMenu("This Project's Sounds")
         self.sounds_menu.aboutToShow.connect(self.fill_sounds_menu)
         m.addSeparator()
-        act(m, "Export Song…", self.export, "Ctrl+E")
-        part = act(m, "Export Section…", lambda: self.export("section"))
-        act(m, "Export Each Track…", lambda: self.export("tracks"))
+        act(m, "Export…", self.choose_export, "Ctrl+E")
         self.export_stop = act(m, "Stop Exporting", self.stop_export)
-        live(m, [(part, lambda: self.sel_section()), (self.export_stop, lambda: self.exporting)])
+        live(m, [(self.export_stop, lambda: self.exporting)])
 
         m = self.menus["Edit"] = mb.addMenu("Edit")
         act(m, "Undo", self.undo, "Ctrl+Z")
@@ -6232,44 +6477,79 @@ class Main(QMainWindow):
         return False
 
     # -- exporting --------------------------------------------------------------
-    def export(self, what="song"):
-        """Write the song, the selected section ("section") or every track ("tracks") to WAV files, in the background. It is of
-        the project as it is now, whatever is done to it meanwhile."""
+    def kept_exports(self):
+        """The sets of export choices the user has kept under names: {name: Options}."""
+        try:
+            kept = json.loads(self.settings.value("export/presets", "") or "{}")
+            return {str(name): exporting.Options.from_dict(d) for name, d in kept.items() if isinstance(d, dict)}
+        except (ValueError, AttributeError, TypeError):
+            return {}
+
+    def choose_export(self):
+        """Ask what to export and how, beginning from what was chosen last time, and then do it."""
         if self.exporting:
             return self.announce("An export is under way. Wait for it, or stop it in the File menu.", force=True)
-        section = self.sel_section() if what == "section" else None
-        if what == "section" and not section:
-            return self.announce("Select a section, or a cell in it, to export.", force=True)
-        if section and not self.score.first(section):
-            return self.announce(f"The form never plays {section.name}, so there is nothing to export.", force=True)
-        base = Path(self.path or self.source or "song").stem
+        try:
+            last = exporting.Options.from_dict(json.loads(self.settings.value("export/options", "") or "{}"))
+        except (ValueError, TypeError):
+            last = exporting.Options()
+        section = self.sel_section()
+        asking = Exporting(self, exporting.Export(self.project, self.files, self.library, self.score.effects, self.score), last,
+                           self.kept_exports(), section.id if section else None)
+        go = asking.exec()
+        self.settings.setValue("export/presets", json.dumps({name: o.to_dict() for name, o in asking.kept.items()}))
+        if go:
+            self.settings.setValue("export/options", json.dumps(asking.options().to_dict()))
+            self.export(options=asking.options())
+
+    def export(self, what="song", options=None):
+        """Write the song, or what the options ask for, to sound files, in the background. It is of the project as it is now,
+        whatever is done to it meanwhile. Without options, `what` is the song as it is heard, the selected section
+        ("section") or every track ("tracks")."""
+        if self.exporting:
+            return self.announce("An export is under way. Wait for it, or stop it in the File menu.", force=True)
+        if options is None:
+            section = self.sel_section() if what == "section" else None
+            if what == "section" and not section:
+                return self.announce("Select a section, or a cell in it, to export.", force=True)
+            if section and not self.score.first(section):
+                return self.announce(f"The form never plays {section.name}, so there is nothing to export.", force=True)
+            options = exporting.Options(parts="tracks", depth="float", level="open", ending="tail") if what == "tracks" else \
+                exporting.Options(what="section" if section else "song", section=section.id if section else "", depth="16", ending="tail")
+        o = options.sound()
+        base = exporting.file_name(Path(self.path or self.source or "song").stem)
         folder = self.settings.value("export/folder", "") or ""
         work = exporting.Export(self.project, self.files, self.library, self.score.effects)
-        if what == "tracks":
-            path = QFileDialog.getExistingDirectory(self, "Choose a Folder for the Track Files", folder)
+        try:
+            names = exporting.Export(self.project, self.files, self.library, self.score.effects, self.score).names(o, base)
+        except audio.AudioError as e:
+            return self.announce(f"Nothing to export: {e}.", force=True)
+        ext = exporting.FORMS[o.form][1]
+        if len(names) > 1:
+            path = QFileDialog.getExistingDirectory(self, "Choose a Folder for the Files", folder)
             if not path:
                 return
-            tracks, prefix = exporting.tracks_of(self.project, self.score, self.library)[0], exporting.file_name(base) + " "
-            there = [name for _, name in tracks if (Path(path) / (prefix + name)).exists()]
+            there = [name for name in names if (Path(path) / name).exists()]
             if there and not self.asked(f"Replace {len(there)} file{'s' if len(there) != 1 else ''} in “{Path(path).name}”?",
-                                        "An earlier export of these tracks is there already.", "Replace", "Cancel", sure=False):
+                                        "An earlier export of these is there already.", "Replace", "Cancel", sure=False):
                 return
-            label, run = f"{len(tracks)} track{'s' if len(tracks) != 1 else ''}", lambda **k: work.write_tracks(path, prefix, **k)
+            kind = {"tracks": "track", "buses": "bus"}.get(o.parts) if o.what != "sections" and o.takes == 1 else None
+            label = f"{len(names)} {kind}{('es' if kind == 'bus' else 's') if len(names) != 1 else ''}" if kind else f"{len(names)} files"
+            run = lambda **k: work.write(o, path, base, **k)
             self.settings.setValue("export/folder", path)
         else:
-            name = exporting.file_name(f"{base} {section.name}" if section else base) + ".wav"
-            path, _ = QFileDialog.getSaveFileName(self, "Export Section" if section else "Export Song",
-                                                  str(Path(folder) / name) if folder else name, "WAV (*.wav)")
+            path, _ = QFileDialog.getSaveFileName(self, "Export", str(Path(folder) / names[0]) if folder else names[0],
+                                                  f"{exporting.FORMS[o.form][0]} (*{ext})")
             if not path:
                 return
-            if not path.lower().endswith(".wav"):
-                path += ".wav"          # which the file dialog did not know of when it looked for one to replace
+            if not path.lower().endswith(ext):
+                path += ext             # which the file dialog did not know of when it looked for one to replace
                 if Path(path).exists() and not self.asked(f"Replace “{Path(path).name}”?", "There is a file of that name already.",
                                                           "Replace", "Cancel", sure=False):
                     return
-            ident = section.id if section else None
-            label, run = Path(path).name, lambda **k: work.write_song(path, ident, **k)
+            label, run = Path(path).name, lambda **k: work.write(o, path, **k)
             self.settings.setValue("export/folder", str(Path(path).parent))
+        what = "tracks" if len(names) > 1 else "song"
         self.exporting = now = dict(label=label, folder=Path(path).name if what == "tracks" else "", part=0.0, stop=threading.Event())
 
         def go():
@@ -6312,7 +6592,17 @@ class Main(QMainWindow):
             return QMessageBox.warning(self, "Export", f"{now['label']} could not be exported: {done}")
         many = lambda names: ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         said = f"Exported {now['label']}" + (f" to {now['folder']}" if now["folder"] else "") + f", {lasting(done.seconds)}" + (
-            " each" if len(done.files) > 1 else "")
+            "" if len(done.files) == 1 else " each" if done.alike else " the longest")
+        told = [r for r in done.report if r["peak"] is not None]
+        if len(done.files) == 1 and told:
+            said += f", peak {told[0]['peak']:.1f} dB".replace("-", "\u2212") + (
+                f", {told[0]['loud']:.1f} LUFS".replace("-", "\u2212") if told[0]["loud"] is not None else "")
+        if any(r["held"] for r in done.report):
+            said += ". It is as loud as it can be without its peaks going over, which is short of \u221214 LUFS"
+        clipped = sum(r["clipped"] for r in done.report)
+        if clipped:
+            said += (f". Peaks over full scale were cut off in {clipped} file{'s' if clipped != 1 else ''}: choose 32-bit float or a "
+                     "lower level to keep them")
         if done.left_out:
             said += ". Left out: " + many([f"{name} ({why})" for name, why in done.left_out])
         if done.mistakes:

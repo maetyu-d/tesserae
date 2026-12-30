@@ -48,5 +48,14 @@ SynthDef(\tesseraeStream, { |out=0, buf=0, rate=1, dur=1, fade=0, gate=1|
     var held = EnvGen.ar(Env.asr(fade, 1, 0.03, \lin), gate, doneAction: 2);
     Out.ar(out, sig * whole * held)
 }).writeDefFile(thisProcess.nowExecutingPath.dirname);
+// A whole sound file read from disk as it is, for an export to be written in the form that was asked for: `amp` louder
+// or softer, and with nothing past `top`, since a file of whole numbers has no room for it.
+SynthDef(\tesseraeFile, { |out=0, buf=0, amp=1, top=1000|
+    Out.ar(out, (DiskIn.ar(2, buf) * amp).clip2(top))
+}).writeDefFile(thisProcess.nowExecutingPath.dirname);
+// The same through two filters, each a second-order section, which weigh it as the ear does, to measure how loud it is.
+SynthDef(\tesseraeWeigh, { |out=0, buf=0, a0=1, a1=0, a2=0, b1=0, b2=0, c0=1, c1=0, c2=0, d1=0, d2=0|
+    Out.ar(out, SOS.ar(SOS.ar(DiskIn.ar(2, buf), a0, a1, a2, b1, b2), c0, c1, c2, d1, d2))
+}).writeDefFile(thisProcess.nowExecutingPath.dirname);
 0.exit;
 )

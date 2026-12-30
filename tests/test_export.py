@@ -201,17 +201,17 @@ class Exports(unittest.TestCase):
     def test_tracks_appear_together_or_not_at_all(self):
         p = song([("a", "", ["note(0, step: 1)"]), ("b", "", ["note(2, step: 1)"])])
         (self.dir / "01 a.wav").write_bytes(b"earlier")
-        real, stop = audio.write, threading.Event()
+        real, stop = audio.convert, threading.Event()
 
-        def write(job, path, **k):
-            real(job, path, **k)
+        def write(job, path, *a, **k):
+            real(job, path, *a, **k)
             stop.set()                          # called off once a track is done
-        audio.write = write
+        audio.convert = write
         try:
             with self.assertRaises(audio.Stopped):
                 self.job(p).write_tracks(self.dir, stop=stop)
         finally:
-            audio.write = real
+            audio.convert = real
         self.assertEqual([f.name for f in self.dir.iterdir()], ["01 a.wav"])
         self.assertEqual((self.dir / "01 a.wav").read_bytes(), b"earlier")
         self.job(p).write_tracks(self.dir)
@@ -235,6 +235,262 @@ class Exports(unittest.TestCase):
     def test_names_that_files_can_have(self):
         for name, wanted in (("a/b: c?", "a b c"), ("  ..", "untitled"), ("x" * 200, "x" * 80), ("Kick 1", "Kick 1")):
             self.assertEqual(exporting.file_name(name), wanted)
+
+
+def samples(path):
+    """(rate, bytes a sample, the samples as floats, left and right in turn) of a WAV or AIFF of whole numbers or floats."""
+    path = Path(path)
+    if path.suffix == ".aiff":
+        import aifc
+        with aifc.open(str(path)) as f:
+            rate, wide, data, order = f.getframerate(), f.getsampwidth(), f.readframes(f.getnframes()), "big"
+    else:
+        try:
+            with wave.open(str(path)) as f:
+                rate, wide, data, order = f.getframerate(), f.getsampwidth(), f.readframes(f.getnframes()), "little"
+        except wave.Error:          # floats
+            rate, got = frozen.read(path)
+            return rate, 4, got
+    if wide == 2:
+        got = array.array("h", data)
+        if order == "big":
+            got.byteswap()
+        return rate, wide, array.array("f", (x / 32768 for x in got))
+    return rate, wide, array.array("f", (int.from_bytes(data[i:i + 3], order, signed=True) / 8388608 for i in range(0, len(data), 3)))
+
+
+@unittest.skipUnless(SCSYNTH, "scsynth is not installed")
+class Choices(unittest.TestCase):
+    """What the Export window offers, each against the plain song."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.dir = Path(self.folder.name)
+
+    def job(self, p):
+        x = exporting.Export(p, None, LIBRARY)
+        self.assertEqual(x.mistakes(), [])
+        return x
+
+    def two(self):
+        return song([("a", "bus(\\g)", ["note(0, step: 1, amp: 0.3)", "note(4, step: 1/2, amp: 0.3)"]),
+                     ("b", "", ["note(7, step: 2, amp: 0.2)", "note(9, step: 1, amp: 0.2)"])], ["", ""])
+
+    def test_kinds_of_file(self):
+        x = self.job(self.two())
+        bar = x.score.tempo_map.seconds(4)
+        heard = {}
+        for form, depth, rate in (("wav", "16", 48000), ("wav", "24", 44100), ("wav", "float", 96000), ("aiff", "24", 48000), ("aiff", "16", 44100)):
+            o = exporting.Options(form=form, depth=depth, rate=rate, ending="tail", tail=1.0, level="open")
+            name = x.names(o, "s")[0]
+            self.assertEqual(name, "s." + form)
+            done = x.write(o, self.dir / name)
+            got_rate, wide, got = samples(done.files[0])
+            self.assertEqual((got_rate, wide), (rate, {"16": 2, "24": 3, "float": 4}[depth]), name)
+            self.assertEqual(len(got) // 2, round(2 * bar * rate) + rate, (form, depth, rate))      # to the frame
+            at = next(i // 2 for i, v in enumerate(got) if abs(v) > 2e-3)
+            self.assertLess(at, rate // 500, (form, depth, rate))           # the first note is whole, at any rate
+            heard[form, depth, rate] = rms(got[:int(bar * rate) * 2])
+            self.assertFalse(done.report[0]["clipped"])
+        self.assertGreater(min(heard.values()), 0.05)
+        self.assertLess(max(heard.values()) - min(heard.values()), 0.004, heard)
+
+    def test_a_range_of_bars_and_each_section(self):
+        x = self.job(self.two())
+        cut = dict(ending="cut", depth="float", level="open")
+        self.assertEqual(x.names(exporting.Options(what="bars", bars=(2, 2)), "s"), ["s bar 2.wav"])
+        self.assertEqual(x.names(exporting.Options(what="bars", bars=(1, 2)), "s"), ["s bars 1-2.wav"])
+        x.write(exporting.Options(what="bars", bars=(2, 2), **cut), self.dir / "bar.wav")
+        done = x.write(exporting.Options(what="sections", **cut), self.dir, "s")
+        self.assertEqual([f.name for f in done.files], ["s 01 A.wav", "s 02 B.wav"])
+        bar, second = samples(self.dir / "bar.wav")[2], samples(done.files[1])[2]
+        self.assertEqual(len(bar), 2 * round(x.score.tempo_map.seconds(4) * 48000))      # cut at the bar
+        self.assertEqual(len(bar), len(second))
+        self.assertGreater(rms(bar), 0.05)
+        self.assertLess(rms([a - b for a, b in zip(bar, second)]), 1e-6)
+        x.write(exporting.Options(**cut), self.dir / "all.wav")
+        whole = samples(self.dir / "all.wav")[2]
+        self.assertLess(rms([a - b for a, b in zip(whole[len(bar) + 9600:-600], bar[9600:-600])]), rms(bar) / 50)
+        with self.assertRaisesRegex(audio.AudioError, "no such bars"):
+            x.names(exporting.Options(what="bars", bars=(7, 9)))
+
+    def test_buses_add_up(self):
+        p = self.two()
+        p.add_track("boustroTone")
+        p.tracks[-1].name, p.tracks[-1].code = "c", "bus(\\g)"
+        p.set_cell(p.tracks[-1], p.sections[0], "note(12, step: 1, amp: 0.2)")
+        x = self.job(p)
+        o = exporting.Options(parts="buses", depth="float", ending="tail", tail=1.0)
+        self.assertEqual(o.sound().level, "open")           # not through the limiter: they are to add up
+        done = x.write(o, self.dir, "s")
+        self.assertEqual([f.name for f in done.files], ["s 01 g.wav", "s 02 no bus.wav"])
+        x.write(exporting.Options(depth="float", level="open", ending="tail", tail=1.0), self.dir / "mix.wav")
+        mix, parts = samples(self.dir / "mix.wav")[2], [samples(f)[2] for f in done.files]
+        self.assertEqual({len(q) for q in parts}, {len(mix)})
+        self.assertGreater(min(rms(q) for q in parts), 0.02)
+        self.assertLess(rms([a - sum(b) for a, *b in zip(mix, *parts)]), 1e-5)
+        both = x.write(exporting.Options(parts="buses", depth="16", level="peak", ending="tail", tail=1.0), self.dir, "p")
+        tops = [max(abs(v) for v in samples(f)[2]) for f in both.files]
+        self.assertAlmostEqual(max(tops), exporting.CEILING, delta=0.001)       # the loudest is at the top, the other as far under
+        self.assertAlmostEqual(tops[1] / tops[0], max(map(abs, parts[1])) / max(map(abs, parts[0])), delta=0.01)
+
+    def test_levels(self):
+        x = self.job(self.two())
+        done = x.write(exporting.Options(level="peak", depth="float", ending="cut"), self.dir / "p.wav")
+        self.assertAlmostEqual(max(abs(v) for v in samples(self.dir / "p.wav")[2]), exporting.CEILING, places=4)
+        self.assertAlmostEqual(done.report[0]["peak"], -1.0, places=2)
+        done = x.write(exporting.Options(level="loud", depth="24", ending="cut"), self.dir / "l.wav")
+        r = done.report[0]
+        frames = len(samples(self.dir / "l.wav")[2]) // 2
+        x.write(exporting.Options(level="loud", depth="float", ending="cut"), self.dir / "lf.wav")
+        measured = audio.loudness(self.dir / "lf.wav", 48000, frames)
+        self.assertAlmostEqual(measured, r["loud"], delta=0.05)
+        if r["held"]:
+            self.assertAlmostEqual(r["peak"], -1.0, places=2)
+            self.assertLess(r["loud"], exporting.TARGET)
+        else:
+            self.assertAlmostEqual(r["loud"], exporting.TARGET, delta=0.05)
+        loud = song([("a", "", ["note([0, 4, 7, 12], step: 1/4, amp: 3)"])])           # far over full scale before the limiter
+        done = self.job(loud).write(exporting.Options(level="open", depth="16", ending="cut"), self.dir / "c.wav")
+        self.assertTrue(done.report[0]["clipped"])
+        self.assertLessEqual(max(abs(v) for v in samples(self.dir / "c.wav")[2]), 1.0)
+        done = self.job(loud).write(exporting.Options(level="open", depth="float", ending="cut"), self.dir / "f.wav")
+        self.assertFalse(done.report[0]["clipped"])
+        self.assertGreater(max(abs(v) for v in samples(self.dir / "f.wav")[2]), 1.0)       # kept, in floats
+
+    def test_loudness_is_measured_as_the_standard_says(self):
+        for rate in (48000, 44100):
+            n, a = rate * 4, 10 ** (-23 / 20)
+            wave_ = array.array("f", (a * math.sin(2 * math.pi * 997 * (i // 2) / rate) for i in range(2 * n)))
+            raw = self.dir / "raw.wav"
+            with open(raw, "wb") as f:
+                import struct
+                fmt = struct.pack("<HHIIHH", 3, 2, rate, rate * 8, 8, 32)
+                f.write(b"RIFF" + struct.pack("<I", 36 + n * 8) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", n * 8) + wave_.tobytes())
+            self.assertAlmostEqual(audio.loudness(raw, rate, n), -23.0, delta=0.1)      # a full-scale sine on both sides is 0 LUFS
+            self.assertEqual(exporting.stage(raw, self.dir / "half.wav", rate, rate, rate, rate=rate), max(wave_))
+            self.assertAlmostEqual(audio.loudness(self.dir / "half.wav", rate, 2 * rate), -23.0, delta=0.1)
+        silent = self.dir / "none.wav"
+        silent.write_bytes(b"RIFF" + struct.pack("<I", 36 + 80000) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", 80000) + bytes(80000))
+        self.assertIsNone(audio.loudness(silent, 44100, 10000))
+
+    def test_endings(self):
+        p = song([("a", "", ["note(0, step: 1, amp: 0.3)"])], ["fx(\\delay, to: \\all, time: 0.3, feedback: 0.5, mix: 0.5)"])
+        x = self.job(p)
+        bar = round(x.score.tempo_map.seconds(4) * 48000)
+        wrote = lambda **k: samples(x.write(exporting.Options(depth="float", level="open", **k), self.dir / "e.wav").files[0])[2]
+        cut, loop, rung, tail = wrote(ending="cut"), wrote(ending="loop"), wrote(ending="rung"), wrote(ending="tail", tail=2.5)
+        self.assertEqual((len(cut) // 2, len(loop) // 2, len(tail) // 2), (bar, bar, bar + 120000))
+        self.assertGreater(len(rung) // 2, bar + 24000)             # the echoes are in it
+        self.assertLess(len(rung) // 2, bar + exporting.RING * 48000 - 48000)       # and not the silence after them
+        self.assertLess(max(abs(v) for v in rung[-960:]), 2 * exporting.QUIET)
+        self.assertGreater(rms(tail[2 * bar + 9600:2 * bar + 48000]), 0.001)
+        # going round, the echoes of the end are over the start: the loop is the cut and what came after it
+        after = wrote(ending="tail", tail=exporting.RING)[2 * bar:]
+        self.assertGreater(rms([a - b for a, b in zip(loop[:48000], cut[:48000])]), 0.001)
+        self.assertGreater(rms(after[:96000]), 0.01)
+        self.assertLess(rms([l - c - a for l, c, a in zip(loop[:96000], cut[:96000], after[:96000])]), rms(after[:96000]) / 20)
+
+    def test_what_rings_on_longer_than_the_loop_goes_round_more_than_once(self):
+        import struct
+        n, rate = 9, 48000
+        ramp = array.array("f", (float(i // 2 + 1) for i in range(2 * n)))
+        raw = self.dir / "raw.wav"
+        fmt = struct.pack("<HHIIHH", 3, 2, rate, rate * 8, 8, 32)
+        raw.write_bytes(b"RIFF" + struct.pack("<I", 36 + n * 8) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", n * 8) + ramp.tobytes())
+        peak = exporting.stage(raw, self.dir / "o.wav", 1, 3, 5, fold=True)         # frames 2 3 4, then 5 6 7 and 8 9 over them
+        self.assertEqual(list(samples(self.dir / "o.wav")[2][::2]), [2 + 5 + 8, 3 + 6 + 9, 4 + 7])
+        self.assertEqual(peak, 18)
+        exporting.stage(raw, self.dir / "o.wav", 0, 4, 4, fade=4)
+        self.assertEqual(list(samples(self.dir / "o.wav")[2][::2]), [1, 2, 3, 4, 5, 6 * 0.75, 7 * 0.5, 8 * 0.25])
+        self.assertEqual(exporting.rung(raw, 0, 4, 5), 5)
+        self.assertEqual(exporting.rung(raw, 0, 9, 3), 0)
+
+    def test_performances(self):
+        p = song([("a", "", ["note(choose([0, 2, 4, 7, 9, 12]), step: 1/4, amp: 0.3)"])])
+        x = self.job(p)
+        o = exporting.Options(takes=3, depth="16", ending="cut")
+        self.assertEqual(x.names(o, "s"), ["s take 1.wav", "s take 2.wav", "s take 3.wav"])
+        done = x.write(o, self.dir, "s")
+        got = [samples(f)[2] for f in done.files]
+        self.assertEqual(len({len(g) for g in got}), 1)
+        self.assertGreater(min(rms([a - b for a, b in zip(got[i], got[j])]) for i, j in ((0, 1), (0, 2), (1, 2))), 0.01)
+        again = [samples(f)[2] for f in self.job(p).write(o, self.dir, "t").files]
+        self.assertEqual(got, again)                # the same ones another time
+
+    def test_performances_whose_form_falls_another_way(self):
+        p = song([("a", "", ["note(0, step: 1, amp: 0.3)", "", "note(12, step: 1, amp: 0.3)"]), ("b", "", ["", "note(7)", ""])], ["", "", ""])
+        a, b, c = (s.name for s in p.sections)
+        p.form = f"a: play(chain([\\{a}, \\{b}, \\{c}], [[1, 2, 2], [2, 1, 2], [2, 2, 1]])) | if(n < 9, {{ jump(a) }}, {{ > }}) | {a}(bars: 1) | @"
+        x = self.job(p)
+        o = exporting.Options(what="sections", takes=6, ending="cut")
+        found = set()
+        for seed, project, score, spans in x.performances(o):
+            self.assertEqual([name for name, _ in spans], [name for name, _ in x.spans(o)])
+            for name, (start, end) in spans:
+                part = score.parts_at(start)[0]
+                self.assertEqual((name[3:], part.start, part.end), (part.section.name, start, end))
+            found.add(tuple(span for _, span in spans))
+        self.assertGreater(len(found), 1)           # or it would prove nothing
+        self.assertEqual(len(x.write(exporting.Options(what="section", section=p.sections[1].id, takes=2, ending="cut"), self.dir, "s").files), 2)
+
+    def test_a_track_that_may_play_in_another_performance_has_a_file(self):
+        p = song([("a", "", ["note(0)"]), ("b", "", ["rest()"]), ("c", "", [""])])
+        x = exporting.Export(p, None, LIBRARY)
+        self.assertEqual([name for name, _ in x.groups(exporting.Options(parts="tracks"))[0]], ["01 a"])
+        given, left = x.groups(exporting.Options(parts="tracks", takes=2))
+        self.assertEqual(([name for name, _ in given], [name for name, _ in left]), (["01 a", "02 b"], ["c"]))
+
+    def test_long_names_are_cut_to_what_a_disk_will_have(self):
+        for letter in "t\u3042":
+            p = song([(letter * 90, "", ["note(0)"]), (letter * 90, "", ["note(4)"])])
+            p.sections[0].name = letter * 90
+            x = self.job(p)
+            o = exporting.Options(what="sections", parts="tracks", takes=2, ending="cut")
+            names = x.names(o, letter * 80)
+            self.assertEqual(len(set(names)), 4)
+            self.assertLessEqual(max(len(n.encode()) for n in names), 255)
+            self.assertTrue(all(f.exists() for f in x.write(o, self.dir, letter * 80).files))
+
+    def test_a_disk_that_is_full_is_said_to_be(self):
+        import errno
+        import shutil
+        from unittest import mock
+        x = self.job(self.two())
+        (self.dir / "x.wav").write_text("mine")
+        with mock.patch.object(audio, "convert", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            with self.assertRaisesRegex(audio.AudioError, "the disk is full"):
+                x.write(exporting.Options(ending="cut"), self.dir / "x.wav")
+        self.assertEqual([(f.name, f.read_text()) for f in self.dir.iterdir()], [("x.wav", "mine")])
+        # and one that a file came out short on, by a tenth of a second
+        job = audio.prepare(x.project, x.score, LIBRARY)
+        real = Path.stat
+        lack = lambda f, **k: mock.Mock(st_size=real(f, **k).st_size - 48000 * 4 // 5, st_mode=real(f, **k).st_mode)
+        with mock.patch.object(Path, "stat", lack), mock.patch.object(shutil, "disk_usage", return_value=mock.Mock(free=0)):
+            with self.assertRaisesRegex(audio.AudioError, "the disk is full"):
+                audio.nrt(job.osc, self.dir / "y.wav", 48000, job.seconds + audio.preroll(48000))
+        many = exporting.Options(parts="tracks", depth="float")
+        self.assertGreater(x.room(many), x.room(exporting.Options()))
+        self.assertEqual(x.room(exporting.Options(parts="tracks", rate=96000)), 2 * x.room(many))
+
+    def test_how_long_files_of_different_lengths_are(self):
+        p = self.two()
+        self.assertTrue(self.job(p).write(exporting.Options(what="sections", ending="cut"), self.dir, "a").alike)
+        p.sections[0].bars = 3
+        done = self.job(p).write(exporting.Options(what="sections", ending="cut"), self.dir, "b")
+        self.assertEqual((done.alike, done.seconds), (False, 6.0))
+
+    def test_choices_that_were_kept(self):
+        o = exporting.Options(what="bars", bars=(3, 9), form="aiff", depth="16", rate=44100, level="loud", ending="tail", tail=2.5, takes=2)
+        self.assertEqual(exporting.Options.from_dict(o.to_dict()), o)
+        import json
+        self.assertEqual(exporting.Options.from_dict(json.loads(json.dumps(o.to_dict()))), o)
+        self.assertEqual(exporting.Options.from_dict({"what": "nothing", "rate": 7, "depth": 24, "bars": "x", "tail": 900, "takes": 400, "more": 1}),
+                         exporting.Options(tail=60.0, takes=16))
+        self.assertEqual(exporting.Options.from_dict(None), exporting.Options())
+        self.assertEqual(exporting.Options(parts="tracks", level="loud").sound().level, "open")
+        self.assertEqual(exporting.Options(parts="tracks", level="peak").sound().level, "peak")
 
 
 class Levels(unittest.TestCase):
@@ -366,6 +622,117 @@ class Window(unittest.TestCase):
             self.assertEqual([f for f in self.dir.iterdir() if f.name.startswith(".")], [])
         finally:
             QFileDialog.getSaveFileName, QFileDialog.getExistingDirectory = save, folder
+
+
+    def test_the_export_window(self):
+        w, ui = self.w, self.ui
+        work = exporting.Export(w.project, w.files, w.library, w.score.effects)
+        d = ui.Exporting(w, work, exporting.Options(), {}, w.project.sections[1].id)
+        self.addCleanup(d.close)
+        self.assertEqual(d.options(), exporting.Options(section=w.project.sections[1].id, bars=(1, 2)))
+        self.assertEqual(d.preset.currentText(), "Master")
+        self.assertIn("1 file, 24-bit WAV at 48 kHz", d.summary.text())
+        self.assertTrue(d.go.isEnabled())
+        self.assertFalse(d.drop.isEnabled())
+        d.show()
+        QApplication.instance().processEvents()
+        self.assertTrue(d.go.isDefault())                       # Return exports, and does not cancel
+        d.put(d.ending, "tail")
+        d.tail.setValue(60)
+        self.assertIn(self.ui.lasting(work.seconds(d.options())[0] + 60), d.summary.text())
+        d.put(d.ending, "rung")
+        self.assertNotIn("is free", d.summary.text())
+        usage, ui.shutil.disk_usage = ui.shutil.disk_usage, lambda *a: type("Usage", (), {"free": 1000000})
+        try:
+            d.changed()
+        finally:
+            ui.shutil.disk_usage = usage
+        self.assertIn("and only 1.0 MB is free", d.summary.text())
+        d.put(d.parts, "tracks")
+        self.assertEqual([d.level.itemData(i) for i in range(d.level.count())], ["open", "peak"])      # tracks are to add up
+        self.assertEqual((d.options().level, d.preset.currentText()), ("open", d.CUSTOM))
+        self.assertIn("2 files", d.summary.text())
+        d.put(d.depth, "float")
+        self.assertEqual(d.preset.currentText(), "Stems for a DAW")
+        d.put(d.parts, "buses")
+        self.assertIn("2 files", d.summary.text())              # the bus, and what is on none
+        d.put(d.what, "bars")
+        d.first.setValue(2)
+        self.assertEqual((d.options().what, d.options().bars), ("bars", (2, 2)))
+        self.assertFalse(d.first.isHidden())
+        self.assertTrue(d.section.isHidden())
+        self.assertTrue(d.keep_as("  mine  "))
+        self.assertFalse(d.keep_as("Master"))                   # not over one that comes with it
+        self.assertEqual((d.preset.currentText(), d.drop.isEnabled()), ("mine", True))
+        d.put(d.parts, "mix")
+        self.assertEqual(d.options().level, "heard")            # as it was before it was in parts, and not without its limiter
+        d.put(d.level, "loud")
+        d.put(d.parts, "tracks")
+        d.put(d.parts, "mix")
+        self.assertEqual(d.options().level, "loud")
+        d.preset.setCurrentText("Master")
+        d.choose_preset()
+        self.assertTrue(d.keep_as("twin"))                      # the same as Master, and still there to be chosen and removed
+        d.preset.setCurrentText("twin")
+        d.choose_preset()
+        self.assertEqual((d.preset.currentText(), d.drop.isEnabled()), ("twin", True))
+        d.remove("twin")
+        d.preset.setCurrentText("Loop")
+        d.choose_preset()
+        o = d.options()
+        self.assertEqual((o.what, o.ending, o.section, o.parts), ("section", "loop", w.project.sections[1].id, "mix"))
+        self.assertEqual([d.level.itemData(i) for i in range(d.level.count())], ["heard", "open", "peak", "loud"])
+        self.assertTrue(d.tail.isHidden())
+        d.put(d.ending, "tail")
+        self.assertFalse(d.tail.isHidden())
+        d.preset.setCurrentText("mine")
+        d.choose_preset()
+        self.assertEqual((d.options().parts, d.options().depth), ("buses", "float"))
+        d.remove("mine")
+        self.assertEqual((d.kept, d.preset.currentText()), ({}, d.CUSTOM))
+        w.project.form = "A"                                    # a section the form does not play is not offered
+        e = ui.Exporting(w, exporting.Export(w.project, w.files, w.library, w.score.effects), exporting.Options(what="section", section="gone"), {})
+        self.addCleanup(e.close)
+        self.assertEqual((e.section.count(), e.options().section), (1, w.project.sections[0].id))
+
+    def test_choosing_an_export_and_what_is_said_of_it(self):
+        w, ui = self.w, self.ui
+        w.settings.remove("export")
+        save, folder, run = QFileDialog.getSaveFileName, QFileDialog.getExistingDirectory, ui.Exporting.exec
+        QFileDialog.getSaveFileName = staticmethod(lambda *a: (str(self.dir / a[2]) if not Path(a[2]).is_absolute() else a[2], ""))
+        QFileDialog.getExistingDirectory = staticmethod(lambda *a: str(self.dir))
+
+        def answer(d):
+            self.assertEqual(d.options().what, "song")
+            d.put(d.what, "sections")
+            d.put(d.form, "aiff")
+            d.put(d.depth, "16")
+            d.put(d.level, "peak")
+            d.put(d.ending, "cut")
+            d.keep_as("cut up")
+            return 1
+        try:
+            ui.Exporting.exec = answer
+            w.choose_export()
+            self.finish()
+            self.assertIn("Exported 2 files", w.said)
+            self.assertEqual(sorted(f.name for f in self.dir.iterdir()), ["song 01 A.aiff", "song 02 B.aiff"])
+            self.assertEqual(list(w.kept_exports()), ["cut up"])
+            seen = []
+            ui.Exporting.exec = lambda d: seen.append((d.options(), d.preset.currentText())) or 0
+            w.choose_export()                                   # the same choices are there the next time
+            self.assertEqual((seen[0][0].what, seen[0][0].form, seen[0][0].level, seen[0][1]), ("sections", "aiff", "peak", "cut up"))
+            self.assertIsNone(w.exporting)
+            w.export(options=exporting.Options(level="peak", ending="cut"))
+            self.finish()
+            self.assertIn("Exported song.wav", w.said)
+            self.assertIn("peak \u22121.0 dB", w.said)
+            self.assertIn("LUFS", w.said)
+            w.export(options=exporting.Options(what="bars", bars=(8, 9)))
+            self.assertIn("Nothing to export", w.said)
+        finally:
+            QFileDialog.getSaveFileName, QFileDialog.getExistingDirectory, ui.Exporting.exec = save, folder, run
+            w.settings.remove("export")
 
 
 if __name__ == "__main__":

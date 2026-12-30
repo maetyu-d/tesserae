@@ -3,6 +3,7 @@
 import array
 import atexit
 import math
+import operator
 import shutil
 import socket
 import struct
@@ -18,6 +19,7 @@ STRIP, LIMITER = "tesseraeStrip", "tesseraeLimiter"
 RECORD, REPLAY = "tesseraeRecord", "tesseraeReplay"
 TAKE, STREAM = "tesseraeTake", "tesseraeStream"
 OWN = (STRIP, LIMITER, RECORD, REPLAY, TAKE, STREAM)
+FILE, WEIGH = "tesseraeFile", "tesseraeWeigh"       # for writing an export out, and measuring it
 TAPE = 1003           # the group the recorders run in: after everything else, before the limiter
 # Between the notes and the limiter, in this order: each track's effects, the track strips, each bus's
 # effects, the bus strips, and the effects on the whole song.
@@ -534,21 +536,31 @@ def osc_score(first, timed, total, preroll=PREROLL):
     return b"".join(out)
 
 
+FULL = "the disk is full"
+
+
 class Stopped(Exception):
     """An export was called off."""
 
 
-def nrt(osc, path, rate, total, kind="int16", progress=None, stop=None):
-    """Run a score offline, into a stereo WAV of `total` seconds. progress is called now and then with how much of it is
-    done, from 0 to 1. stop is a threading.Event that ends it early, which raises Stopped."""
-    whole = total * rate * (8 if kind == "float" else 4)
+def preroll(rate):
+    """Seconds before the first note of something rendered at this many frames a second: a whole number of blocks, and a
+    quarter of a frame, so that rounding cannot put the first note a block early."""
+    return PREROLL if rate == 48000 else (math.ceil(PREROLL * rate / 64) * 64 + 0.25) / rate
+
+
+def nrt(osc, path, rate, total, kind="int16", progress=None, stop=None, head="WAV", block=64):
+    """Run a score offline, into a stereo file of `total` seconds: a WAV, or what `head` says. progress is called now and
+    then with how much of it is done, from 0 to 1. stop is a threading.Event that ends it early, which raises Stopped.
+    block: frames worked out at a time, and the file is a whole number of them long."""
+    whole = total * rate * {"float": 8, "int24": 6}.get(kind, 4)
     with tempfile.TemporaryDirectory() as tmp:
         written = Path(tmp) / "score.osc"
         written.write_bytes(osc)
         binary = scsynth_binary()
         with open(Path(tmp) / "log", "w+b") as said:
-            run = subprocess.Popen([binary, "-N", str(written), "_", str(path), str(rate), "WAV", kind,
-                                    "-o", "2", "-m", "262144", "-w", str(WIRES), "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=said, stderr=said)
+            run = subprocess.Popen([binary, "-N", str(written), "_", str(path), str(rate), head, kind,
+                                    "-o", "2", "-z", str(block), "-m", "262144", "-w", str(WIRES), "-b", str(MOST_BUFFERS), *plugin_args(binary)], stdout=said, stderr=said)
             try:
                 while True:
                     try:
@@ -572,7 +584,10 @@ def nrt(osc, path, rate, total, kind="int16", progress=None, stop=None):
     # scsynth can crash while unloading extension plug-ins after the file is complete,
     # so judge the render by the file and the server's own complaints.
     problems = [line for line in log.splitlines() if "FAILURE" in line or "*** ERROR" in line]
-    if not Path(path).is_file() or Path(path).stat().st_size < whole * 0.98:
+    # a disk that fills up leaves the file short, and what is missing would be silence: a twentieth of a second is all it may lack
+    if not Path(path).is_file() or Path(path).stat().st_size < whole - min(whole * 0.02, whole / max(total, 1e-9) * 0.05):
+        if shutil.disk_usage(Path(path).parent).free < 1 << 21:
+            raise AudioError(FULL)
         raise AudioError("scsynth could not render: " + " ".join(problems or log.splitlines()[-3:])[:400])
 
 
@@ -616,23 +631,29 @@ class Job:
     seconds: float          # how long it lasts, with what rings on after it
     limited: bool = True
     missed: tuple = ()      # recordings replayed before they were complete
+    body: float = 0.0       # how long it lasts without what rings on
 
 
-def prepare(project, score, library, rate=48000, span=None, only=None, limited=True, tape=None):
+def prepare(project, score, library, rate=48000, span=None, only=None, limited=True, tape=None, tail=TAIL):
     """Work out how to write the song, or the beats of it in `span`, as they sound when played from there: a Job.
     `only` leaves out every track but one, which is heard through its bus and the whole song's effects. tape is the
     song's own mix, as `mixdown` writes it, for that track to replay recordings of, or for this part of the song to replay
-    those made before it; without it what is recorded is what is heard here. limited: whether the limiter is on."""
+    those made before it; without it what is recorded is what is heard here. limited: whether the limiter is on.
+    `only` may be several tracks, which are then heard together. tail: seconds after the last bar."""
     m = score.tempo_map
+    group = None if only is None else tuple(only) if isinstance(only, (list, tuple, set)) else (only,)
+    chosen = {t.id for t in group or ()}
     b, end = (float(span[0]), float(span[1])) if span else (0.0, float(score.length))
     zero = m.seconds(b)
     at = lambda beat: m.seconds(beat) - zero
-    helpers = score.needed_for(only) if only is not None else ()        # they shape what is heard, and are not heard themselves
+    # they shape what is heard, and are not heard themselves
+    helpers = set().union(*(score.needed_for(t) for t in group)) - chosen if group else ()
     level = lambda t: 0.0 if t.id in helpers else strip_level(project, t)
-    mine = lambda t: only is None or t.id == only.id or t.id in helpers
+    mine = lambda t: group is None or t.id in chosen or t.id in helpers
+    pre = preroll(rate)
     mix = Mix()
     mix.rate, mix.bus_levels = rate, project.buses
-    mix.tape = (tape, PREROLL + zero) if tape else None
+    mix.tape = (tape, pre + zero) if tape else None
     mix.routes = {t.id: score.bus_of(t) for t in project.tracks if score.bus_of(t)}
     mix.named, mix.order = {t.name: t.id for t in project.tracks}, score.listening()
     used = {t.instrument for t in project.tracks if mine(t) and t.instrument in library}
@@ -663,7 +684,8 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
         effect = score.effects.get(name)
         if effect is None or scope[0] == "track" and scope[1] not in tracks or run[-1][1] <= b or run[0][0] >= end:
             continue
-        if only is not None and scope not in (("track", only.id), ("bus", mix.routes.get(only.id)), ("all",)) and \
+        if group is not None and scope != ("all",) and not (scope[0] == "track" and scope[1] in chosen) and \
+                not (scope[0] == "bus" and any(mix.routes.get(i) == scope[1] for i in chosen)) and \
                 not (scope[0] == "track" and scope[1] in helpers):
             continue
         if effect.name not in loaded:
@@ -740,23 +762,106 @@ def prepare(project, score, library, rate=48000, span=None, only=None, limited=T
             timed.append((-0.05, [message("/b_allocRead", buffers[found], str(found))]))
         timed.append((when, mix.take(track, buffers[found], level(track), into, seconds, wet)[1]))
     timed = sorted((x for x in timed if x[1]), key=lambda x: x[0])
-    total = over + TAIL
-    return Job(osc_score(first, timed, total + LATE), total, limited, tuple(sorted(mix.missed)))
+    total = over + tail
+    return Job(osc_score(first, timed, total + LATE, pre), total, limited, tuple(sorted(mix.missed)), over)
 
 
 def write(job, path, rate=48000, kind="int16", progress=None, stop=None):
     """Write a Job to a file, which begins exactly where the song does."""
     with tempfile.TemporaryDirectory(prefix="tesserae-") as tmp:
         raw = Path(tmp) / "out.wav"
-        nrt(job.osc, raw, rate, job.seconds + PREROLL, kind, progress, stop)
-        cut(raw, path, round((PREROLL + (LATE if job.limited else 0.0)) * rate), round(job.seconds * rate))
+        nrt(job.osc, raw, rate, job.seconds + preroll(rate), kind, progress, stop)
+        cut(raw, path, start_of(job, rate), round(job.seconds * rate))
+
+
+def start_of(job, rate):
+    """The frame of a Job's own file, as scsynth writes it, at which the song begins."""
+    return round(preroll(rate) * rate - 0.2) + (round(LATE * rate) if job.limited else 0)
 
 
 def mixdown(project, score, library, path, rate=48000, span=None, progress=None, stop=None):
     """Write the song, or the start of it in `span`, as its recorders hear it, before the limiter and with PREROLL still on
     the front, for `prepare` to use as a tape."""
     job = prepare(project, score, library, rate, span, limited=False)
-    nrt(job.osc, path, rate, job.seconds + PREROLL, "float", progress, stop)
+    nrt(job.osc, path, rate, job.seconds + preroll(rate), "float", progress, stop)
+
+
+def convert(source, path, rate, frames, head="WAV", kind="int16", amp=1.0, progress=None, stop=None):
+    """Write a stereo WAV of floats out again as a file of another kind, `amp` times as loud, exactly `frames` long. In a file
+    of whole numbers, what is over full scale is held at it."""
+    first = definition_messages([DEFS / f"{FILE}.scsyndef"]) + cueing(0, source) + [
+        message("/s_new", FILE, 1000, 0, 0, "buf", 0, "amp", float(amp), "top", 1000.0 if kind == "float" else 1.0)]
+    osc = b""
+    for when, msgs in ((0.0, first), ((frames - (0.5 if head == "WAV" else 1.5)) / rate, [message("/c_set", 0, 0)])):
+        data = bundle(when, msgs, epoch=0)
+        osc += struct.pack(">i", len(data)) + data
+    if head == "WAV":           # a block at a time, and then no longer than it should be
+        with tempfile.TemporaryDirectory(prefix="tesserae-") as tmp:
+            nrt(osc, Path(tmp) / "out.wav", rate, frames / rate, kind, progress, stop)
+            cut(Path(tmp) / "out.wav", path, 0, frames)
+    else:                       # these cannot be cut afterwards, so a frame at a time, which ends on the frame
+        nrt(osc, path, rate, frames / rate, kind, progress, stop, head, 1)
+
+
+def weighing(rate):
+    """The two filters of ITU-R BS.1770 for a rate, as SOS.ar takes them: a shelf that lifts the top, and a high pass."""
+    out = []
+    for kind, f0, q, gain in (("shelf", 1681.974450955533, 0.7071752369554196, 3.999843853973347), ("high", 38.13547087602444, 0.5003270373238773, 0.0)):
+        k = math.tan(math.pi * f0 / rate)
+        if kind == "shelf":
+            vh, vb = 10 ** (gain / 20), (10 ** (gain / 20)) ** 0.4996667741545416
+            a0 = 1 + k / q + k * k
+            b = [(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0]
+        else:
+            a0 = 1 + k / q + k * k
+            b = [1.0, -2.0, 1.0]
+        out += [*b, -2 * (k * k - 1) / a0, -(1 - k / q + k * k) / a0]
+    return out
+
+
+def loudness(source, rate, frames, stop=None):
+    """How loud a stereo WAV of floats is as a whole, in LUFS, as ITU-R BS.1770 measures it: weighed as the ear does, in
+    blocks of 400 ms, without those that are silence or far quieter than the rest. None if it is all silence."""
+    with tempfile.TemporaryDirectory(prefix="tesserae-") as tmp:
+        heard = Path(tmp) / "weighed.wav"
+        names = ("a0", "a1", "a2", "b1", "b2", "c0", "c1", "c2", "d1", "d2")
+        first = definition_messages([DEFS / f"{WEIGH}.scsyndef"]) + cueing(0, source) + [
+            message("/s_new", WEIGH, 1000, 0, 0, "buf", 0, *(x for pair in zip(names, weighing(rate)) for x in pair))]
+        osc = b""
+        for when, msgs in ((0.0, first), (frames / rate, [message("/c_set", 0, 0)])):
+            data = bundle(when, msgs, epoch=0)
+            osc += struct.pack(">i", len(data)) + data
+        nrt(osc, heard, rate, frames / rate, "float", None, stop)
+        step, power = rate // 10, []
+        with open(heard, "rb") as f:
+            f.seek(data_start(heard))
+            left = frames
+            while left >= step:
+                part = array.array("f")
+                part.frombytes(f.read(step * 8))
+                if len(part) < step * 2:
+                    break
+                power.append(sum(map(operator.mul, part, part)) / step)
+                left -= step
+    blocks = [sum(power[i:i + 4]) / 4 for i in range(len(power) - 3)] or ([sum(power) / len(power)] if power else [])
+    level = lambda some: -0.691 + 10 * math.log10(sum(some) / len(some))
+    loud = [x for x in blocks if x > 0 and -0.691 + 10 * math.log10(x) > -70]
+    if not loud:
+        return None
+    gate = level(loud) - 10
+    return level([x for x in loud if -0.691 + 10 * math.log10(x) > gate] or loud)
+
+
+def data_start(path):
+    """Where the samples begin in a WAV file."""
+    with open(path, "rb") as f:
+        if f.read(12)[8:] != b"WAVE":
+            raise AudioError("not a WAV file")
+        while True:
+            name, size = struct.unpack("<4sI", f.read(8))
+            if name == b"data":
+                return f.tell()
+            f.seek(size + size % 2, 1)
 
 
 def render(project, score, library, path, rate=48000):
