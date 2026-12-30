@@ -44,13 +44,19 @@
     "new": "accent( ) by the beat, accent: on notes, a section with its own beats to the bar"
    },
    {
-    "file": "07-tape",
+    "file": "07-odd-bars",
+    "title": "Odd Bars",
+    "about": "Every track counts its own bars: a kick in four, a mallet whose bars are seven, five and six eighths long by turns, and a bass in three, so their stresses part and meet again.",
+    "new": "metre( ) for bars of a track's own, changing from bar to bar; a section in seven eighths"
+   },
+   {
+    "file": "08-tape",
     "title": "Tape",
     "about": "Pitch that wavers like a worn reel, a tune played through bent time, steps of uneven length, and a section in seven.",
     "new": "bend:, wow( ), warp( ), steps( ) with a list of step lengths"
    },
    {
-    "file": "08-echoes",
+    "file": "09-echoes",
     "title": "Echoes",
     "about": "A drone that breathes and beats, and a sequence whose echoes fall between its own notes.",
     "new": "over( ), echo( ), beating( ), morph( ), shift( )"
@@ -61,13 +67,13 @@
   "part": "Sound",
   "lessons": [
    {
-    "file": "09-rooms",
+    "file": "10-rooms",
     "title": "Rooms",
     "about": "The same band all through; what changes is what its sound passes through.",
     "new": "fx( ), bus( ), to:, a setting that sweeps with over( ), beats:"
    },
    {
-    "file": "10-resample",
+    "file": "11-resample",
     "title": "Resample",
     "about": "The band plays, the tape track records it, and then the tape is the instrument.",
     "new": "record( ), replay( ) with speed:, slices: and order:"
@@ -78,25 +84,25 @@
   "part": "Boards and rules",
   "lessons": [
    {
-    "file": "11-canon",
+    "file": "12-canon",
     "title": "Canon",
     "about": "A cell can be a board: rows of tiles that a playhead walks. Here one playhead sends off a second, and the two play a canon.",
     "new": "rows of tiles, > and R to turn, fork( )"
    },
    {
-    "file": "12-boards",
+    "file": "13-boards",
     "title": "Boards",
     "about": "Every cell here is a board, and where a playhead goes decides what is heard.",
     "new": "head, pace( ), lattice( ), edges( ), a playhead that crosses other tracks' boards, the form as a board"
    },
    {
-    "file": "13-collisions",
+    "file": "14-collisions",
     "title": "Collisions",
     "about": "What is heard depends on where playheads run into each other.",
     "new": "several playheads on one board, meet( ), whenMet( ), turn( ), wander( ), take(visit)"
    },
    {
-    "file": "14-rules",
+    "file": "15-rules",
     "title": "Rules",
     "about": "A track's code can hold a rule that every empty cell on the track plays, so one section and a form are a whole song.",
     "new": "rules, values the form passes, voice( ), from( ), count( )"
@@ -107,19 +113,19 @@
   "part": "Chance",
   "lessons": [
    {
-    "file": "15-clouds",
+    "file": "16-clouds",
     "title": "Clouds",
     "about": "The notes are not written. Each part says how many there are and where they tend to lie.",
     "new": "cloud( ), gauss( ), uniform( ), expo( ), poisson( ), walk( ), from( )"
    },
    {
-    "file": "16-wander",
+    "file": "17-wander",
     "title": "Wander",
     "about": "The form chooses each next section by weighted chance, leaning on where it has just been.",
     "new": "chain( ) with rows of weights, choosing the form's next section"
    },
    {
-    "file": "17-hearsay",
+    "file": "18-hearsay",
     "title": "Hearsay",
     "about": "One tune is written. Every other line is learnt from it, or from another part.",
     "new": "phrase( ), chain( ) learnt from a tune, order:, chain(last)"
@@ -130,25 +136,25 @@
   "part": "Studies",
   "lessons": [
    {
-    "file": "18-process",
+    "file": "19-process",
     "title": "Process",
     "about": "One pattern of eight notes, built up, phased against itself, added to and thinned out.",
     "new": "build, phase( ), displace( ), with( ), top( ), times( )"
    },
    {
-    "file": "19-brackets",
+    "file": "20-brackets",
     "title": "Brackets",
     "about": "Nothing here says exactly when a note sounds. Each has a window to begin in and a window to end in.",
     "new": "bracket( ), deal( ), proportion( ), within( )"
    },
    {
-    "file": "20-overtones",
+    "file": "21-overtones",
     "title": "Overtones",
     "about": "Every pitch is a partial of one low A, and one tune of six notes sets the whole song.",
     "new": "harmonics( ), formula( ), expand( ), stretch( ), sway( )"
    },
    {
-    "file": "21-pure",
+    "file": "22-pure",
     "title": "Pure",
     "about": "Just intonation that follows the harmony, one tune passed between three players, and a lead that glides.",
     "new": "ratios( ), share( ), glide:, drift( )"
@@ -159,7 +165,7 @@
   "part": "For an audience",
   "lessons": [
    {
-    "file": "22-trails",
+    "file": "23-trails",
     "title": "Trails",
     "about": "A song made to be watched on the stage: each section shows something else the light cycles do.",
     "new": "View > Stage, with Light Cycles Only and Trails That Stay; notes held long to be seen as well as heard"
@@ -170,13 +176,13 @@
   "part": "One sound shaping another",
   "lessons": [
    {
-    "file": "23-speaking-chords",
+    "file": "24-speaking-chords",
     "title": "Speaking Chords",
     "about": "Chords that never stop, heard only through the rhythm of a drum or the vowels of a voice that are not heard themselves.",
     "new": "fx(\\vocode, by: ) and fx(\\transfer, by: ), a muted track that shapes another, changing by: half way through a cell, shift: and hold:"
    },
    {
-    "file": "24-in-between",
+    "file": "25-in-between",
     "title": "In Between",
     "about": "Five ways for a sound to be between two others, or between a note and a cloud: one to a section, and then all at once.",
     "new": "fx( ) with \\carve, \\morph, \\smear, \\freeze and \\imprint; sound: with one of the project's own sounds"
@@ -187,19 +193,19 @@
   "part": "Full pieces",
   "lessons": [
    {
-    "file": "25-coming-round",
+    "file": "26-coming-round",
     "title": "Coming Round",
     "about": "Arpeggios after Philip Glass, phased against themselves after Steve Reich: two marimbas play the same six notes, and the second slides a sixteenth later in each section until it has come round to the first again. The piece tapes itself as it goes, and each section's tape comes back in the next, slowed, doubled in speed and blurred, until the tapes are stacked into a choir, sung by a voice that is not heard, and chopped into breakbeats.",
     "new": "rotate( ) and phase( ) together, so that each section starts where the last one held; a chord read by bar; one tape played at half, twice and a quarter of its speed; tapes through \\vocode; drums made of slices, bent to a length with speed: \\fit"
    },
    {
-    "file": "26-vinegar-engine",
+    "file": "27-vinegar-engine",
     "title": "Vinegar Engine",
     "about": "An acid track whose drums are cut from its own recording: two sliding 303s, a tune and a choir over breaks taken off tape. Adapted from boustro.",
     "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
    },
    {
-    "file": "27-sundown",
+    "file": "28-sundown",
     "title": "Sundown",
     "about": "A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself.",
     "new": "seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell"

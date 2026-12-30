@@ -100,6 +100,9 @@ class Result:
     # Effects asked for: (beat, None for this track or the name of a bus or "all", the effect, ((control, value), ...)).
     effects: list = field(default_factory=list)
     bus: str = ""                               # the bus a track's code sends the whole track to
+    # A metre of its own, each time one is set: (beat, the lengths of its bars in beats, going round; () is the section's,
+    # the playhead that set it).
+    metres: list = field(default_factory=list)
 
 
 @dataclass
@@ -743,6 +746,7 @@ class Head:
         self.voiced = None      # the pitches it sounded last, for the next to glide from
         self.echoes = []        # (how many, how far apart, how much quieter): each note it plays comes again
         self.accent = None      # (how loud each slot of the bar is, against the track's level; the length of a slot)
+        self.metre = None       # (the lengths of its own bars in beats, going round; their sum), or None for the section's
         self.swing = None       # (how far through each pair of steps the second falls, the length of a step)
         self.loose = 0.0        # how far, in beats, chance may move each note either way
         self.drifts = {}        # the points a drift has passed through, so each is drawn once
@@ -762,12 +766,12 @@ class Head:
         self.phase = 0          # 1 once it has arrived on a cell and waits for the others due at the same moment
 
 
-INSTRUCTIONS = {"fx", "bus", "record", "replay", "accent", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
+INSTRUCTIONS = {"fx", "bus", "record", "replay", "accent", "metre", "swing", "loose", "echo", "note", "emit", "chord", "rest", "wait", "set", "scale", "turn", "branch", "if", "mask",
                 "transpose", "flow", "jump", "stop", "play", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "meet", "whenMet", "take",
                 "cloud", "bracket", "proportion", "after", "formula"}
 NOTES = {"note", "emit", "chord", "cloud", "bracket"}       # what makes sound, so has no place in the form
 # Under a pace these take no time: they steer the playhead or set something up. Every other cell is a step.
-FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent", "record", "fx", "bus"}
+FREE = {"set", "scale", "turn", "branch", "jump", "stop", "gain", "fork", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "after", "swing", "loose", "accent", "metre", "record", "fx", "bus"}
 MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetings, so playheads arrive before any of them acts
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
@@ -1284,6 +1288,7 @@ class Machine:
         self.scales = {}        # the scales with a period of their own that the cell has set
         self.handed = {}        # in the form: what each section hands to whichever is played after it
         self.out = Result()
+        self.metre_said = {}    # playhead -> the bars it last set as its own metre
         self.work = self.depth = 0
         self.budget = min(MAX_WORK + 1500 * int(ctx.length), 3 * MAX_WORK)
         self.paced = 0          # silent steps taken under a pace
@@ -1346,6 +1351,7 @@ class Machine:
             self.out.trace = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.trace]
             self.out.visits = [(a / float(rate), b / float(rate), *rest) for a, b, *rest in self.out.visits]
             self.out.meetings = [(a / float(rate), *rest) for a, *rest in self.out.meetings]
+            self.out.metres = [(at / rate, tuple(size / rate for size in bars), head) for at, bars, head in self.out.metres]
         self.out.events.sort(key=lambda e: e.beat)
         self.out.gains.sort(key=lambda g: g[0])
         self.out.trace.sort(key=lambda t: t[0])       # in order of time, so the moment's playheads can be found quickly
@@ -1735,7 +1741,8 @@ class Machine:
             stress = values.pop("accent", 1.0)       # louder or softer than the track's own level, not instead of it
             if h.accent:                            # and by where in the bar the note falls
                 weights, unit = h.accent
-                stress *= weights[int(float(at) % self.ctx.beats_per_bar / unit + 1e-9) % len(weights)]
+                into = float(at) - float(self.bar_at(h, at)[1]) if h.metre else float(at) % self.ctx.beats_per_bar
+                stress *= weights[int(into / unit + 1e-9) % len(weights)]
             if stress != 1:
                 level = values.get("amp", self.ctx.params.get("amp") if isinstance(self.ctx.params, dict) else None)
                 if level is not None:
@@ -2032,7 +2039,7 @@ class Machine:
         each = {k: node for k, node in named.items() if k not in self.CLOUD}
         got = self.only(h, env, args, {k: node for k, node in named.items() if k in self.CLOUD}, self.CLOUD)
         self.check_controls({k: 0 for k in each if k != "hold"})
-        length = beats(got["beats"], "a cloud") if "beats" in got else Fraction(self.ctx.beats_per_bar)
+        length = beats(got["beats"], "a cloud") if "beats" in got else Fraction(self.bar_at(h, h.time)[2])
 
         def shape_of(v, what):
             """A setting that may change across the cloud: one number, or a list of where it stands from start to end,
@@ -2345,7 +2352,7 @@ class Machine:
         name = self.take_name(got["name"], "record")
         if name in self.ctx.sounds:
             raise Problem(f"\\{name} is the name of a sound kept in this project, so it cannot be recorded: use another name")
-        length = self.span(h, got["beats"], "a recording") if "beats" in got else Fraction(self.ctx.beats_per_bar)
+        length = self.span(h, got["beats"], "a recording") if "beats" in got else Fraction(self.bar_at(h, h.time)[2])
         if length > 256:
             raise Problem("a recording is 256 beats at most")
         if not h.muted and earlier(h.time, self.length):
@@ -2450,6 +2457,52 @@ class Machine:
         unit = float(beats(got["step"], "accent")) if "step" in got else 1.0
         if not self.elsewhere():
             h.accent = None if all(w == 1 for w in weights) else (weights, unit)
+        return
+        yield
+
+    def bar_at(self, h, at):
+        """(which bar, the beat it starts on, its length) at a moment of the cell: by the playhead's own metre if it has
+        one, and the section's if not. Bars are counted from the start of the cell."""
+        if not h.metre:
+            size = self.ctx.beats_per_bar
+            n = math.floor(at / size)
+            return n, n * size, size
+        bars, lap = h.metre
+        if isinstance(at, float):
+            at += 1e-9
+        laps = math.floor(at / lap)
+        start = laps * lap
+        for i, size in enumerate(bars):
+            if at < start + size or i == len(bars) - 1:
+                return laps * len(bars) + i, start, size
+            start += size
+
+    def do_metre(self, h, env, args, named):
+        """metre(7/8, 5/8, 3/4): from here this playhead keeps bars of its own, written as time signatures and going round
+        one bar at a time. bar, beatsPerBar and accent( ) follow them; the section's length and the other tracks do not
+        change. In a track's code that is the whole track. metre( ) with nothing is the section's metre again."""
+        if named:
+            raise Problem(f"there is no setting '{next(iter(named))}' here")
+        values = [self.value(node, h, env) for node in args]
+        if len(values) == 1 and isinstance(values[0], list):
+            values = flat(values[0])
+        if len(values) > 64:
+            raise Problem("metre takes 64 bars at most")
+        bars = []
+        for v in values:
+            if isinstance(v, list):
+                raise Problem("metre takes time signatures, as in metre(7/8, 5/8, 3/4)")
+            size = beats(v, "a bar") * 4            # a signature is a share of a whole note, and a beat is a quarter of one
+            if size > 16:
+                raise Problem(f"a bar is 16 beats at most; write a bar as a time signature, as in metre({shown(v)}/4) for {shown(v)} beats")
+            if size < Fraction(1, 4):
+                raise Problem("a bar is a quarter of a beat at least, as in metre(1/16)")
+            bars.append(size)
+        if not self.elsewhere():
+            h.metre = (tuple(bars), sum(bars)) if bars else None
+            if self.metre_said.get(h.id, ()) != tuple(bars):       # a looping row says it again every lap
+                self.metre_said[h.id] = tuple(bars)
+                self.out.metres.append((h.time, tuple(bars), h.id))
         return
         yield
 
@@ -2765,7 +2818,10 @@ class Machine:
         child.time, child.step, child.hold, child.scale = h.time, h.step, h.hold, h.scale
         child.vars, child.defaults = dict(h.vars), dict(h.defaults)
         child.voiced = h.voiced
-        child.swing, child.loose, child.accent = h.swing, h.loose, h.accent
+        child.swing, child.loose, child.accent, child.metre = h.swing, h.loose, h.accent, h.metre
+        if h.metre:
+            self.metre_said[child.id] = h.metre[0]
+            self.out.metres.append((h.time, h.metre[0], child.id))
         child.drawn = set(h.drawn)
         child.semitones, child.notes, child.steps = h.semitones, h.notes, h.steps
         child.played = h.played
@@ -3455,7 +3511,8 @@ class Machine:
     GIVEN = {"t": lambda m, h, c: math.floor(h.time * 4), "beat": lambda m, h, c: h.time, "sectionBeat": lambda m, h, c: h.time,
              "n": lambda m, h, c: h.notes, "x": lambda m, h, c: h.x, "y": lambda m, h, c: h.y,
              "tone": lambda m, h, c: m.tone(h), "met": lambda m, h, c: m.company(h), "was": lambda m, h, c: m.was(h),
-             "bar": lambda m, h, c: math.floor(h.time / c.beats_per_bar), "beatsPerBar": lambda m, h, c: c.beats_per_bar,
+             "bar": lambda m, h, c: m.bar_at(h, h.time)[0] if h.metre else math.floor(h.time / c.beats_per_bar),
+             "beatsPerBar": lambda m, h, c: m.bar_at(h, h.time)[2] if h.metre else c.beats_per_bar,
              "section": lambda m, h, c: c.section, "track": lambda m, h, c: c.track, "tempo": lambda m, h, c: m.tempo_now,
              "visit": lambda m, h, c: c.visit, "sectionLength": lambda m, h, c: m.length,
              "sectionProgress": lambda m, h, c: h.time / m.length,
@@ -3647,10 +3704,29 @@ def shown(v):
     return f"{float(v):g}"
 
 
+def bar_lines(metres, length):
+    """The beats where a cell's own bars begin, after its first, for every playhead that set a metre: [] for a cell that
+    set none. `metres` is a Result's. Bars are counted from the start of the cell, as bar counts them; a stretch that has
+    gone back to the section's metre has no lines of its own."""
+    lines, length, heads = set(), float(length), {}
+    for at, bars, head in metres:
+        heads.setdefault(head, []).append((float(at), [float(b) for b in bars]))
+    for changes in heads.values():
+        for i, (since, bars) in enumerate(changes):
+            until = min(changes[i + 1][0] if i + 1 < len(changes) else length, length)
+            at, k = 0.0, 0
+            while bars and at < until - 1e-9 and len(lines) < 4096:
+                if at >= since - 1e-9 and at > 1e-9:
+                    lines.add(round(at, 6))
+                at += bars[k % len(bars)]
+                k += 1
+    return sorted(lines)
+
+
 def prepares(slot):
     ins = slot.instruction
     return (not ins or ins[0] == "assign"
-            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose", "accent", "fx", "bus"))
+            or ins[0] == "do" and ins[1][0] == "call" and ins[1][1] in ("set", "scale", "gain", "tempo", "voice", "pace", "lattice", "edges", "whenMet", "take", "swing", "loose", "accent", "metre", "fx", "bus"))
 
 
 def split_rule(prog, label):

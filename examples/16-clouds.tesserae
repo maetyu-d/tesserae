@@ -2,7 +2,7 @@
   "tempo": 92,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 15 · Clouds: the notes are not written. Each part says how many there are and where they tend to lie.\n// New here: cloud( ), gauss( ), uniform( ), expo( ), poisson( ), walk( ), from( )\n// Try: in the form, change the mass each playing is passed. Select a rain cell and press R for\n//   another take of its chance.\n// Next: 16 · Wander\n\n// Five notes of D minor, so whatever chance draws is in the key.\nscale(\\minorPentatonic, root: D3)\n// how thick the rain is, when the form does not say\nmass = 2\n",
+  "setup": "// 16 · Clouds: the notes are not written. Each part says how many there are and where they tend to lie.\n// New here: cloud( ), gauss( ), uniform( ), expo( ), poisson( ), walk( ), from( )\n// Try: in the form, change the mass each playing is passed. Select a rain cell and press R for\n//   another take of its chance.\n// Next: 17 · Wander\n\n// Five notes of D minor, so whatever chance draws is in the key.\nscale(\\minorPentatonic, root: D3)\n// how thick the rain is, when the form does not say\nmass = 2\n",
   "form": "// the same two sections, thicker each time, then thinning out\nMist(mass: 1) | Mist(mass: 3) | Storm(mass: 5) | Storm(mass: 9) | Mist(mass: 2) | @\n",
   "tracks": [
     {

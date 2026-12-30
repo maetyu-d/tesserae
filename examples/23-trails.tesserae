@@ -2,7 +2,7 @@
   "tempo": 118,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 22 · Trails: a song made to be watched. Every note sends a light cycle out over the stage, and each\n//   section shows a different thing they do.\n// New here: View > Stage, and in View > Stage Options, Light Cycles Only and Trails That Stay\n// Try: choose those two and play from the top. Then, in the last section, change one hold: 28 to 4.\n// Next: 23 · Speaking Chords\n\n// Louder runs further. Held longer runs longer. High turns often, low runs straight.\n// A chord sends a cycle out for each of its notes. Each section starts on a clean floor.\nscale(\\minor, root: D3)\ndef tune = steps([7, _, 9, 11, _, 9, 7, 4, _, 6, 7, _, 4, _, 2, _], step: 1/2)\n// one room round the whole song\nfx(\\reverb, to: \\all, mix: 0.16, room: 0.8)\n",
+  "setup": "// 23 · Trails: a song made to be watched. Every note sends a light cycle out over the stage, and each\n//   section shows a different thing they do.\n// New here: View > Stage, and in View > Stage Options, Light Cycles Only and Trails That Stay\n// Try: choose those two and play from the top. Then, in the last section, change one hold: 28 to 4.\n// Next: 24 · Speaking Chords\n\n// Louder runs further. Held longer runs longer. High turns often, low runs straight.\n// A chord sends a cycle out for each of its notes. Each section starts on a clean floor.\nscale(\\minor, root: D3)\ndef tune = steps([7, _, 9, 11, _, 9, 7, 4, _, 6, 7, _, 4, _, 2, _], step: 1/2)\n// one room round the whole song\nfx(\\reverb, to: \\all, mix: 0.16, room: 0.8)\n",
   "form": "// one cycle, then four at a time, then paths that cross, then a rise, a race, a pile-up, and calm\nOne | Fan | Weave | Swell | Race | Crash | Still | @\n",
   "tracks": [
     {

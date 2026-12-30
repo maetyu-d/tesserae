@@ -27,7 +27,7 @@ class Bake(unittest.TestCase):
     def setUpClass(cls):
         cls.library = instruments.scan()
 
-    def load(self, name="14-rules"):
+    def load(self, name="15-rules"):
         self.p = Project.load(str(EXAMPLES / f"{name}.tesserae"))
         self.score = Score(self.p, self.library)
         self.tracks = {t.name: t for t in self.p.tracks}
@@ -90,7 +90,7 @@ class Bake(unittest.TestCase):
         self.assertEqual(notes(sc, echo, loop), before)
 
     def test_every_cell_of_every_example_bakes_exactly(self):
-        for name in ("14-rules", "03-form", "04-tempo", "02-patterns", "11-canon", "01-start"):
+        for name in ("15-rules", "03-form", "04-tempo", "02-patterns", "12-canon", "01-start"):
             sc = self.load(name)
             for t in self.p.tracks:
                 for s in self.p.sections:

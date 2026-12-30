@@ -1,0 +1,182 @@
+{
+  "tempo": 112,
+  "beats_per_bar": 4,
+  "seed": 1,
+  "setup": "// 7 · Odd Bars: every track counts its own bars. The kick stays in four all the way through, while the mallet's\n//   bars change length one after another and the bass turns in three, so their stresses part and meet again.\n// New here: metre( ) for bars of a track's own, changing from bar to bar; a section in seven eighths\n// Try: in the mallet's code, change metre(7/8, 5/8, 3/4) to metre(5/8, 5/8, 3/4). In Rows, change either row's metre.\n// Next: 8 · Tape\n\nscale(\\minor, root: D3)\n",
+  "form": "Four | Mixed | Three | Rows | Seven | Mixed | @\n",
+  "tracks": [
+    {
+      "id": 1,
+      "name": "kick",
+      "instrument": "kick808",
+      "code": "// in four throughout: metre( ) on another track changes nothing here\naccent([1.3, 0.6, 0.9, 0.6])\nset(amp: 0.22)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 2,
+      "name": "hat",
+      "instrument": "hihat1",
+      "code": "set(amp: 0.045)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 3,
+      "name": "bass",
+      "instrument": "fmBass",
+      "code": "// modRatio: 2 keeps the FM in tune with the note\nscale(\\minor, root: D1)\nset(modRatio: 2, modIndex: 90)\nset(amp: 0.085)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 4,
+      "name": "mallet",
+      "instrument": "marimba1",
+      "code": "// Bars of its own, written as time signatures and going round one bar at a time: seven eighths, five eighths,\n// three quarters. From here bar, beatsPerBar and accent( ) follow them, and the cells show their bar lines.\nscale(\\minor, root: D4)\nset(amp: 0.25)\nmetre(7/8, 5/8, 3/4)\n// by half-beats, starting again at each of its own bar lines\naccent([1.4, 0.5, 0.8, 0.5, 0.8, 0.5, 0.5], 1/2)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "sections": [
+    {
+      "id": 5,
+      "name": "Four",
+      "bars": 4,
+      "code": "// everything in four: the mallet's cell sets its metre aside\n"
+    },
+    {
+      "id": 6,
+      "name": "Mixed",
+      "bars": 4,
+      "code": "// the mallet in its own bars, of seven, five and six eighths, over the others' four\n"
+    },
+    {
+      "id": 7,
+      "name": "Three",
+      "bars": 4,
+      "code": "// and the bass in three: three metres at once\n"
+    },
+    {
+      "id": 8,
+      "name": "Rows",
+      "bars": 4,
+      "code": "// one cell, two playheads, and a metre to each row\n"
+    },
+    {
+      "id": 9,
+      "name": "Seven",
+      "bars": 4,
+      "code": "// the whole section is in seven eighths: select its header, and its Beats box says 3.5\n",
+      "beats": 3.5
+    }
+  ],
+  "cells": [
+    {
+      "track": 1,
+      "section": 5,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 2,
+      "section": 5,
+      "code": "note(0, step: 1/2)\n"
+    },
+    {
+      "track": 3,
+      "section": 5,
+      "code": "note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 4,
+      "section": 5,
+      "code": "// metre( ) with nothing in it is the section's metre again\nmetre() | accent([1.4, 0.5, 0.8, 0.5, 0.8, 0.5, 0.8, 0.5], 1/2) | note([0, 2, 4, 3, 5, 7][bar % 6], step: 1/2)\n"
+    },
+    {
+      "track": 1,
+      "section": 6,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 2,
+      "section": 6,
+      "code": "note(0, step: 1/2)\n"
+    },
+    {
+      "track": 3,
+      "section": 6,
+      "code": "note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 4,
+      "section": 6,
+      "code": "// a new note at each of its own bar lines\nnote([0, 2, 4, 3, 5, 7][bar % 6], step: 1/2)\n"
+    },
+    {
+      "track": 1,
+      "section": 7,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 2,
+      "section": 7,
+      "code": "note(0, step: 1/2)\n"
+    },
+    {
+      "track": 3,
+      "section": 7,
+      "code": "// a metre set in a cell holds for that cell\nmetre(3/4) | accent([1.4, 0.6, 0.6]) | note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 4,
+      "section": 7,
+      "code": "// a new note at each of its own bar lines\nnote([0, 2, 4, 3, 5, 7][bar % 6], step: 1/2)\n"
+    },
+    {
+      "track": 1,
+      "section": 8,
+      "code": "note(0, step: 1)\n"
+    },
+    {
+      "track": 2,
+      "section": 8,
+      "code": "note(0, step: 1/2)\n"
+    },
+    {
+      "track": 3,
+      "section": 8,
+      "code": "// a metre set in a cell holds for that cell\nmetre(3/4) | accent([1.4, 0.6, 0.6]) | note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 4,
+      "section": 8,
+      "code": "// the upper row in five eighths, the lower in three quarters\nhead 0 0\nhead 0 1\nmetre(5/8) | note([7, 9, 11][bar % 3], step: 1/2)\nmetre(3/4) | note([0, 2, 4, 2][bar % 4], step: 1/2)\n"
+    },
+    {
+      "track": 1,
+      "section": 9,
+      "code": "// two, two and three eighths\nnote(0, step: 1) | note(0, step: 1) | note(0, step: 3/2)\n"
+    },
+    {
+      "track": 2,
+      "section": 9,
+      "code": "note(0, step: 1/2)\n"
+    },
+    {
+      "track": 3,
+      "section": 9,
+      "code": "accent([1.4, 0.6, 1.2, 0.6, 1.2, 0.6, 0.6], 1/2) | note([0, 0, 3, 5][bar % 4], step: 1/2, hold: 1/3)\n"
+    },
+    {
+      "track": 4,
+      "section": 9,
+      "code": "// the section's own bars will do here\nmetre() | accent([1.4, 0.5, 0.8, 0.5, 0.8, 0.5, 0.5], 1/2) | note([0, 2, 4, 3, 5, 7][bar % 6], step: 1/2)\n"
+    }
+  ],
+  "next_id": 10,
+  "version": 2
+}

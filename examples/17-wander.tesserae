@@ -2,7 +2,7 @@
   "tempo": 108,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 16 · Wander: the form chooses each next section by weighted chance, leaning on where it has just\n//   been.\n// New here: chain( ) with rows of weights, choosing the form's next section\n// Try: in the form, change a row of weights: [1, 5, 0] is what may follow Still. Then change the\n//   Chance seed beside this code for another song.\n// Next: 17 · Hearsay\n\nscale(\\minor, root: D3)\n",
+  "setup": "// 17 · Wander: the form chooses each next section by weighted chance, leaning on where it has just\n//   been.\n// New here: chain( ) with rows of weights, choosing the form's next section\n// Try: in the form, change a row of weights: [1, 5, 0] is what may follow Still. Then change the\n//   Chance seed beside this code for another song.\n// Next: 18 · Hearsay\n\nscale(\\minor, root: D3)\n",
   "form": "// A chain: the three sections, and for each a row of weights for what may follow it, in the same order.\n// Still mostly rises; Rise goes either way; Peak mostly falls back. It opens on Still, and after\n// twelve sections closes on one bar of it.\na: play(chain([\\Still, \\Rise, \\Peak], [[1, 5, 0], [2, 1, 4], [4, 2, 1]])) | if(n < 12, { jump(a) }, { > }) | Still(bars: 1) | @\n",
   "tracks": [
     {

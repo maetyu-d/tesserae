@@ -2,7 +2,7 @@
   "tempo": 100,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 10 · Resample: the band plays, the tape track records it, and then the tape is the instrument.\n// Nothing on the tape track is a note: every sound it makes is the song's own, caught while it played.\n// New here: record( ), replay( ) with speed:, slices: and order:\n// Try: select the tape track's Back cell and change speed: -1 to speed: 1/2.\n// Next: 11 · Canon\n\nscale(\\minor, root: C3)\ndef kicks = steps([0, _, _, 0, _, _, 0, _], step: 1/2)\ndef snares = steps([_, _, 0, _, _, _, 0, 0], step: 1/2)\n",
+  "setup": "// 11 · Resample: the band plays, the tape track records it, and then the tape is the instrument.\n// Nothing on the tape track is a note: every sound it makes is the song's own, caught while it played.\n// New here: record( ), replay( ) with speed:, slices: and order:\n// Try: select the tape track's Back cell and change speed: -1 to speed: 1/2.\n// Next: 12 · Canon\n\nscale(\\minor, root: C3)\ndef kicks = steps([0, _, _, 0, _, _, 0, _], step: 1/2)\ndef snares = steps([_, _, 0, _, _, _, 0, 0], step: 1/2)\n",
   "form": "Play | Back | Cut | Slow | Play | Cut | @\n",
   "tracks": [
     {

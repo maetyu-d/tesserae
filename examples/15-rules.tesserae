@@ -2,7 +2,7 @@
   "tempo": 112,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 14 · Rules: a track's code can hold a rule that every empty cell on the track plays, so one\n//   section and a form are a whole song.\n// New here: rules, values the form passes, voice( ), from( ), count( )\n// Try: in the form, change e = e + 0.3 to e + 0.15: the loop takes more rounds to get busy. Then\n//   pass lift: 4 to a Loop.\n// Next: 15 · Clouds\n\n// Shared by every cell. Numbers are steps of D minor.\nscale(\\minor, root: D3)\n// What a playing of a section gets when the form passes it nothing.\nenergy = 0.5\nlift = 0\ndef root = seq(bar, 0, 5, 3, 4) + lift\n",
+  "setup": "// 15 · Rules: a track's code can hold a rule that every empty cell on the track plays, so one\n//   section and a form are a whole song.\n// New here: rules, values the form passes, voice( ), from( ), count( )\n// Try: in the form, change e = e + 0.3 to e + 0.15: the loop takes more rounds to get busy. Then\n//   pass lift: 4 to a Loop.\n// Next: 16 · Clouds\n\n// Shared by every cell. Numbers are steps of D minor.\nscale(\\minor, root: D3)\n// What a playing of a section gets when the form passes it nothing.\nenergy = 0.5\nlift = 0\ndef root = seq(bar, 0, 5, 3, 4) + lift\n",
   "form": "// One section, played many ways. Each playing is passed its own values, and the tracks' rules read\n// them.\n// The echo track is made from the arp, whatever the arp plays.\n// The loop is played with more and more energy until the hat is busy enough, however long that takes.\ne = 0.1 | more: Loop(energy: e) | e = e + 0.3 | if(count(\\hat) < 45, { jump(more) }) | Break | Loop(energy: 1, lift: 2) | Loop(energy: 0.3, bars: 2) | @\n",
   "tracks": [
     {

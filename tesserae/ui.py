@@ -188,6 +188,8 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <code>tune.warp([0, 0.7, 1])</code> time bent: early notes spread, late ones crowd · <code>steps([0, 2, 4], step: [3/8, 3/8, 1/4])</code> uneven steps.</p>
 <p><code>accent([1, 0.5, 0.7, 0.5])</code> how loud each beat of the bar is, against the track's own level ·
 <code>accent([1, 0.6], 1/2)</code> by half-beats · <code>note(0, hits: 4, accent: [1, 0.5])</code> by note · <code>accent(1)</code> even again.</p>
+<p><code>metre(7/8, 5/8, 3/4)</code> bars of this track's own, going round one at a time: <code>bar</code>, <code>beatsPerBar</code> and
+<code>accent( )</code> follow them, and the other tracks keep theirs · in a cell, from there on · <code>metre( )</code> the section's again.</p>
 <p><code>record(\\loop, beats: 4)</code> keeps four beats of everything the song sounds · <code>replay(\\loop)</code> plays it back ·
 <code>speed: 2</code> an octave up, <code>-1</code> backwards, <code>\\fit</code> to fill its step ·
 <code>pitch: 7</code> semitones up · <code>slice: 3, slices: 16</code> or
@@ -211,7 +213,7 @@ There are: bandpass, chorus, compress, crush, delay, drive, hall, highpass, lowp
 SynthDefs. Dropped on a track, it becomes that track's sound. One that reads <code>in</code> and writes <code>out</code> is an effect, for
 <code>fx( )</code>. They are kept inside the project.</p>
 <h4>THE FORM</h4>
-<p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars. <code>bars:</code>, <code>bar</code> and
+<p>A section may have its own beats to the bar: select it and set <b>Beats</b> beside its bars; 3.5 is a bar of seven eighths. <code>bars:</code>, <code>bar</code> and
 <code>beatsPerBar</code> then count in that metre.</p>
 <p>The form button, top left. A grid like any cell, where a section's name plays that section:
 <code>Intro | Verse | Verse(transpose: 5) | Out | @</code></p>
@@ -1303,7 +1305,7 @@ class Grid(QWidget):
         for i, (s, x, w) in enumerate(spans):
             top.append(item(("section", s.id), "button",
                             mark("section", s.id) + f"Section {s.name}, {i + 1} of {len(spans)}: {s.bars} bar{'s' if s.bars != 1 else ''}"
-                            + (f" of {s.beats} beats" if s.beats else ""),
+                            + (f" of {s.beats:g} beats" if s.beats else ""),
                             QRectF(x, oy, w, HEADER_H), spoken(s.code, "Code before each cell in this section"), go("section", s.id)))
         top.append(item(("add section",), "button", "Add a section", QRectF(end + 8, oy, 100, HEADER_H), press=m.add_section))
         rows = [item(("sections",), "group", "Setup and sections", QRectF(0, oy, width, HEADER_H), kids=top)]
@@ -1338,6 +1340,8 @@ class Grid(QWidget):
                     gives += ", crossing " + crossed_names(res, m.project)
                 if res is not None and not res.error:
                     gives += meetings_text(res)
+                if res is not None and not res.error and any(bars for _, bars, _ in res.metres):
+                    gives += ", in bars of its own"
                 if m.project.take(t, s):
                     gives += f", take {m.project.take(t, s) + 1}"
                 if (t.id, s.id) in self.running():
@@ -1802,6 +1806,13 @@ class Grid(QWidget):
                     p.drawRoundedRect(QRectF(r.x() + 4, r.bottom() - 19, wide + 10, 16), 4, 4)
                     p.setPen(QColor(TEXT))
                     p.drawText(QPointF(r.x() + 9, r.bottom() - 7), words)
+                if res.metres and not res.error:        # bars of its own: their lines, in its own colour
+                    whole = float(proj.section_beats(s))
+                    p.setPen(QPen(QColor(colour.lighter(150).red(), colour.lighter(150).green(), colour.lighter(150).blue(), 150 if audible else 70), 1))
+                    for at in lang.bar_lines(res.metres, whole):
+                        bx = sx + at / whole * w
+                        p.drawLine(QPointF(bx, r.y() + 2), QPointF(bx, r.bottom() - 2))
+                        p.drawLine(QPointF(bx, r.y() + 2), QPointF(bx + 4, r.y() + 2))
                 if trims.get(track.id) and s.id in firsts:
                     self.draw_trim(p, band, trims[track.id], float(firsts[s.id].start), proj.section_beats(s))
                 self.draw_audio_tag(p, r, track, s, small, res.error)
@@ -1864,7 +1875,7 @@ class Grid(QWidget):
             p.drawText(QPointF(r.x() + 23, r.y() + 18), s.name)
             p.setFont(small)
             p.setPen(QColor(DIM))
-            label = f"{s.bars} bar{'s' if s.bars != 1 else ''}" + (f" in {s.beats}" if s.beats else "")
+            label = f"{s.bars} bar{'s' if s.bars != 1 else ''}" + (f" in {s.beats:g}" if s.beats else "")
             p.drawText(QPointF(r.x() + 8, r.y() + 35), label)
             self.draw_code(p, r.x() + 16 + p.fontMetrics().horizontalAdvance(label), r.y() + 35, s.code, code_font, char_w)
             p.setFont(tiny)
@@ -3706,6 +3717,13 @@ class Access(QDialog):
         self.close()
 
 
+class Beats(QDoubleSpinBox):
+    """Beats to the bar: whole numbers are shown and stepped as whole numbers, and a part of a beat can be typed."""
+
+    def textFromValue(self, value):
+        return f"{value:g}"
+
+
 class Main(QMainWindow):
     rendered = Signal(object)       # a cell has been rendered to audio, or could not be, away from the window
     exported = Signal(object)       # and the same of an export
@@ -3910,7 +3928,7 @@ class Main(QMainWindow):
         self.section_name.editingFinished.connect(lambda: self.apply_name(self.sel_section(), self.section_name))
         self.bars = QSpinBox(minimum=1, maximum=256)
         self.bars.valueChanged.connect(self.bars_changed)
-        self.metre = QSpinBox(minimum=0, maximum=16)
+        self.metre = Beats(minimum=0, maximum=16, decimals=2, singleStep=1)     # 3.5 is a bar of seven eighths
         self.metre.setSpecialValueText("song's")       # 0: the section follows the song's beats per bar
         self.metre.setToolTip("Beats to the bar in this section; the lowest setting follows the song's")
         self.metre.valueChanged.connect(self.metre_changed)
@@ -4421,7 +4439,7 @@ class Main(QMainWindow):
         if k == "track" and t:
             return f"Track {t.name}, sound {t.instrument}{state(t)}. Its code runs before each of its cells. {result}"
         if k == "section" and s:
-            return f"Section {s.name}, {s.bars} bar{'s' if s.bars != 1 else ''}{f' of {s.beats} beats' if s.beats else ''}. Its code runs before each cell in it. {result}"
+            return f"Section {s.name}, {s.bars} bar{'s' if s.bars != 1 else ''}{f' of {s.beats:g} beats' if s.beats else ''}. Its code runs before each cell in it. {result}"
         if k == "form":
             return f"Form: which sections play, and when. {result}"
         return f"Setup: code that runs before every cell. {p.tempo:g} beats a minute, {p.beats_per_bar} beats to the bar. {result}"
@@ -5210,6 +5228,7 @@ class Main(QMainWindow):
 
     def metre_changed(self, value):
         s = self.sel_section()
+        value = int(value) if value == int(value) else float(value)      # a whole number is written as it always was
         if s and not self.loading and s.beats != value:
             self.checkpoint()
             s.beats = value

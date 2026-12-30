@@ -2,7 +2,7 @@
   "tempo": 120,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 8 · Echoes: a drone that breathes and beats, and a sequence whose echoes fall between its own notes.\n// New here: over( ), echo( ), beating( ), morph( ), shift( )\n// Try: select the seq track's Pulse cell and change echo(3, 3/4, …) to echo(5, 1/3, …).\n// Next: 9 · Rooms\n\nscale(\\dorian, root: E3)\ndef tune = steps([0, 2, 4, 2, 7, 4, 2, 4], step: 1/2)\ndef other = steps([0, 4, 7, 9, 7, 4, 9, 7], step: 1/2)\n",
+  "setup": "// 9 · Echoes: a drone that breathes and beats, and a sequence whose echoes fall between its own notes.\n// New here: over( ), echo( ), beating( ), morph( ), shift( )\n// Try: select the seq track's Pulse cell and change echo(3, 3/4, …) to echo(5, 1/3, …).\n// Next: 10 · Rooms\n\nscale(\\dorian, root: E3)\ndef tune = steps([0, 2, 4, 2, 7, 4, 2, 4], step: 1/2)\ndef other = steps([0, 4, 7, 9, 7, 4, 9, 7], step: 1/2)\n",
   "form": "Tone | Pulse | Turn | Close | @\n",
   "tracks": [
     {

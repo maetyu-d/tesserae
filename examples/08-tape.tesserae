@@ -2,7 +2,7 @@
   "tempo": 84,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 7 · Tape: pitch that wavers like a worn reel, a tune played through bent time, steps of uneven\n//   length, and a section in seven.\n// New here: bend:, wow( ), warp( ), steps( ) with a list of step lengths\n// Try: change wow(0.25, 6) below to wow(1, 2): a semitone either way, every two beats.\n// Next: 8 · Echoes\n\nscale(\\minor, root: A3)\ndef tune = steps([4, 2, 0, 2, 4, 7, 6, 4], step: 1/2)\n// the whole band on one reel: a quarter of a semitone either way, every six beats\ndef reel = wow(0.25, 6)\n",
+  "setup": "// 8 · Tape: pitch that wavers like a worn reel, a tune played through bent time, steps of uneven\n//   length, and a section in seven.\n// New here: bend:, wow( ), warp( ), steps( ) with a list of step lengths\n// Try: change wow(0.25, 6) below to wow(1, 2): a semitone either way, every two beats.\n// Next: 9 · Echoes\n\nscale(\\minor, root: A3)\ndef tune = steps([4, 2, 0, 2, 4, 7, 6, 4], step: 1/2)\n// the whole band on one reel: a quarter of a semitone either way, every six beats\ndef reel = wow(0.25, 6)\n",
   "form": "Reel | Bent | Seven | Bent(bars: 4) | @\n",
   "tracks": [
     {

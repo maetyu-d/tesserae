@@ -1,5 +1,6 @@
 """The project: tracks down the side, sections along the top, code in the cells."""
 
+from fractions import Fraction
 import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
@@ -26,7 +27,7 @@ class Section:
     name: str
     bars: int = 4
     code: str = ""
-    beats: int = 0             # beats to the bar in this section; 0 is the song's own
+    beats: float = 0           # beats to the bar in this section, which may be 3.5 for seven eighths; 0 is the song's own
 
 
 @dataclass
@@ -115,7 +116,10 @@ class Project:
     # -- time --------------------------------------------------------------
     def bar_beats(self, section):
         """Beats to the bar in a section: its own metre if it has one, else the song's."""
-        return section.beats or self.beats_per_bar
+        own = section.beats
+        if own and own != int(own):
+            return Fraction(own).limit_denominator(64)      # exact, so that bars of seven eighths add up
+        return int(own) or self.beats_per_bar
 
     def section_beats(self, section):
         return section.bars * self.bar_beats(section)

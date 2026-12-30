@@ -2,7 +2,7 @@
   "tempo": 84,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 21 · Pure: just intonation that follows the harmony, one tune passed between three players, and\n//   a lead that glides.\n// New here: ratios( ), share( ), glide:, drift( )\n// Try: in the form, change home: F2 to A2. Below, change 5/4 in just to 81/64 to hear a wide third.\n// Next: 22 \u00b7 Trails\n\n// every step is a ratio of the root, so every chord on the root is pure\ndef just = ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8])\n// the tune: [beat, step of the scale]\ndef tune = phrase([0, 0], [1/2, 2], [1, 4], [3/2, 7], [2, 5], [5/2, 3], [3, 2], [7/2, 1], beats: 4, step: 1/2)\n// the root, unless the form names another: the whole scale is tuned again from it\nhome = C3\n",
+  "setup": "// 22 · Pure: just intonation that follows the harmony, one tune passed between three players, and\n//   a lead that glides.\n// New here: ratios( ), share( ), glide:, drift( )\n// Try: in the form, change home: F2 to A2. Below, change 5/4 in just to 81/64 to hear a wide third.\n// Next: 23 \u00b7 Trails\n\n// every step is a ratio of the root, so every chord on the root is pure\ndef just = ratios([1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8])\n// the tune: [beat, step of the scale]\ndef tune = phrase([0, 0], [1/2, 2], [1, 4], [3/2, 7], [2, 5], [5/2, 3], [3, 2], [7/2, 1], beats: 4, step: 1/2)\n// the root, unless the form names another: the whole scale is tuned again from it\nhome = C3\n",
   "form": "// the root moves; the tuning moves with it, as Wendy Carlos retuned for every key\nRound | Round(home: F2) | Sing(home: F2) | Round(home: G2) | Sing | @\n",
   "tracks": [
     {

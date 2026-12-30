@@ -214,7 +214,7 @@ class Formula(unittest.TestCase):
 class Wander(unittest.TestCase):
     """The example whose form chooses its next section by weighted chance."""
     def setUp(self):
-        self.p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "16-wander.tesserae"))
+        self.p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "17-wander.tesserae"))
         self.score = Score(self.p, LIBRARY)
 
     def test_it_wanders_and_ends(self):

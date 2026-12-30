@@ -574,7 +574,7 @@ class Explorable(unittest.TestCase):
             w.deleteLater()
 
     def test_rules_and_passed_values_are_said(self):
-        w = Main(str(Path(EXAMPLE).parent.parent.parent / "examples" / "14-rules.tesserae"), sound=False)
+        w = Main(str(Path(EXAMPLE).parent.parent.parent / "examples" / "15-rules.tesserae"), sound=False)
         try:
             w.resize(1280, 800)
             w.show()

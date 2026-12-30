@@ -138,7 +138,7 @@ class EffectRows(unittest.TestCase):
     def setUp(self):
         from tesserae import ui
         self.ui = ui
-        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "09-rooms.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "10-rooms.tesserae"), sound=False)
         self.w.resize(1400, 1000)
         self.w.show()
         self.app.processEvents()
@@ -347,7 +347,7 @@ class Shaping(unittest.TestCase):
 
     def setUp(self):
         from tesserae import ui
-        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "23-speaking-chords.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "24-speaking-chords.tesserae"), sound=False)
 
     def tearDown(self):
         w = self.w
@@ -413,7 +413,7 @@ class Course(unittest.TestCase):
         from tesserae import ui
         w = ui.Main(None, sound=False)
         try:
-            self.assertEqual(len(w.lessons), 27)
+            self.assertEqual(len(w.lessons), 28)
             menu = w.examples_menu
             texts = [a.text() for a in menu.actions() if not a.isSeparator()]
             self.assertEqual(texts[:3], ["Start here", "1   Start", "2   Patterns"])
@@ -425,9 +425,9 @@ class Course(unittest.TestCase):
             self.assertIsNone(w.path)                                                   # an example is not saved over
             w.next_lesson()
             self.assertTrue(w.editor.toPlainText().startswith("// 2 · Patterns: "))
-            w.lesson = 26
+            w.lesson = 27
             w.next_lesson()
-            self.assertEqual(w.lesson, 26)                                              # the last has no next
+            self.assertEqual(w.lesson, 27)                                              # the last has no next
         finally:
             w.tick.stop()
             w.watch.stop()
@@ -442,7 +442,7 @@ class Meters(unittest.TestCase):
         from tesserae import ui
         self.ui = ui
         QApplication.instance() or QApplication([])
-        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "09-rooms.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(__file__).resolve().parent.parent / "examples" / "10-rooms.tesserae"), sound=False)
         self.w.resize(1400, 900)
         self.w.show()
         QApplication.processEvents()

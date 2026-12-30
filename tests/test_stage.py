@@ -83,7 +83,7 @@ class Window(unittest.TestCase):
 
     def setUp(self):
         QSettings(os.environ["TESSERAE_SETTINGS"], QSettings.IniFormat).clear()
-        self.w = ui.Main(str(ROOT / "examples" / "09-rooms.tesserae"), sound=False)
+        self.w = ui.Main(str(ROOT / "examples" / "10-rooms.tesserae"), sound=False)
         self.w.tick.stop()
         self.w.show()
         p = self.w.project
@@ -162,7 +162,7 @@ class Window(unittest.TestCase):
         self.play(18.6)
         s = w.stage.scene
         code = w.project.cell(self.lead, self.dub)
-        self.assertEqual(s.title, "tesserae · 09-rooms · Dub")
+        self.assertEqual(s.title, "tesserae · 10-rooms · Dub")
         colours = {r.name: r.colour for r in s.rows}
         self.assertEqual([r.name for r in s.rows], [t.name for t in w.project.tracks])
         self.assertEqual([q.name for q in s.panels], [t.name for t in w.project.tracks if w.project.cell(t, self.dub).strip()])
@@ -212,7 +212,7 @@ class Window(unittest.TestCase):
             self.assertEqual([(q.name, q.code) for q in s.panels],
                              [(t.name, p.cell(t, section).rstrip("\n")) for t in p.tracks if p.cell(t, section).strip()],
                              section.name)
-            self.assertEqual(s.title, f"tesserae · 09-rooms · {section.name}")
+            self.assertEqual(s.title, f"tesserae · 10-rooms · {section.name}")
             self.assertTrue(all(q.cursor is None for q in s.panels))
             self.assertEqual([name for name, on in s.form if on], [section.name])
             for q in s.panels:
@@ -227,7 +227,7 @@ class Window(unittest.TestCase):
         self.play(0.5, wear)
         only, = st.scene.panels
         self.assertEqual((only.name, only.code), ("", p.cell(self.lead, self.dub)))
-        self.assertEqual(st.scene.title, "tesserae · 09-rooms · lead × Dub")
+        self.assertEqual(st.scene.title, "tesserae · 10-rooms · lead × Dub")
         self.assertIsNotNone(only.cursor)
         self.assertEqual(only.lit, ())
         self.assertFalse(w.settings.value("stage/follow", True, type=bool))
@@ -255,17 +255,17 @@ class Window(unittest.TestCase):
         self.play(18.6)
         lead = next(q for q in st.scene.panels if q.name == "lead")
         self.assertEqual([lead.code[a:b] for a, b, _ in lead.lit], ["note(0, step: 1)"])
-        self.assertEqual(st.scene.title, "tesserae · 09-rooms · Dub")
+        self.assertEqual(st.scene.title, "tesserae · 10-rooms · Dub")
         w.select(("form",))                                            # but the form is the form: it is lit as it goes
         self.play(18.6)
         only, = st.scene.panels
         self.assertEqual((only.name, only.code), ("", p.form))
-        self.assertEqual(st.scene.title, "tesserae · 09-rooms · form")
+        self.assertEqual(st.scene.title, "tesserae · 10-rooms · form")
         self.assertTrue(only.lit)
         self.assertIsNone(only.cursor)
 
     def test_following_shows_a_rule_where_the_cell_is_empty(self):
-        w = ui.Main(str(ROOT / "examples" / "14-rules.tesserae"), sound=False)
+        w = ui.Main(str(ROOT / "examples" / "15-rules.tesserae"), sound=False)
         w.tick.stop()
         w.show()
         p = w.project
@@ -279,7 +279,7 @@ class Window(unittest.TestCase):
         s = w.stage.scene
         mine = next(q for q in s.panels if q.name == "arp")
         self.assertEqual(mine.code, arp.code.rstrip("\n"))
-        self.assertEqual(s.title, f"tesserae · 14-rules · {part.section.name}")
+        self.assertEqual(s.title, f"tesserae · 15-rules · {part.section.name}")
         self.assertTrue(mine.lit and all(arp.code[a:b].strip() for a, b, _ in mine.lit))
         w.stage.grab()
         w.player = None
@@ -322,7 +322,7 @@ class Window(unittest.TestCase):
         st.grab()
         w.select(("form",))
         st.frame()
-        self.assertEqual(st.scene.title, "tesserae · 09-rooms · form")
+        self.assertEqual(st.scene.title, "tesserae · 10-rooms · form")
         self.assertEqual(st.scene.panels[0].code, w.project.form)
 
     def test_a_muted_track_has_no_notes(self):

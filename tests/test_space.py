@@ -22,7 +22,7 @@ try:
 except ImportError:
     QT = False
 
-EXAMPLE = str(Path(__file__).resolve().parent.parent / "examples" / "12-boards.tesserae")
+EXAMPLE = str(Path(__file__).resolve().parent.parent / "examples" / "13-boards.tesserae")
 MIDI = "scale(\\midi)"     # most tests write piano-key numbers
 
 
@@ -546,7 +546,7 @@ class InTheSong(unittest.TestCase):
 class Collisions(unittest.TestCase):
     """The example built on meetings and chance."""
     def setUp(self):
-        self.p = Project.load(str(Path(EXAMPLE).parent / "13-collisions.tesserae"))
+        self.p = Project.load(str(Path(EXAMPLE).parent / "14-collisions.tesserae"))
         self.score = Score(self.p, instruments.scan())
 
     def test_it_plays_through_without_a_mistake(self):
@@ -578,7 +578,7 @@ class Collisions(unittest.TestCase):
 class Takes(unittest.TestCase):
     """Each cell has its own take of its chance, and clouds and chains can follow other tracks."""
     def setUp(self):
-        self.p = Project.load(str(Path(EXAMPLE).parent / "15-clouds.tesserae"))
+        self.p = Project.load(str(Path(EXAMPLE).parent / "16-clouds.tesserae"))
         self.rain, self.drift, self.kick = self.p.tracks[1], self.p.tracks[2], self.p.tracks[4]
         self.mist, self.storm = self.p.sections
 
@@ -861,7 +861,7 @@ class Window(unittest.TestCase):
 
     def test_undo_keeps_what_the_form_passes(self):
         self.w.close()
-        self.w = ui.Main(str(Path(EXAMPLE).parent / "15-clouds.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(EXAMPLE).parent / "16-clouds.tesserae"), sound=False)
         self.w.tick.stop()
         self.w.show()
         notes = lambda: [(e.beat, e.pitch) for e in self.w.score.result(self.w.project.tracks[1], self.w.project.sections[1]).events]
@@ -893,6 +893,40 @@ class Window(unittest.TestCase):
         self.w.undo()
         self.assertEqual((self.w.project.sections[0].beats, self.w.metre.value()), (0, 0))
 
+    def test_a_section_in_seven_eighths(self):
+        p = self.w.project
+        s = p.sections[0]
+        self.w.select(("section", s.id))
+        self.w.metre.setValue(3.5)
+        self.assertEqual((s.beats, float(p.section_beats(s)), self.w.metre.text()), (3.5, 3.5 * s.bars, "3.5"))
+        self.assertIn("of 3.5 beats", self.w.describe())
+        self.assertIsNone(self.w.score.form_result.error)
+        for t in p.tracks:
+            self.assertIsNone(self.w.score.result(t, s).error)
+        self.w.show_where(3.5)
+        self.assertTrue(self.w.where.text().strip().startswith("2 . 1"))
+        self.w.grid.grab()
+        self.assertEqual(Project.from_json(p.to_json()).sections[0].beats, 3.5)
+        self.w.metre.setValue(5)                                # a whole number is kept as one, and written as it always was
+        self.assertIs(type(s.beats), int)
+        self.assertEqual(self.w.metre.text(), "5")
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual(self.w.project.sections[0].beats, 0)
+
+    def test_a_cell_with_bars_of_its_own(self):
+        p = self.w.project
+        t, s = p.tracks[0], p.sections[0]
+        self.w.select(("cell", t.id, s.id))
+        self.w.editor.setPlainText("metre(7/8, 5/8) | note(bar, step: 1/2)")
+        QApplication.processEvents()
+        res = self.w.score.result(t, s)
+        self.assertIsNone(res.error, str(res.error))
+        self.assertEqual(lang.bar_lines(res.metres, p.section_beats(s))[:3], [3.5, 6.0, 9.5])
+        self.assertIn("in bars of its own", " ".join(str(i) for i in self.w.grid.access_items()))
+        self.w.grid.grab()
+        self.assertEqual(self.w.score.where(4.0), (1, 0.0))      # the counter at the top still counts the section's bars
+
     def test_a_replay_with_nothing_recorded_is_said(self):
         class Still:
             playing, position = True, None
@@ -920,7 +954,7 @@ class Window(unittest.TestCase):
 
     def test_a_new_performance_on_every_play(self):
         self.w.close()
-        self.w = ui.Main(str(Path(EXAMPLE).parent / "15-clouds.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(EXAMPLE).parent / "16-clouds.tesserae"), sound=False)
         self.w.tick.stop()
         self.w.show()
         said = []
@@ -955,7 +989,7 @@ class Window(unittest.TestCase):
 
     def test_rolling_a_cell_again(self):
         self.w.close()
-        self.w = ui.Main(str(Path(EXAMPLE).parent / "15-clouds.tesserae"), sound=False)
+        self.w = ui.Main(str(Path(EXAMPLE).parent / "16-clouds.tesserae"), sound=False)
         self.w.tick.stop()
         self.w.show()
         said = []

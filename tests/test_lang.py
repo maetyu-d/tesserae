@@ -828,6 +828,46 @@ class Stochastic(unittest.TestCase):
         self.assertEqual([(e.beat, e.pitch, e.hold) for e in uneven.events], [(0, 60, 0.375), (0.375, 62, 0.375), (1, 65, 0.375), (1.375, 67, 0.375)])
         self.fails("play(steps([0], step: []))", "a list of them to go round")
 
+    def test_bars_of_a_track_s_own(self):
+        from tesserae.lang import bar_lines
+        # bars written as time signatures go round one at a time, and bar counts them from the start of the cell
+        self.assertEqual(self.pitches("metre(7/8, 5/8, 3/4) | note(bar, step: 1/2)", length=9.5), [0] * 7 + [1] * 5 + [2] * 6 + [3])
+        self.assertEqual(self.pitches("metre([3/4, 2/4]) | note(bar, step: 1)", length=6), [0, 0, 0, 1, 1, 2])
+        self.assertEqual(self.pitches("metre(7/8, 3/4) | note(beatsPerBar * 2, step: 1/2)", length=7), [7] * 7 + [6] * 6 + [7])
+        self.assertEqual(self.pitches("note(bar, step: 1)", track="metre(3/4)", length=7), [0, 0, 0, 1, 1, 1, 2])      # a track's code
+        self.assertEqual(self.pitches("note(bar, step: 1)", length=6, beats_per_bar=3), [0, 0, 0, 1, 1, 1])             # none: the section's
+        self.assertEqual(self.pitches("metre(3/4) | note(bar, step: 3) | metre() | note(bar, step: 1)", length=5), [0, 0, 1])
+        # each row of a cell can keep its own
+        both = self.run_cell("head 0 0\nhead 0 1\nmetre(3/4) | note(bar, step: 1)\nnote(bar + 60, step: 1)", length=5)
+        self.assertEqual(sorted((e.beat, e.pitch) for e in both.events),
+                         [(0, 0), (0, 60), (1, 0), (1, 60), (2, 0), (2, 60), (3, 1), (3, 60), (4, 1), (4, 61)])
+        # accents start again at its own bar lines
+        P = {"amp": 0.1}
+        amps = lambda code, **kw: [round(e.controls.get("amp", -1), 3) for e in self.run_cell(code, params=P, **kw).events]
+        self.assertEqual(amps("metre(3/4) | accent([1, 0.5]) | note(0, step: 1)", length=6), [-1, 0.05, -1, -1, 0.05, -1])
+        self.assertEqual(amps("note(0, step: 1)", track="metre(3/4)\naccent([1, 0.5])", length=6), [-1, 0.05, -1, -1, 0.05, -1])
+        self.assertEqual(amps("metre(7/8, 5/8) | accent([2, 1, 1], 1/2) | note(0, step: 1/2)", length=6.5),
+                         [0.2, -1, -1, 0.2, -1, -1, 0.2, 0.2, -1, -1, 0.2, -1, 0.2])
+        # a recording with no length is one bar, and that is the track's own
+        taped = self.run_cell("metre(7/8) | record(\\a) | rest(4)")
+        self.assertEqual([(e.hold, e.sample) for e in taped.events], [(3.5, ("record", "a"))])
+        # where its bars begin, for drawing; a row that loops says its metre once
+        res = self.run_cell("metre(7/8, 5/8, 3/4) | note(0, step: 1/2)", length=16)
+        self.assertEqual(len(res.metres), 1)
+        self.assertEqual(bar_lines(res.metres, 16), [3.5, 6.0, 9.0, 12.5, 15.0])
+        self.assertEqual(bar_lines(self.run_cell("note(0)").metres, 16), [])
+        late = self.run_cell("note(0, step: 4) | metre(3/4) | note(0, step: 8)", length=12)
+        self.assertEqual(bar_lines(late.metres, 12), [6.0, 9.0])
+        self.assertEqual(bar_lines(self.run_cell("metre(3/4) | rest(6) | metre() | rest(10)", length=16).metres, 16), [3.0])
+        self.assertEqual(bar_lines(both.metres, 5), [3.0])                  # only the row that set one
+        # in the form it changes nothing, as accent( ) does not
+        self.assertIsNone(self.run_cell("metre(5/8) | note(0)", sections={}).error)
+        self.fails("metre(7)", "as in metre(7/4) for 7 beats")
+        self.fails("metre(0)", "longer than zero")
+        self.fails("metre(1/32)", "a quarter of a beat at least")
+        self.fails("metre(3/4, step: 1)", "no setting 'step'")
+        self.fails("metre([3/4, [2/4]], 1)", "time signatures")
+
     def test_accents_against_the_track_level(self):
         P = {"amp": 0.1}
         amps = lambda code, **kw: [round(e.controls.get("amp", -1), 3) for e in self.run_cell(code, params=P, **kw).events]
@@ -1090,7 +1130,7 @@ class CloudsExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "15-clouds.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "16-clouds.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([q.section.name for q in score.parts], ["Mist", "Mist", "Storm", "Storm", "Mist"])
@@ -1110,7 +1150,7 @@ class HearsayExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "17-hearsay.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "18-hearsay.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual("".join(q.section.name[0] for q in score.parts), "THRRRRT")
@@ -1143,7 +1183,7 @@ class BracketsExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "19-brackets.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "20-brackets.tesserae"))
         self.assertTrue(p.indeterminate)
         lib, heard = instruments.scan(), set()
         for seed in (1, 77, 4242):
@@ -1174,7 +1214,7 @@ class OvertonesExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "20-overtones.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "21-overtones.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([(q.section.name, float(q.start)) for q in score.parts],
@@ -1201,7 +1241,7 @@ class PureExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "21-pure.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "22-pure.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([q.section.name for q in score.parts], ["Round", "Round", "Sing", "Round", "Sing"])
@@ -1230,7 +1270,7 @@ class ProcessExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "18-process.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "19-process.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([q.section.name for q in score.parts], ["Build"] * 8 + ["Phase", "Add", "Still"])
@@ -1264,7 +1304,7 @@ class EchoesExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "08-echoes.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "09-echoes.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         by = {t.name: t for t in p.tracks}
@@ -1326,7 +1366,7 @@ class TapeExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "07-tape.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "08-tape.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([(q.section.name, float(q.start), float(q.beats)) for q in score.parts],
@@ -1385,7 +1425,7 @@ class ResampleExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "10-resample.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "11-resample.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([q.section.name for q in score.parts], ["Play", "Back", "Cut", "Slow", "Play", "Cut"])
@@ -1418,7 +1458,7 @@ class RoomsExample(unittest.TestCase):
         from tesserae import instruments
         from tesserae.model import Project
         from tesserae.score import Score
-        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "09-rooms.tesserae"))
+        p = Project.load(str(Path(__file__).resolve().parent.parent / "examples" / "10-rooms.tesserae"))
         score = Score(p, instruments.scan())
         self.assertIsNone(score.form_result.error)
         self.assertEqual([q.section.name for q in score.parts], ["Plain", "Open", "Plain", "Dub", "Wear", "Plain"])

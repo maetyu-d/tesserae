@@ -2,7 +2,7 @@
   "tempo": 104,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 17 · Hearsay: one tune is written. Every other line is learnt from it, or from another part.\n// New here: phrase( ), chain( ) learnt from a tune, order:, chain(last)\n// Try: change a step in the tune below: everything learnt from it changes too. Select a rumour\n//   cell and press R for another telling.\n// Next: 18 · Process\n\nscale(\\dorian, root: D4)\n// the tune: each note is [beat, step of the scale] and sounds for up to a beat\ndef tune = phrase([0, 4], [1, 2], [3/2, 3], [2, 4], [3, 7], [4, 6], [9/2, 4], [5, 2], [11/2, 3], [6, 0], beats: 8, step: 1)\n",
+  "setup": "// 18 · Hearsay: one tune is written. Every other line is learnt from it, or from another part.\n// New here: phrase( ), chain( ) learnt from a tune, order:, chain(last)\n// Try: change a step in the tune below: everything learnt from it changes too. Select a rumour\n//   cell and press R for another telling.\n// Next: 19 · Process\n\nscale(\\dorian, root: D4)\n// the tune: each note is [beat, step of the scale] and sounds for up to a beat\ndef tune = phrase([0, 4], [1, 2], [3/2, 3], [2, 4], [3, 7], [4, 6], [9/2, 4], [5, 2], [11/2, 3], [6, 0], beats: 8, step: 1)\n",
   "form": "// told once, heard once, then passed on four times, each telling learnt from the one before; then\n// the tune again\nTold | Heard | Rumour | Rumour | Rumour | Rumour | Told | @\n",
   "tracks": [
     {

@@ -2,7 +2,7 @@
   "tempo": 104,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 12 · Boards: every cell here is a board, and where a playhead goes decides what is heard.\n// New here: head, pace( ), lattice( ), edges( ), a playhead that crosses other tracks' boards, the\n//   form as a board\n// Try: select a bells cell and, in the cell grid beside its code, move a note( ) to another tile.\n//   View > Arrangement Cells Show > Board and Notes draws the playheads moving.\n// Next: 13 · Collisions\n\n// Five notes that agree with each other, so any path is a tune.\nscale([0, 3, 5, 7, 10], root: D4)\n",
+  "setup": "// 13 · Boards: every cell here is a board, and where a playhead goes decides what is heard.\n// New here: head, pace( ), lattice( ), edges( ), a playhead that crosses other tracks' boards, the\n//   form as a board\n// Try: select a bells cell and, in the cell grid beside its code, move a note( ) to another tile.\n//   View > Arrangement Cells Show > Board and Notes draws the playheads moving.\n// Next: 14 · Collisions\n\n// Five notes that agree with each other, so any path is a tune.\nscale([0, 3, 5, 7, 10], root: D4)\n",
   "form": "// The form is a board too: a ring, walked twice. The map at the top left shows where it is.\n> | Drift | Circuit                 | v\n^ | .     | if(n >= 4, { stop() }) | <\n",
   "tracks": [
     {

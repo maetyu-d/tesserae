@@ -2,7 +2,7 @@
   "tempo": 96,
   "beats_per_bar": 4,
   "seed": 1,
-  "setup": "// 24 · In Between: five ways for a sound to be somewhere between two others, or between a note and a cloud.\n// New here: fx( ) with \\carve, \\morph, \\smear, \\freeze and \\imprint\n// Try: in Morph, stop half way: change over([0, 1]) to 0.5. Then drop a sound of your own on the window, and in\n//   Imprint change sound: \\bells to its name.\n// Next: 25 · Coming Round\n\nscale(\\minor, root: D3)\ndef tune = steps([7, 9, 11, _, 9, 7, 4, _], step: 1/2)\nfx(\\reverb, to: \\all, mix: 0.12, room: 0.7)\n",
+  "setup": "// 25 · In Between: five ways for a sound to be somewhere between two others, or between a note and a cloud.\n// New here: fx( ) with \\carve, \\morph, \\smear, \\freeze and \\imprint\n// Try: in Morph, stop half way: change over([0, 1]) to 0.5. Then drop a sound of your own on the window, and in\n//   Imprint change sound: \\bells to its name.\n// Next: 26 · Coming Round\n\nscale(\\minor, root: D3)\ndef tune = steps([7, 9, 11, _, 9, 7, 4, _], step: 1/2)\nfx(\\reverb, to: \\all, mix: 0.12, room: 0.7)\n",
   "form": "// one section for each, in the order above, and then all of them together\nCarve | Morph | Smear | Freeze | Imprint | Together | @\n",
   "tracks": [
     {
