@@ -138,6 +138,18 @@ Above the text, the selected cell is drawn as the grid it describes. The two are
 
 **View → Cell Grid** hides it.
 
+### Find and replace
+
+**Edit > Find and Replace…** (Ctrl+F) opens a bar over the code that looks through the whole song: the setup, the form, every section's and track's own code, and every cell. If something is selected in the code, it looks for that.
+
+- **Return** goes to the next, wherever it is, and opens that code. Shift+Return goes back. So do F3 and Shift+F3 from anywhere. After the last it starts again at the first.
+- The bar says how many there are and in how many places, and marks those in the code on screen.
+- **Replace** changes the one that is selected and goes to the next. **Replace All** changes every one. Each is one undo step.
+- **In the code shown** looks only in the code on screen. **Match case** tells `D3` from `d3`. **Whole words** finds `amp` but not the `amp` in `ampl`.
+- What you type is found as it is written, comments included, and nothing in it has a special meaning.
+- Only code is searched. The names of tracks and sections are not, so after renaming one, replace its name in the code that uses it: `\kick`, or `Verse` in the form.
+- **Esc** or **Done** shuts the bar.
+
 ### Space
 
 By default a cell is read like a line of text: only notes and rests take time, and every pitch is written out. Three settings make the grid itself count, so that where a playhead goes decides what is heard. Each belongs to the playhead that meets it (a fork inherits them), and all three can go in a track's code or the setup to cover every cell. Set in the setup they cover the tracks' cells but not the form, which keeps its own time unless its own code asks.
@@ -209,7 +221,7 @@ The status line counts a cell's meetings, and the board view and the cell grid r
 Levels are shown in two places, on one scale: a bar from −48 to +6 dB, filled to the level now, with a tick where it has been highest in the last second and a half.
 
 - **Beside each track's fader**, in its header: the coloured bar is the level the track is set to, with a handle to drag (double-click it to put the level back; the decibels show while it moves), and the thin pale line under it is what comes out, after `gain( )`, the fader, mute and solo. The bars start at the same place in every row, so tracks can be compared straight down the column. A bus has a fader and a meter too, after its effects, so a whole group can be turned up or down together: drag the handle in the bus's row, or select any track that plays into it and use the slider named after it, beside **Level**. A bus's level is saved in the project under its name; put back to 0 dB it takes up nothing. The shaded end of each bar is above 0 dB.
-- **At the right of the top bar**: the whole song, left over right, as it reaches the limiter. The shaded end of the bar is where the limiter starts to turn the song down, which dulls it and makes it pump; it turns red once the song has reached it. The number beside it is the highest level of late, and it reads `limiting 3.0 dB` while the limiter is working: lower the tracks until it stops.
+- **At the right of the top bar**: the whole song, left over right, as it reaches the limiter. The shaded end of the bar is where the limiter starts to turn the song down, which dulls it and makes it pump; it turns red once the song has reached it. The number beside it is the highest level of late, and it reads `limiting 3.0 dB` in red, with a red frame, while the limiter is working: lower the tracks until it stops. Beside the meter the bar says whether there is sound: `Sound ready`, or why not.
 
 They are redrawn as often as the screen is, and the sound is measured afresh about a hundred times a second. The meters keep moving after Stop while echoes and reverbs die away. They show peaks, not loudness, so a drum reads higher than a pad that sounds as loud. An exported song is limited in the same way as playing, but nothing is metered while it is written.
 
@@ -220,7 +232,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 | Menu | What is in it |
 | --- | --- |
 | **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Import MIDI**; **Export…**, with its choices of what, format, level and ending |
-| **Edit** | Undo and Redo; Line Up Columns |
+| **Edit** | Undo and Redo; **Find and Replace**, through all of the song's code; Line Up Columns |
 | **View** | The cell grid and the signal flow; the **Stage** for an audience, and how it looks; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
 | **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells; render it all to audio, or go back to code |
@@ -1085,12 +1097,14 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/soundfiles.py` | Bringing sound files in from outside |
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
+| `tesserae/finding.py` | Finding and replacing through all of a song's code; `tests/test_finding.py` drives it and the bar |
 | `tesserae/midi.py` | MIDI files, out and in; `tests/test_midi.py` writes songs, reads them back and compares the notes |
 | `tesserae/exporting.py` | Exports in the background, as the Export window's choices say: which part, in how many files, their format, level and ending; `tests/test_export.py` measures them against each other |
 | `tesserae/film.py` | Videos of the stage, drawn by a second copy of tesserae with no window; `tests/test_film.py` checks that sound and picture keep together |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
 | `tesserae/recovery.py` | The copy kept of unsaved work; `tests/test_recovery.py` kills the app and gets it back |
 | `tesserae/stage.py` | The stage: the window for an audience; `tests/test_stage.py` drives it offscreen |
+| `tesserae/mac.py`, `tesserae/icon.png` | Its name and icon in the Dock when run from the source, by way of a small app kept in `~/Library/Caches/tesserae`; `build_mac.sh` gives the built app the same icon |
 | `tesserae/ui.py` | The window; `tests/test_ui.py` drives it offscreen and `tests/test_access.py` checks the accessibility choices and what a screen reader finds |
 | `tests/test_space.py` | Pace, lattice, edges, crossing, the board view, the form map and the top bar |
 

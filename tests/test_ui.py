@@ -550,12 +550,60 @@ class Meters(unittest.TestCase):
         QApplication.processEvents()
         picture = w.output.grab().toImage()
         fine = picture.devicePixelRatio()
-        red = [1 for x in range(int(w.output.BAR * fine)) for y in range(picture.height())
+        red = [1 for x in range(picture.width()) for y in range(picture.height())
                if picture.pixelColor(x, y).red() > picture.pixelColor(x, y).blue() + 60]
         self.assertEqual(red, [])                                       # and nothing red in the top bar at −9.6 dB
-        text = [1 for x in range(int((w.output.BAR + 10) * fine), picture.width()) for y in range(picture.height())
+        text = [1 for x in range(int((w.output.LEFT + w.output.BAR + 10) * fine), picture.width()) for y in range(picture.height())
                 if picture.pixelColor(x, y).lightness() > 200]
         self.assertTrue(text)                                           # the figure is in the brightest text colour
+        w.take_levels({"left": self.amp(3), "right": self.amp(-12)}, 51.0)
+        QApplication.processEvents()
+        picture = w.output.grab().toImage()
+        edge = [picture.pixelColor(x, 0) for x in range(int(20 * fine), picture.width() - int(20 * fine))]
+        self.assertTrue(all(c.red() > c.blue() + 60 for c in edge))     # once it is limiting, its frame is red too
+        inside = [1 for x in range(int((w.output.LEFT + w.output.BAR + 10) * fine), picture.width()) for y in range(picture.height())
+                  if picture.pixelColor(x, y).red() > picture.pixelColor(x, y).blue() + 60]
+        self.assertGreater(len(inside), 40)                             # and the figure says so, in two lines that fit
+
+    def test_the_end_of_the_top_bar(self):
+        """The meter is the last thing on the bar, at its edge, and the word on the sound is before it. In a window too
+        narrow for both it is the word that gives way, whole."""
+        w = self.w
+        w.sound_state("ready")
+        QApplication.processEvents()
+        bar, label, aside = w.output, w.sound_label, w.sound_aside
+        right = bar.mapTo(w, self.ui.QPoint(bar.width(), 0)).x()
+        self.assertTrue(bar.isVisible() and label.isVisible())
+        self.assertLess(w.width() - right, 20)
+        self.assertLess(label.mapTo(w, self.ui.QPoint(label.width(), 0)).x(), bar.mapTo(w, self.ui.QPoint(0, 0)).x())
+        at = right
+        for state in ("starting", "No sound", "ready"):                 # whatever it says, the meter stays where it is
+            w.sound_state(state)
+            QApplication.processEvents()
+            self.assertEqual(bar.mapTo(w, self.ui.QPoint(bar.width(), 0)).x(), at)
+            self.assertTrue(label.isVisible())
+        aside.resize(label.sizeHint().width() - 4, aside.height())
+        self.assertFalse(label.isVisible())
+        aside.resize(label.sizeHint().width() + 60, aside.height())
+        self.assertTrue(label.isVisible())
+        self.assertEqual(label.geometry().right() + 1, aside.width() - int(aside.GAP * self.ui.Z))
+
+    def test_boxes_bars_and_sliders_take_the_theme(self):
+        import os
+        ui, w = self.ui, self.w
+        sheet = QApplication.instance().styleSheet()
+        for part in ("QScrollBar::handle", "QAbstractSpinBox::up-arrow", "QSlider::handle:horizontal", ui.FAINT, ui.BASE):
+            self.assertIn(part, sheet)
+        for name in ("up", "down"):
+            self.assertIn(f"-{name}.png", sheet)
+        for path in [word[4:-1] for word in sheet.replace(";", " ").split() if word.startswith("url(")]:
+            self.assertTrue(os.path.getsize(path) > 0, path)
+        self.assertLess(w.grid.scroll.verticalScrollBar().sizeHint().width(), 14 * ui.Z)
+        self.assertEqual(w.bars.height(), w.section_name.height())      # the row of boxes is of one height
+        self.assertEqual(w.inst_button.height(), w.track_name.height())
+        w.set_access("theme", "contrast")
+        self.assertIn(ui.THEMES["contrast"]["FAINT"], QApplication.instance().styleSheet())
+        w.set_access("theme", "standard")
 
     def test_dragging_the_fader_by_its_handle(self):
         from PySide6.QtCore import QPointF, Qt

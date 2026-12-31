@@ -20,12 +20,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QSize, QPointF, QRegularExpression, QSettings, QSizeF, Signal
 from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion,
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
                                QHBoxLayout, QInputDialog, QListWidget, QListWidgetItem, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, exporting, film, frozen, importing, instruments, lang, midi, recovery, soundfiles, stage
+from . import audio, bake, exporting, film, finding, frozen, importing, instruments, lang, mac, midi, recovery, soundfiles, stage
 from .model import Project, Track
 from .score import FORM_BARS, Score, TempoMap
 
@@ -663,6 +663,62 @@ class CodeEdit(QPlainTextEdit):
                 super().keyPressEvent(e)
         else:
             super().keyPressEvent(e)
+
+
+def arrow(up, name):
+    """A small arrowhead for a number box, as a picture file a style sheet can name. Returns its path."""
+    side = int(8 * Z) * 2
+    image = QPixmap(side, side)
+    image.fill(Qt.transparent)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(DIM), side * 0.16, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    a, b = (0.66, 0.36) if up else (0.34, 0.64)
+    p.drawPolyline([QPointF(side * 0.22, side * a), QPointF(side * 0.5, side * b), QPointF(side * 0.78, side * a)])
+    p.end()
+    path = os.path.join(tempfile.gettempdir(), f"tesserae-tick-{os.getpid()}-{name}.png")
+    image.save(path)
+    return path
+
+
+def boxes():
+    """The look of the boxes typed into, the number boxes and the sliders: flat, in the theme's own colours, with an edge
+    that lights for the one the keyboard is in."""
+    r, pad, half = int(5 * Z), int(5 * Z), int(8 * Z)
+    edge = f"border:1px solid {LINE}; border-radius:{r}px"
+    button = (f"subcontrol-origin:border; width:{int(17 * Z)}px; border:none; border-left:1px solid {LINE}; background:transparent")
+    knob, groove = int(13 * Z), max(3, int(4 * Z))
+    return (f"QLineEdit, QAbstractSpinBox {{ background:{BASE}; color:{TEXT}; {edge}; padding:{max(1, int(2 * Z))}px {pad}px; min-height:{int(18 * Z)}px; "
+            f"selection-background-color:#4a6fa5; selection-color:#ffffff }} "
+            f"QLineEdit:focus, QAbstractSpinBox:focus {{ border-color:{ACCENT} }} "
+            f"QLineEdit:disabled, QAbstractSpinBox:disabled {{ color:{FAINT} }} "
+            f"QAbstractSpinBox {{ padding-right:{int(20 * Z)}px }} "
+            f"QAbstractSpinBox::up-button {{ {button}; subcontrol-position:top right; border-top-right-radius:{r}px }} "
+            f"QAbstractSpinBox::down-button {{ {button}; subcontrol-position:bottom right; border-bottom-right-radius:{r}px }} "
+            f"QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background:{RAISED} }} "
+            f"QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed {{ background:{LINE} }} "
+            f"QAbstractSpinBox::up-arrow {{ image:url({arrow(True, 'up')}); width:{half}px; height:{half}px }} "
+            f"QAbstractSpinBox::down-arrow {{ image:url({arrow(False, 'down')}); width:{half}px; height:{half}px }} "
+            f"QSlider::groove:horizontal {{ height:{groove}px; background:{LINE}; border-radius:{groove // 2}px }} "
+            f"QSlider::sub-page:horizontal {{ background:{DIM}; border-radius:{groove // 2}px }} "
+            f"QSlider::handle:horizontal {{ background:{TEXT}; width:{knob}px; height:{knob}px; "
+            f"margin:{-(knob - groove) // 2}px 0; border-radius:{knob // 2}px }} "
+            f"QSlider::handle:horizontal:hover, QSlider::handle:horizontal:pressed {{ background:{ACCENT} }} "
+            f"QSlider::sub-page:horizontal:disabled {{ background:{FAINT} }} QSlider::handle:horizontal:disabled {{ background:{FAINT} }}")
+
+
+def scroll_bars():
+    """The look of every scroll bar: a slim rounded handle and nothing else, in the theme's own colours."""
+    thick, inset, least = int(11 * Z), max(2, int(2.5 * Z)), int(32 * Z)
+    r = (thick - 2 * inset) // 2
+    return (f"QScrollBar {{ background:transparent; border:none; margin:0 }} "
+            f"QScrollBar:vertical {{ width:{thick}px }} QScrollBar:horizontal {{ height:{thick}px }} "
+            f"QScrollBar::handle {{ background:{FAINT}; border-radius:{r}px; margin:{inset}px }} "
+            f"QScrollBar::handle:vertical {{ min-height:{least}px }} QScrollBar::handle:horizontal {{ min-width:{least}px }} "
+            f"QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background:{DIM} }} "
+            f"QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; border:none; background:none }} "
+            f"QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent }} "
+            f"QAbstractScrollArea::corner {{ background:transparent; border:none }}")
 
 
 def badge(p, x, y):
@@ -3370,9 +3426,223 @@ class Strip(QScrollArea):
         self.fit()
 
 
+class Finder(QWidget):
+    """The bar over the code that finds words anywhere in the song, and puts others in their place."""
+
+    def __init__(self, main):
+        super().__init__()
+        self.main, self.found = main, []         # [(place, start, end)], in the order they are gone through
+        self.setAccessibleName("Find and replace")
+        self.text, self.new = QLineEdit(), QLineEdit()
+        self.text.setAccessibleName("Find")
+        self.text.setPlaceholderText("Find")
+        self.text.setToolTip("Return goes to the next, Shift and Return to the one before, Esc shuts this.")
+        self.new.setAccessibleName("Replace with")
+        self.new.setPlaceholderText("Replace with")
+        self.new.setToolTip("Return replaces the one that is selected, and goes to the next.")
+        self.count = QLabel()
+        self.where = QComboBox()
+        self.where.setAccessibleName("Where to look")
+        self.where.addItem("In all the song’s code", "all")
+        self.where.addItem("In the code shown", "here")
+        self.case, self.words = QCheckBox("Match case"), QCheckBox("Whole words")
+        self.words.setToolTip("Finds amp, but not the amp in ampl")
+
+        def button(text, name, slot, tip=""):
+            b = QPushButton(text)
+            b.setAccessibleName(name)
+            b.setToolTip(tip)
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda: slot())
+            return b
+        self.back = button("‹", "Previous", lambda: self.go(-1), "The one before")
+        self.on = button("›", "Next", lambda: self.go(1), "The next one")
+        self.one = button("Replace", "Replace this one", self.replace_one)
+        self.every = button("Replace All", "Replace all", self.replace_all)
+        self.shut = button("Done", "Shut find and replace", self.close_bar)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(2, 0, 2, 6)
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
+        for row, parts in enumerate(((self.text, self.back, self.on, self.where, self.count, self.shut),
+                                     (self.new, self.one, self.every, self.case, self.words))):
+            line = QHBoxLayout()
+            line.setSpacing(6)
+            for part in parts:
+                line.addWidget(part, 1 if part is self.count else 0)
+            if row:
+                line.addStretch(1)
+            grid.addLayout(line, row, 0)
+        self.text.textChanged.connect(self.typed)
+        self.text.returnPressed.connect(lambda: self.go(-1 if QApplication.keyboardModifiers() & Qt.ShiftModifier else 1))
+        self.new.returnPressed.connect(self.replace_one)
+        for box in (self.case, self.words):
+            box.toggled.connect(self.typed)
+        self.where.currentIndexChanged.connect(self.typed)
+        self.rescale()
+
+    def rescale(self):
+        for box in (self.text, self.new):
+            box.setFont(mono(12 * Z))
+            box.setFixedWidth(int(240 * Z))
+        for b in (self.back, self.on):
+            b.setFixedWidth(int(30 * Z))
+        self.count.setMinimumWidth(int(170 * Z))
+        self.count.setStyleSheet(f"color:{DIM}")
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.close_bar()
+        else:
+            super().keyPressEvent(e)
+
+    # -- what is looked for ----------------------------------------------------------
+    def query(self):
+        return finding.Query(self.text.text(), self.case.isChecked(), self.words.isChecked())
+
+    def only(self):
+        return self.main.selection if self.where.currentData() == "here" else None
+
+    def open_bar(self):
+        """Show it, looking for what is selected in the code if that is part of one line."""
+        chosen = self.main.editor.textCursor().selectedText()
+        self.main.find_strip.show()
+        if chosen and "\u2029" not in chosen and self.main.editor.hasFocus():
+            self.text.setText(chosen)
+        self.recount()
+        self.main.find_strip.fit()
+        self.text.setFocus()
+        self.text.selectAll()
+
+    def close_bar(self):
+        self.main.find_strip.hide()
+        self.main.found_marks = []
+        self.main.mark_code()
+        self.main.editor.setFocus()
+
+    def at(self):
+        """Where the code's own selection begins and ends."""
+        c = self.main.editor.textCursor()
+        return c.selectionStart(), c.selectionEnd()
+
+    def current(self):
+        """Which of those found is the one selected in the code, if one is."""
+        return next((i for i, (place, a, b) in enumerate(self.shown) if place == self.main.selection and (a, b) == self.at()), None)
+
+    def recount(self):
+        """Look again: the code, what is selected or what is looked for has changed."""
+        m = self.main
+        self.found = self.query().everywhere(m.project, self.only())
+        code = m.current_code()
+        # the same, with those in the code on screen counted as the editor counts them
+        self.shown = [(place, finding.wide(code, a), finding.wide(code, b)) if place == m.selection and not code.isascii() else (place, a, b)
+                      for place, a, b in self.found]
+        now, many, spots = self.current(), len(self.found), len({place for place, _, _ in self.found})
+        self.count.setText("" if not self.text.text() else "Not found" if not many else
+                           (f"{now + 1} of {many}" if now is not None else f"{many} found") +
+                           (f", in {spots} places" if spots > 1 else ""))
+        for b in (self.back, self.on, self.one, self.every):
+            b.setEnabled(bool(many))
+        marks = []
+        for place, a, b in self.shown:
+            if place == m.selection and len(marks) < 2000 and b <= m.editor.document().characterCount() - 1:
+                sel = QTextEdit.ExtraSelection()
+                colour = QColor(ACCENT)
+                colour.setAlpha(70)
+                sel.format.setBackground(colour)
+                sel.cursor = QTextCursor(m.editor.document())
+                sel.cursor.setPosition(a)
+                sel.cursor.setPosition(b, QTextCursor.KeepAnchor)
+                marks.append(sel)
+        m.found_marks = marks
+        m.mark_code()
+
+    # -- going through them ------------------------------------------------------------
+    def typed(self, *_):
+        """Show the first from where the code's selection begins, if it is in the code on screen: nothing else opens until asked."""
+        self.recount()
+        here = [(a, b) for place, a, b in self.shown if place == self.main.selection]
+        start = self.at()[0]
+        if here:
+            self.pick(*next((x for x in here if x[0] >= start), here[0]))
+
+    def pick(self, a, b):
+        c = QTextCursor(self.main.editor.document())
+        c.setPosition(a)
+        c.setPosition(b, QTextCursor.KeepAnchor)
+        self.main.editor.setTextCursor(c)
+        self.recount()
+
+    def go(self, by, past=None):
+        """Select the next, or the one before, wherever it is in the song, and round again at the end. past: where in the code
+        on screen to go on from, if not from what is selected in it."""
+        m = self.main
+        if m.debounce.isActive():               # something has just been typed
+            m.debounce.stop()
+            m.refresh()
+        self.recount()
+        if not self.found:
+            return m.announce(f"“{self.text.text()}” is not in " + ("this code." if self.only() else "the song’s code."), force=True) if self.text.text() else None
+        order = {place: i for i, (place, _) in enumerate(finding.places(m.project))}
+        here = order.get(m.selection)
+        if here is None:                        # a place with no code in it comes where it would if it had some
+            every = [("setup",), ("form",), *(("section", s.id) for s in m.project.sections)]
+            for t in m.project.tracks:
+                every += [("track", t.id), *(("cell", t.id, s.id) for s in m.project.sections)]
+            before = every[:every.index(m.selection)]
+            here = max((order[p] for p in before if p in order), default=-1) + 0.5
+        a, b = self.at() if past is None else (past, past)
+        spots = [(order[place], start, end) for place, start, end in self.shown]
+        if by > 0:
+            i = next((i for i, (place, start, end) in enumerate(spots) if (place, start) >= (here, b if (here, a, b) in spots or past is not None else a)), 0)
+        else:
+            i = next((i for i in reversed(range(len(spots))) if spots[i][:2] < (here, a)), len(spots) - 1)
+        place = self.found[i][0]
+        if place != m.selection:
+            m.select(place)                     # which looks again, now with this code on screen
+            if place[0] in ("track", "section", "cell"):
+                at = m.grid.centre()
+                m.grid.scroll.ensureVisible(at.x(), at.y(), int((HEADER_W + 60) * Z), int((HEADER_H + ROW_H) * Z))
+        self.pick(*self.shown[i][1:])
+        m.announce(self.count.text())
+
+    # -- replacing -----------------------------------------------------------------------
+    def replace_one(self):
+        """Replace the one that is selected and go to the next. If none is, only go to one, so that it is seen first."""
+        m = self.main
+        self.recount()
+        if self.current() is None:
+            return self.go(1)
+        m.typing = False                        # each is an undo step of its own
+        c = m.editor.textCursor()
+        c.insertText(self.new.text())
+        m.editor.setTextCursor(c)
+        m.typing = False
+        m.debounce.stop()
+        m.refresh()
+        if self.found:
+            self.go(1, past=c.position())
+
+    def replace_all(self):
+        """Replace every one, as one undo step."""
+        m, query = self.main, self.query()
+        m.debounce.stop()
+        self.recount()
+        if not self.found:
+            return
+        m.checkpoint()
+        m.typing = False
+        many, spots = query.replace(m.project, self.new.text(), self.only())
+        m.load_editor()
+        m.refresh()
+        m.announce(f"Replaced {many}" + (f", in {spots} places" if spots > 1 else "") + ". Undo puts them back.", force=True)
+
+
 class Output(QWidget):
-    """The song's level, in the top bar: left over right, as they reach the limiter, and what the limiter is doing."""
+    """The song's level, at the end of the top bar: left over right, as they reach the limiter, and what the limiter is
+    doing. It is framed as the readout beside Play is, and its figure has a place of its own, so nothing moves as it changes."""
     BAR = 132
+    PAD, LEFT = 10, 27      # the room inside the frame, and where the bars begin, after the letters that say which is which
 
     def __init__(self, main):
         super().__init__()
@@ -3402,19 +3672,61 @@ class Output(QWidget):
     @painted
     def paintEvent(self, _, p):
         self.drawn = self.looks()
+        text, limiting = self.words()
         p.setRenderHint(QPainter.Antialiasing)
         p.scale(Z, Z)
-        mid = self.height() / Z / 2
-        for key, y in (("left", mid - 6.5), ("right", mid + 1.5)):
-            draw_meter(p, QRectF(1, y, self.BAR, 5), self.main.level(key), LIMIT_DB, BAD)
-        p.setPen(QPen(QColor(LINE), 1))
+        wide, tall, edge = self.width() / Z, self.height() / Z, 1 / Z
+        mid = tall / 2
+        p.setPen(QPen(QColor(BAD if limiting else LINE), edge))       # the frame says it too, once the limiter is working
+        p.setBrush(QColor(BASE))
+        p.drawRoundedRect(QRectF(edge / 2, edge / 2, wide - edge, tall - edge), 6, 6)
+        p.setFont(mono(7))
+        for key, letter, y in (("left", "L", mid - 7.5), ("right", "R", mid + 1.5)):
+            p.setPen(QColor(DIM))
+            p.drawText(QRectF(self.PAD, y - 2.5, 9, 10), Qt.AlignCenter, letter)
+            draw_meter(p, QRectF(self.LEFT, y, self.BAR, 5), self.main.level(key), LIMIT_DB, BAD)
+        p.setPen(QPen(QColor(FAINT), 1))
         for db in (-36, -24, -12):          # something to read it against
-            x = 1 + self.BAR * meter_place(db)
-            p.drawLine(QPointF(x, mid + 8.5), QPointF(x, mid + 11))
-        text, limiting = self.words()
-        p.setFont(mono(11))
-        p.setPen(QColor(BAD if limiting else TEXT))
-        p.drawText(QRectF(self.BAR + 10, 0, 200, self.height() / Z), Qt.AlignLeft | Qt.AlignVCenter, text)
+            x = self.LEFT + self.BAR * meter_place(db)
+            p.drawLine(QPointF(x, mid + 8.5), QPointF(x, mid + 10.5))
+        figure = QRectF(self.LEFT + self.BAR + 10, 0, wide - self.LEFT - self.BAR - 10 - self.PAD, tall)
+        p.setPen(QColor(BAD if limiting else TEXT if text else FAINT))
+        if limiting:                        # in two lines, so that the frame need be no wider for it
+            word, _, by = text.partition(" ")
+            p.setFont(mono(8.5))
+            p.drawText(figure.adjusted(0, 4, 0, -mid), Qt.AlignRight | Qt.AlignVCenter, word)
+            p.drawText(figure.adjusted(0, mid, 0, -4), Qt.AlignRight | Qt.AlignVCenter, by)
+        else:
+            p.setFont(mono(11))
+            p.drawText(figure, Qt.AlignRight | Qt.AlignVCenter, text or "−∞ dB")
+
+
+class Aside(QWidget):
+    """The slack in the top bar, with a few words at its far end. They are shown whole or not at all: in a narrow window
+    they give way, so that what comes after them in the bar stays on it."""
+    GAP = 14
+
+    def __init__(self, label):
+        super().__init__()
+        self.label = label
+        label.setParent(self)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+    def minimumSizeHint(self):
+        return QSize(0, 0)
+
+    def sizeHint(self):
+        need = self.label.sizeHint()
+        return QSize(need.width() + int(2 * self.GAP * Z), need.height())
+
+    def place(self):
+        need, gap = self.label.sizeHint().width(), int(self.GAP * Z)
+        self.label.setGeometry(self.width() - need - gap, 0, need, self.height())
+        self.label.setVisible(need + 2 * gap <= self.width())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.place()
 
 
 class FocusRing(QWidget):
@@ -4184,6 +4496,7 @@ class Main(QMainWindow):
         self.voice = None
         self.heard = (None, False, "")     # (selection, was a mistake, its words) last announced
         self.said = ""                     # the last announcement
+        self.found_marks, self.playing_marks = [], []       # what is lit in the code: see mark_code
         self.last_cell = None
         self.drawn_beat = None
         self.ready = False
@@ -4260,15 +4573,13 @@ class Main(QMainWindow):
         self.tempo.setSuffix(" bpm")
         self.tempo.valueChanged.connect(self.tempo_changed)
         bar.addWidget(self.tempo)
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        bar.addWidget(spacer)
         self.told = set()       # recordings a replay was told are missing, since the song was last started
+        self.sound_label = QLabel()         # whether there is sound, said in the slack before the meter
+        self.sound_label.setTextFormat(Qt.RichText)
+        self.sound_aside = Aside(self.sound_label)
+        bar.addWidget(self.sound_aside)
         self.output = Output(self)          # the end of the chain, at the end of the bar
         bar.addWidget(self.output)
-        self.sound_label = QLabel()
-        self.sound_label.setTextFormat(Qt.RichText)
-        bar.addWidget(self.sound_label)
         self.sound_state("starting")
         self.style_transport()
         self.show_where(None)
@@ -4417,6 +4728,10 @@ class Main(QMainWindow):
         v.addWidget(self.audio_box)
         self.strip = Strip(strip)
         v.addWidget(self.strip)
+        self.finder = Finder(self)
+        self.find_strip = Strip(self.finder)
+        self.find_strip.hide()
+        v.addWidget(self.find_strip)
         v.addWidget(self.code_split, 1)
         v.addWidget(self.status)
 
@@ -4532,6 +4847,10 @@ class Main(QMainWindow):
         m = self.menus["Edit"] = mb.addMenu("Edit")
         act(m, "Undo", self.undo, "Ctrl+Z")
         act(m, "Redo", self.redo, "Ctrl+Shift+Z")
+        m.addSeparator()
+        act(m, "Find and Replace…", self.finder.open_bar, "Ctrl+F")
+        more = [act(m, "Find Next", lambda: self.finder.go(1), "F3"), act(m, "Find Previous", lambda: self.finder.go(-1), "Shift+F3")]
+        live(m, [(a, lambda: self.finder.text.text()) for a in more])
         m.addSeparator()
         act(m, "Line Up Columns", self.tidy, "Ctrl+Shift+L")
 
@@ -4736,7 +5055,8 @@ class Main(QMainWindow):
             f"QCheckBox::indicator {{ width:{side}px; height:{side}px; border:{max(1, round(1.5 * Z))}px solid {DIM}; "
             f"border-radius:3px; background:{BASE} }} "
             f"QCheckBox::indicator:checked {{ background:{ACCENT}; border-color:{TEXT}; image:url({path}) }} "
-            f"QCheckBox::indicator:disabled {{ border-color:{FAINT} }}")
+            f"QCheckBox::indicator:disabled {{ border-color:{FAINT} }} "
+            + scroll_bars() + " " + boxes())
         for w in self.findChildren(QWidget):
             if not isinstance(w, (Grid, Ribbon, CellGrid, Entry, Numbers, CodeEdit)) and not self.editor.isAncestorOf(w):
                 w.setFont(font)
@@ -4749,13 +5069,20 @@ class Main(QMainWindow):
         self.style_transport()
         for label in self.dim_labels:
             label.setStyleSheet(f"color:{DIM}")
-        for widget, width in ((self.track_name, 110), (self.section_name, 100), (self.gain, 110), (self.bus_gain, 110)):
+        for widget, width in ((self.track_name, 110), (self.section_name, 100), (self.gain, 110), (self.bus_gain, 110),
+                              (self.bars, 62), (self.metre, 82), (self.bpb, 56), (self.seed, 80)):
             widget.setFixedWidth(int(width * Z))
         self.inst_button.setMinimumWidth(int(110 * Z))
+        self.inst_button.setStyleSheet(            # of a height with the boxes beside it
+            f"QPushButton {{ background:{RAISED}; color:{TEXT}; border:1px solid {LINE}; border-radius:{int(5 * Z)}px; "
+            f"padding:{max(1, int(2 * Z))}px {int(10 * Z)}px; min-height:{int(18 * Z)}px }} "
+            f"QPushButton:hover {{ border-color:{DIM} }} QPushButton:pressed {{ background:{LINE} }}")
         self.export_bar.setFixedSize(int(130 * Z), int(8 * Z))
         self.export_bar.setStyleSheet(f"QProgressBar {{ background:{LINE}; border:none; border-radius:{int(4 * Z)}px }} "
                                       f"QProgressBar::chunk {{ background:{ACCENT}; border-radius:{int(4 * Z)}px }}")
         self.strip.fit()
+        self.finder.rescale()
+        self.find_strip.fit()
         self.show_where(None if not (self.player and self.player.playing) else self.player.position)
         self.grid.resize_to_project()
         self.load_editor()
@@ -5301,6 +5628,8 @@ class Main(QMainWindow):
             elif was[1] and not wrong:
                 self.announce("Fixed. " + text)
         self.ribbon.arrange()
+        if self.find_strip.isVisibleTo(self):
+            self.finder.recount()
         self.sync_access()
         name = Path(self.path).stem if self.path else "Untitled"
         self.setWindowTitle(f"{name}{' •' if self.project.to_json() != self.saved else ''} — tesserae")
@@ -5446,7 +5775,12 @@ class Main(QMainWindow):
             sel.cursor.setPosition(a)
             sel.cursor.setPosition(b, QTextCursor.KeepAnchor)
             found.append(sel)
-        self.editor.setExtraSelections(found)
+        self.playing_marks = found
+        self.mark_code()
+
+    def mark_code(self):
+        """Light the code: what the find bar has found, and over it the instructions that are sounding."""
+        self.editor.setExtraSelections(self.found_marks + self.playing_marks)
 
     # -- edits -----------------------------------------------------------------
     def fill_instrument_menu(self, menu, chosen):
@@ -6885,7 +7219,8 @@ class Main(QMainWindow):
             if self.server:
                 self.server.close()
             try:                           # the tick-box image made for this run
-                os.remove(os.path.join(tempfile.gettempdir(), f"tesserae-tick-{os.getpid()}.png"))
+                for name in ("", "-up", "-down"):
+                    os.remove(os.path.join(tempfile.gettempdir(), f"tesserae-tick-{os.getpid()}{name}.png"))
             except OSError:
                 pass
             e.accept()
@@ -7003,8 +7338,9 @@ class Main(QMainWindow):
             f"QPushButton:hover {{ color:{TEXT}; border-color:{DIM} }} "
             f"QPushButton:checked {{ color:#15161a; background:{ACCENT}; border-color:{ACCENT}; font-weight:600 }}")
         self.tempo_label.setStyleSheet(f"color:{DIM}")
-        room = QFontMetricsF(mono(11)).horizontalAdvance("limiting 88.8 dB")       # the most it says
-        self.output.setFixedSize(int((Output.BAR + 28 + room) * Z), tall)
+        room = QFontMetricsF(mono(11)).horizontalAdvance("−88.8 dB")        # the most it says on a line
+        self.output.setFixedSize(int((Output.LEFT + Output.BAR + 10 + room + Output.PAD) * Z), tall)
+        self.sound_aside.place()
         self.tempo.setFixedHeight(tall)
         self.tempo.setMinimumWidth(int(112 * Z))
 
@@ -7021,6 +7357,8 @@ class Main(QMainWindow):
         dot = {"ready": "#7bd66f", "starting": ACCENT}.get(state, BAD)
         words = {"ready": "Sound ready", "starting": "Sound starting…"}.get(state, state)
         self.sound_label.setText(f"<span style='color:{dot}'>●</span>&nbsp; <span style='color:{DIM}'>{words}</span>")
+        self.sound_said = state
+        self.sound_aside.place()
 
     def toggle_play(self):
         if self.player and self.player.playing:
@@ -7097,8 +7435,10 @@ def dark(app):
 
 
 def launch(path=None):
+    mac.take_name()                     # before there is an application to have one
     app = QApplication(sys.argv[:1])
     app.setApplicationName("tesserae")
+    mac.take_icon(app)
     dark(app)
     window = Main(path)
     window.open_to_fit()

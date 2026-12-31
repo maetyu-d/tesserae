@@ -45,6 +45,8 @@ def main():
             print(f"replay(\\{name}) came before any recording of it was complete, so it was silent there", file=sys.stderr)
         print(f"wrote {seconds:.1f} s to {a.render}")
         sys.exit(1 if failed else 0)
+    from . import mac
+    mac.start_as_itself(sys.argv[1:])
     from .ui import launch
     launch(a.project)
 

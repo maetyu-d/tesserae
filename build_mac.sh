@@ -24,8 +24,17 @@ rm -rf "$work" "$app" "$zip"
 mkdir -p "$work"
 printf 'from tesserae.__main__ import main\nmain()\n' > "$work/launch.py"
 
+# The icon, in each size a Mac asks for.
+icons="$work/tesserae.iconset"
+mkdir -p "$icons"
+for size in 16 32 128 256 512; do
+    sips -z $size $size "$root/tesserae/icon.png" --out "$icons/icon_${size}x${size}.png" > /dev/null
+    sips -z $((size * 2)) $((size * 2)) "$root/tesserae/icon.png" --out "$icons/icon_${size}x${size}@2x.png" > /dev/null
+done
+iconutil -c icns "$icons" -o "$work/tesserae.icns"
+
 # The code finds instruments/ and examples/ beside the tesserae package, and defs/ inside it.
-python3 -m PyInstaller --noconfirm --windowed --name tesserae \
+python3 -m PyInstaller --noconfirm --windowed --name tesserae --icon "$work/tesserae.icns" \
     --paths "$root" --workpath "$work" --specpath "$work" --distpath "$out" \
     --add-data "$root/instruments:instruments" \
     --add-data "$root/effects:effects" \
