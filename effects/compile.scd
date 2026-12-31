@@ -118,6 +118,14 @@ make.(\carve, 1, { |sig, open, depth=12, thresh=0.02, release=0.15|
         sig = BPeakEQ.ar(sig, freq, rq, down * level / (level + thresh.max(0.0001)));
     };
     sig });
+// The whole sound dips while another track sounds, by `depth` decibels however loud the other is, once it is over `thresh`.
+// It goes down over `attack` and comes back over `release` seconds, in a straight line of decibels, so it is all the way back
+// just then. While the other is silent the sound passes through untouched.
+make.(\duck, 1, { |sig, open, depth=12, thresh=0.05, attack=0.005, release=0.2|
+    var key = In.ar(\by.kr(0), 2).abs.reduce(\max);
+    var under = A2K.kr(Amplitude.ar(key, 0.001, 0.03)) > thresh.max(0.0001);
+    var way = Slew.kr(under, attack.clip(0.001, 4).reciprocal, release.clip(0.005, 10).reciprocal);
+    sig * (way * depth.clip(0, 60).neg).dbamp });
 // Part of the way from this sound to the other. In each band the level lies between the two, on a scale of decibels,
 // and both are brought to it before they are mixed, so what is heard is one sound and not two.
 make.(\morph, 1, { |sig, open, amount=0.5|

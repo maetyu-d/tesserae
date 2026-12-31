@@ -35,7 +35,7 @@ LANE_H, BUS_H = 20, 44  # one effect's bar; the least height of a bus's row, or 
 FX_FAMILY = {"reverb": "space", "hall": "space", "width": "space", "delay": "time", "ping": "time",
              "lowpass": "filter", "highpass": "filter", "bandpass": "filter", "eq": "filter", "drive": "dirt", "crush": "dirt", "ring": "dirt",
              "chorus": "movement", "phaser": "movement", "tremolo": "movement", "pan": "movement",
-             "vocode": "filter", "transfer": "filter", "morph": "filter", "carve": "level", "smear": "space", "freeze": "time", "imprint": "space",
+             "vocode": "filter", "transfer": "filter", "morph": "filter", "carve": "level", "duck": "level", "smear": "space", "freeze": "time", "imprint": "space",
               "compress": "level", "shift": "pitch"}
 FX_COLOURS = {"space": "#5aa9ff", "time": "#b98cff", "filter": "#3fd0b0", "dirt": "#ff7a59", "movement": "#f2c94c",
               "level": "#aab3c2", "pitch": "#ff7fc0", "": "#8a909c"}
@@ -203,6 +203,7 @@ your own sound files play in the same way: drop them on the window, or File &gt;
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
 <code>fx(\\vocode, by: \\talk)</code> shapes this track's sound by the track called talk; <code>\\transfer</code> does it more smoothly.
 Mute talk to hear only the result. <code>\\morph</code> goes part of the way to talk, by <code>amount:</code>, and <code>\\carve</code> makes room for it.
+<code>fx(\\duck, by: \\kick)</code> dips the whole sound each time the kick plays, by <code>depth:</code> decibels.
 <code>fx(\\eq, low: -6, mid: 3, midfreq: 900)</code> turns parts of the sound up or down, in decibels: <code>low</code>, <code>mid</code>,
 <code>upper</code> and <code>high</code>, each with its <code>freq</code> ·
 <code>fx(\\smear, time: 2)</code> blurs a sound into a cloud · <code>fx(\\freeze)</code> holds the instant it is asked for ·

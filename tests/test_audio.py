@@ -465,6 +465,29 @@ class Effects(unittest.TestCase):
         self.assertLess(heard(", breath: 1", "boustroTone"), heard("", "boustroTone") * 1.1 + 1)            # a tone has none
         self.assertLess(heard(", breath: 1", "hihatElectro", "rest(8)"), 1)                                 # nor does a silent track
 
+    def test_duck_dips_by_what_it_is_asked_and_comes_back(self):
+        plain = self.samples(("", ""))
+
+        def dip(code, change=None, **kw):
+            """How many decibels down it is at some times after the hit at one second, which lasts an eighth of one."""
+            got = self.samples((code, ""), change=change, **kw)
+            return [20 * math.log10(self.level(got, 1 + t - 0.005, 1 + t + 0.005) / self.level(plain, 1 + t - 0.005, 1 + t + 0.005))
+                    for t in (0.05, 0.12, 0.6, 0.9)], got
+        soft = lambda p, s: p.set_cell(p.tracks[1], p.sections[0], self.HITS.replace("0.4", "0.08"))
+        for change in (None, soft):                     # as far for a soft one as for a loud one
+            for got, want in zip(dip("fx(\\duck, by: \\two)", change)[0], (-12, -12, 0, 0)):
+                self.assertAlmostEqual(got, want, delta=0.1)
+        slow, _ = dip("fx(\\duck, by: \\two, depth: 24, release: 0.7)")
+        self.assertAlmostEqual(slow[0], -24, delta=0.1)
+        self.assertTrue(-24 < slow[2] < -4 and slow[2] + 5 < slow[3] < 0.1, slow)          # on its way back
+        self.assertAlmostEqual(slow[3] - slow[2], 24 * 0.3 / 0.7, delta=2.5)                # and steadily
+        self.assertEqual(dip("fx(\\duck, by: \\two, thresh: 0.9)")[1], plain)
+        silent = lambda p, s: p.set_cell(p.tracks[1], p.sections[0], "rest(8)")
+        self.assertEqual(dip("fx(\\duck, by: \\two)", silent)[1], plain)                  # untouched, to the sample
+        bus = dip("bus(\\pads)\nfx(\\duck, by: \\two, to: \\pads)")[0]
+        for got, want in zip(bus, (-12, -12, 0, 0)):
+            self.assertAlmostEqual(got, want, delta=0.1)
+
     def test_carve_makes_room_and_no_more(self):
         plain, carved = self.samples(("", "")), self.samples(("fx(\\carve, by: \\two, depth: 30)", ""), change=lambda p, s: p.set_cell(
             p.tracks[1], p.sections[0], "scale(\\midi) | set(amp: 0.4) | rest(2) | note(57, step: 6, hold: 1)"))

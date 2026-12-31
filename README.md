@@ -685,6 +685,14 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 
 **One track making room for another.** `fx(\carve, by: \kick)` in the bass's code turns the bass down only where the kick is sounding, in pitch as well as in time, so both can be heard and the bass is not made quieter as a whole. While the kick is silent the bass is untouched, and it is never late. `depth:` is the most it can be turned down, in decibels; `thresh:` is how loud the other has to be to count, lower for a quiet one; `release:` is the seconds it takes to come back.
 
+**One track dipping under another.** `fx(\duck, by: \kick)` in the pad's code turns the whole pad down each time the kick plays, and lets it back up after: the pumping of dance music, or just a way to keep a busy mix clear.
+- **`depth:`** is how far it dips, in decibels. It is the same however hard the kick is hit, so the pumping is even.
+- **`release:`** is the seconds it takes to come all the way back once the kick has died away, and **`attack:`** the seconds it takes to go down. About a beat's worth of `release` pumps; 0.1 only makes room.
+- **`thresh:`** is how loud the other has to be to count. Raise it if the tail of a long kick holds the sound down; lower it if a quiet track does not set it off.
+- **Several tracks at once:** send them to a bus, and write `fx(\duck, by: \kick, to: \pads)`.
+- **A pulse that is not heard:** mute the track named by `by:` and it still ducks, so a silent track of short notes can pump the rest in any rhythm.
+- **`\duck` or `\carve`:** `\duck` moves the whole sound, so you hear it dip. `\carve` takes out only the pitches where the two meet, and is meant not to be noticed.
+
 **Turning one track into another.** `fx(\morph, by: \voice, amount: over([0, 1]))` goes from this track at 0 to the other at 1. On the way each part of the sound is at a level between the two, so it is heard as one sound changing and not as two crossing over. Mute the other track, or it is heard as well. Where one of them is silent the middle of a morph is nearly silent too, so it works best between two sounds that are both held.
 
 `examples/24-speaking-chords.tesserae` has the same chords shaped by a drum, by a voice both ways, by each in turn, and by a voice that is moved and then held.
@@ -710,6 +718,7 @@ Effects on one thing run in the order they were first asked for, and each thing 
 | `\crush` | fewer bits and a lower sample rate | `mix` 1, `bits` 8, `rate` 8000 |
 | `\delay` | echoes | `mix` 0.4, `time` 0.375, `feedback` 0.45, `tone` 4000 |
 | `\drive` | distortion | `mix` 1, `gain` 4, `tone` 6000 |
+| `\duck` | dips under another track | `by` a track, `mix` 1, `depth` 12, `thresh` 0.05, `attack` 0.005, `release` 0.2 |
 | `\eq` | parts of the sound up or down | `mix` 1, `low` 0, `lowfreq` 120, `mid` 0, `midfreq` 500, `midwidth` 1, `upper` 0, `upperfreq` 3000, `upperwidth` 1, `high` 0, `highfreq` 8000 |
 | `\freeze` | holds one instant | `mix` 1, `hold` 1 |
 | `\hall` | a large, long space | `mix` 0.3, `time` 4, `damp` 0.5, `size` 1 |
