@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -846,6 +847,20 @@ class Menus(unittest.TestCase):
                      "Remove Section", "Split Section in Half", "Copy Cell", "Paste Cell", "Clear Cell", "Roll Again",
                      "Bake the Cell", "Next Lesson", "Language Reference", "Zoom In", "Describe the Selection"):
             self.assertIn(text, texts)
+
+    def test_about(self):
+        from PySide6.QtGui import QAction
+        from tesserae import ui
+        last = self.menus()["Help"].actions()[-1]
+        self.assertEqual((last.text(), last.menuRole()), ("About tesserae", QAction.AboutRole))
+        with unittest.mock.patch.object(ui.About, "exec") as shown:
+            last.trigger()
+        shown.assert_called_once()
+        said = " ".join(x.text() for x in ui.About(self.w).words)
+        for words in ("For Matt, Aglaia, and Richard", "Part music programming, part DAW"):
+            self.assertIn(words, said)
+        with unittest.mock.patch.object(ui.mac, "version", lambda: "1.2.3"):
+            self.assertIn("Version 1.2.3", ui.About(self.w).words[0].text())
 
     def test_what_has_nothing_to_act_on_is_greyed_while_open(self):
         w, menus = self.w, self.menus()

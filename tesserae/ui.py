@@ -4356,6 +4356,52 @@ def megabytes(size):
     return f"{size / 1e9:.1f} GB" if size >= 9.5e8 else f"{size / 1e6:.0f} MB" if size >= 9.5e6 else f"{size / 1e6:.1f} MB" if size >= 1e5 else f"{max(1, round(size / 1e3))} kB"
 
 
+class About(QDialog):
+    """What tesserae is, and who it is for."""
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.setWindowTitle("About tesserae")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(*[int(28 * Z)] * 4)
+        column.setSpacing(int(12 * Z))
+        picture = QPixmap(str(mac.ICON))
+        if not picture.isNull():
+            side, fine = int(112 * Z), self.devicePixelRatioF()
+            picture = picture.scaled(round(side * fine), round(side * fine), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            picture.setDevicePixelRatio(fine)
+            icon = QLabel()
+            icon.setPixmap(picture)
+            icon.setAlignment(Qt.AlignCenter)
+            column.addWidget(icon)
+        number = mac.version()
+
+        def link(where, text):
+            return f"<a style='color:{ACCENT}' href='{where}'>{text}</a>"
+        self.words = []
+        for text in (f"<span style='font-size:{round(22 * Z)}px; font-weight:600'>tesserae</span><br>"
+                     f"<span style='color:{DIM}'>Part music programming, part DAW"
+                     f"{'<br>Version ' + number if number else ''}</span>",
+                     "A grid of code cells that plays through SuperCollider.",
+                     "<i>For Matt, Aglaia, and Richard</i>",
+                     link("https://github.com/maetyu-d/tesserae", "tesserae on GitHub")):
+            label = QLabel(text)
+            label.setTextFormat(Qt.RichText)
+            label.setAlignment(Qt.AlignCenter)
+            label.setWordWrap(True)
+            label.setFixedWidth(int(320 * Z))
+            label.setTextInteractionFlags(Qt.TextBrowserInteraction)      # to be copied, and its links reached by the keyboard
+            label.setOpenExternalLinks(True)
+            column.addWidget(label)
+            self.words.append(label)
+        shut = QPushButton("Close")
+        shut.setDefault(True)
+        shut.clicked.connect(self.accept)
+        column.addWidget(shut, 0, Qt.AlignCenter)
+        shut.setFocus()
+        column.setSizeConstraint(QVBoxLayout.SetFixedSize)
+
+
 class Access(QDialog):
     """The accessibility choices. Each takes effect as it is changed, and is remembered."""
 
@@ -5008,6 +5054,8 @@ class Main(QMainWindow):
             ex.addSeparator()
         for p in others:
             act(ex, p.stem.replace("-", " ").title(), lambda p=p: self.open(p, example=True))
+        m.addSeparator()
+        act(m, "About tesserae", lambda: About(self).exec()).setMenuRole(QAction.AboutRole)    # a Mac has it in the app's own menu
         self.reference_toggled()
         self.flow_toggled(say=False)
 

@@ -89,6 +89,16 @@ def start_as_itself(words):
         pass
 
 
+def version():
+    """The built app's version, as build_mac.sh wrote it, or None when run from the source, which has none of its own."""
+    if not getattr(sys, "frozen", False):
+        return None
+    try:
+        return plistlib.loads((Path(sys.executable).parents[1] / "Info.plist").read_bytes()).get("CFBundleShortVersionString")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def take_name(name="tesserae"):
     """Go by this name in the menu bar, whatever it was started from. It has to be done before the QApplication is made. Returns whether it could be."""
     if sys.platform != "darwin" or getattr(sys, "frozen", False):

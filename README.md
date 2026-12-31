@@ -239,7 +239,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 | **Section** | Add, duplicate, split, rename, remove; bake the form; render it all to audio, or go back to code |
 | **Cell** | Copy, paste, clear; roll its chance again or back; bake it; render it to audio, with or without its track's effects, or go back to its code; name its audio; render everything out of date |
 | **Play** | Play and stop, loop the section; a new performance on every play, or keep this one |
-| **Help** | The language reference; the next lesson and the whole course |
+| **Help** | The language reference; the next lesson and the whole course; **About tesserae**, which a Mac has in the tesserae menu |
 
 In the arrangement, the usual copy and paste keys copy and paste the selected cell; **Cell > Copy Cell** (Ctrl+Shift+C) and **Paste Cell** (Ctrl+Shift+V) do the same from anywhere, including while typing in the code.
 
@@ -1111,3 +1111,9 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 ## Building the Mac app
 
 `./build_mac.sh 0.1.0` makes `dist/tesserae.app` and a zip of it for a release, for the processor of the Mac it runs on. It needs PyInstaller (`python3 -m pip install pyinstaller`). The app holds Python, Qt, the instruments and the examples; it does not hold SuperCollider, which is still needed for sound. It is signed ad hoc and not notarised, so on another Mac its first launch needs right-click → Open.
+
+## Credits
+
+The lines visualisation is loosely based on Evan Raskob's [TronCyclesPainting](https://pixelist.info/).
+
+For Matt, Aglaia, and Richard.

@@ -40,6 +40,7 @@ python3 -m PyInstaller --noconfirm --windowed --name tesserae --icon "$work/tess
     --add-data "$root/effects:effects" \
     --add-data "$root/examples:examples" \
     --add-data "$root/tesserae/defs:tesserae/defs" \
+    --add-data "$root/tesserae/icon.png:tesserae" \
     --osx-bundle-identifier io.github.maetyu-d.tesserae \
     --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets \
     --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.Qt3DCore \
