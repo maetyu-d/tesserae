@@ -14,19 +14,20 @@ import re
 import sys
 import threading
 import time
+from fractions import Fraction
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QSize, QPointF, QRegularExpression, QSettings, QSizeF, Signal
 from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion,
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QHBoxLayout, QInputDialog, QListWidget, QListWidgetItem, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, exporting, film, frozen, importing, instruments, lang, recovery, soundfiles, stage
+from . import audio, bake, exporting, film, frozen, importing, instruments, lang, midi, recovery, soundfiles, stage
 from .model import Project, Track
-from .score import FORM_BARS, Score
+from .score import FORM_BARS, Score, TempoMap
 
 HEADER_W, HEADER_H, ROW_H = 184, 62, 106
 METER_X = 74            # where the faders and meters start in the headers: one column, so levels can be compared down it
@@ -197,7 +198,8 @@ after another · <code>a.morph(b, 1/2)</code> half way between them · <code>tun
 <code>speed: 2</code> an octave up, <code>-1</code> backwards, <code>\\fit</code> to fill its step ·
 <code>pitch: 7</code> semitones up · <code>slice: 3, slices: 16</code> or
 <code>start: 1/4, end: 1/2</code> a part of it · <code>replay(\\loop, slices: 8, order: [0, 1, 2, 2, 5, 4, 7, 6], step: 1/2)</code> its slices in another order ·
-your own sound files play in the same way: drop them on the window, or File &gt; Import Audio.</p>
+your own sound files play in the same way: drop them on the window, or File &gt; Import Audio ·
+a MIDI file’s notes come in as code: File &gt; Import MIDI.</p>
 <p><code>fx(\\reverb, mix: 0.3)</code> an effect on this track: for the song in a track's code, for a section in its code, for a cell in the cell ·
 <code>bus(\\drums)</code> in a track's code plays it into a bus · <code>fx(\\compress, to: \\drums)</code> on the bus ·
 <code>to: \\all</code> on the whole song · <code>cutoff: over([200, 4000])</code> sweeps · <code>beats: 3/4</code> for a time in beats.
@@ -608,6 +610,11 @@ def sound_files(data):
     return [p for p in paths if p.suffix.lower() in soundfiles.KINDS and not p.is_dir()]
 
 
+def midi_files(data):
+    paths = [Path(u.toLocalFile()) for u in data.urls() if u.isLocalFile()] if data.hasUrls() else []
+    return [p for p in paths if p.suffix.lower() in midi.KINDS and not p.is_dir()]
+
+
 class CodeEdit(QPlainTextEdit):
     def __init__(self):
         super().__init__()
@@ -621,7 +628,7 @@ class CodeEdit(QPlainTextEdit):
         self.rescale()
 
     def canInsertFromMimeData(self, data):
-        return not synthdef_files(data) and not sound_files(data) and super().canInsertFromMimeData(data)      # files go to the window, not into the code
+        return not synthdef_files(data) and not sound_files(data) and not midi_files(data) and super().canInsertFromMimeData(data)      # files go to the window, not into the code
 
     def rescale(self, wide_cursor=False):
         """Follow the interface's size and theme."""
@@ -3656,7 +3663,7 @@ class Exporting(QDialog):
 
     WHAT = (("song", "The whole song"), ("section", "One section"), ("bars", "A range of bars"), ("sections", "Each section, as a file of its own"))
     PARTS = (("mix", "One mix"), ("tracks", "A file for each track"), ("buses", "A file for each bus"))
-    FORM = (("wav", "WAV"), ("aiff", "AIFF"), ("mp4", "Video of the stage (MP4)"))
+    FORM = (("wav", "WAV"), ("aiff", "AIFF"), ("mp4", "Video of the stage (MP4)"), ("mid", "MIDI, the notes alone"))
     SIZE = (("1080", "1920 \u00d7 1080"), ("4k", "3840 \u00d7 2160"), ("square", "1080 \u00d7 1080, square"), ("tall", "1080 \u00d7 1920, upright"))
     FPS = ((30, "30 a second"), (60, "60 a second"))
     DEPTH = (("16", "16-bit"), ("24", "24-bit"), ("float", "32-bit float"))
@@ -3749,10 +3756,12 @@ class Exporting(QDialog):
         self.seen.addWidget(self.fps)
         form.addRow("Picture", self.seen)
         self.level = box("Level", self.LEVEL)
+        self.level_row = form.rowCount() - 1
         self.tail = number("Seconds after the last bar", 0, 60, 4, QDoubleSpinBox)
         self.tail.setDecimals(1)
         self.tail.setSuffix(" s")
         self.ending = box("Ending", self.ENDING, (self.tail,))
+        self.ending_row = form.rowCount() - 1
         self.takes = number("Performances", 1, 16, 1)
         self.takes.setToolTip("More than one, and each is a file in which chance falls another way.")
         form.addRow("Performances", self.takes)
@@ -3837,18 +3846,20 @@ class Exporting(QDialog):
         if self.filling:
             return
         self.filling = True
-        video = self.form.currentData() == "mp4"
-        self.fill_levels("mix" if video else self.parts.currentData())
+        video, notes = (self.form.currentData() == form for form in ("mp4", "mid"))
+        self.fill_levels("mix" if video or notes else self.parts.currentData())
         self.filling = False
         self.rows.setRowVisible(self.seen, video)
-        self.rows.setRowVisible(self.parts_row, not video)      # its sound is the one mix, and in the one form
+        self.rows.setRowVisible(self.parts_row, not video and not notes)        # its sound is the one mix, and in the one form
+        for row in (self.level_row, self.ending_row):           # and MIDI has no sound at all
+            self.rows.setRowVisible(row, not notes)
         for made in (self.depth, self.rate):
-            made.setVisible(not video)
+            made.setVisible(not video and not notes)
         o = self.options()
         self.section.setVisible(o.what == "section")
         for part in (self.first, self.to, self.last):
             part.setVisible(o.what == "bars")
-        self.tail.setVisible(o.ending == "tail")
+        self.tail.setVisible(o.ending == "tail" and not notes)
         names = list(self.presets())
         fits = [n for n in names if self.same(self.presets()[n], o)]
         now = self.preset.currentText() if self.preset.currentText() in fits else fits[0] if fits else self.CUSTOM
@@ -3872,6 +3883,11 @@ class Exporting(QDialog):
         self.able = True
         each = len(names) // max(1, len(seconds))
         after = {"rung": 2.0, "tail": o.tail, "cut": 0.0, "loop": 0.0}[o.ending]
+        if o.form == "mid":
+            said = (f"{len(names)} MIDI file" + ("s: " if len(names) != 1 else ": ") + lasting(max(seconds)) +
+                    ("" if len(names) == 1 else " each" if len(seconds) == 1 else " the longest") +
+                    ". It has the notes, tempo, metres and section names, with a track for each of the song’s. Sounds, effects and recordings are not in it.")
+            return said + self.lacking(left)
         rate = (film.bits(o.size, o.fps) + film.SOUND_BITS) / 8 if o.form == "mp4" else o.rate * 2 * {"16": 2, "24": 3, "float": 4}[o.depth]
         size = sum(t + after for t in seconds) * rate * each
         kind = f"video, {dict(self.SIZE)[o.size].split(',')[0]} at {o.fps} pictures a second" if o.form == "mp4" else f"{dict(self.DEPTH)[o.depth]} {dict(self.FORM)[o.form]} at {dict(self.RATE)[o.rate]}"
@@ -3880,15 +3896,17 @@ class Exporting(QDialog):
                 (" each" if len(seconds) == 1 else " the longest")) + f", about {megabytes(size)}" + (" in all." if len(names) > 1 else ".")
         if o.ending == "rung":
             said += " Longer if it rings on."
-        if left:
-            said += " Left out: " + ", ".join(f"{name} ({why})" for name, why in left[:3]) + (f" and {len(left) - 3} more" if len(left) > 3 else "") + "."
+        said += self.lacking(left)
         room, free = self.work.room(o), shutil.disk_usage(tempfile.gettempdir()).free
         if room > free:
             said += f" It needs about {megabytes(room)} of disk while it works, and only {megabytes(free)} is free."
-        wrong = self.work.mistakes()
-        if wrong:
-            said += f" {len(wrong)} cell{'s have' if len(wrong) != 1 else ' has'} a mistake in the code and will be silent."
         return said
+
+    def lacking(self, left):
+        """What will not be in an export: the tracks that are left out, and the cells with mistakes."""
+        said = " Left out: " + ", ".join(f"{name} ({why})" for name, why in left[:3]) + (f" and {len(left) - 3} more" if len(left) > 3 else "") + "." if left else ""
+        wrong = self.work.mistakes()
+        return said + (f" {len(wrong)} cell{'s have' if len(wrong) != 1 else ' has'} a mistake in the code and will be silent." if wrong else "")
 
     def choose_preset(self, *_):
         name = self.preset.currentText()
@@ -3916,6 +3934,110 @@ class Exporting(QDialog):
     def remove(self, name):
         if self.kept.pop(name, None) is not None:
             self.changed()
+
+
+class ImportingMidi(QDialog):
+    """Asked when a MIDI file is brought in: which of its tracks, where they go, and whether its timing is tidied."""
+
+    GRIDS = (("", "As it is in the file"), ("1/4", "To the nearest sixteenth note"), ("1/4 1/3", "To sixteenths and eighth-note triplets"),
+             ("1/2", "To the nearest eighth note"), ("1/8", "To the nearest thirty-second note"))
+
+    def __init__(self, main, name, found, parts, where, section=None, cell=None):
+        """where: "new", "song" or "cell", for the choice to begin at. section: the one it would start from. cell: the
+        (track, section) that is selected, if one is."""
+        super().__init__(main)
+        self.setWindowTitle("Import MIDI")
+        self.setAccessibleName("Import MIDI")
+        self.setWindowModality(Qt.WindowModal)
+        if sys.platform == "darwin":
+            self.setWindowFlags(Qt.Sheet)
+        self.main, self.found, self.parts, self.cell = main, found, parts, cell
+        column, form = QVBoxLayout(self), QFormLayout()
+        column.setContentsMargins(*[round(18 * Z)] * 4)
+        column.setSpacing(round(10 * Z))
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        many = sum(len(q.notes) for q in parts)
+        head = QLabel(f"{name}: {many} note{'s' if many != 1 else ''}, {lasting(TempoMap(120, [(b, bpm, 0) for b, bpm in found.tempos]).seconds(found.length))}, "
+                      f"{found.tempos[0][1]:.4g} BPM")
+        head.setTextFormat(Qt.PlainText)
+        head.setWordWrap(True)
+        column.addWidget(head)
+        self.tracks = QListWidget()
+        self.tracks.setAccessibleName("Tracks to bring in")
+        for q in parts:
+            item = QListWidgetItem(f"{q.name}: {len(q.notes)} note{'s' if len(q.notes) != 1 else ''}, on {q.instrument}")
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            self.tracks.addItem(item)
+        self.tracks.setCurrentRow(0)
+        self.tracks.setMinimumHeight(round(min(max(len(parts), 3), 8) * 24 * Z))
+        self.tracks.itemChanged.connect(self.changed)
+        column.addWidget(self.tracks)
+        self.where, self.section, self.grid = QComboBox(), QComboBox(), QComboBox()
+        self.where.setAccessibleName("Where to")
+        self.section.setAccessibleName("From section")
+        self.grid.setAccessibleName("Timing")
+        self.where.addItem("A new song, with its tempo and metres", "new")
+        if main.project.sections:
+            self.where.addItem("New tracks in this song, from section", "song")
+        if cell:
+            self.where.addItem(f"The selected cell: {cell[0].name}, {cell[1].name}", "cell")
+        for x in main.project.sections:
+            self.section.addItem(x.name, x.id)
+        self.section.setCurrentIndex(max(0, self.section.findData(section.id) if section else 0))
+        for value, words in self.GRIDS:
+            self.grid.addItem(words, value)
+        row = QHBoxLayout()
+        row.addWidget(self.where, 1)
+        row.addWidget(self.section)
+        form.addRow("Into", row)
+        form.addRow("Timing", self.grid)
+        column.addLayout(form)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+        self.summary.setStyleSheet(f"color:{DIM}")
+        self.summary.setMinimumHeight(round(54 * Z))
+        self.summary.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        column.addWidget(self.summary)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.go = self.buttons.addButton("Import", QDialogButtonBox.AcceptRole)
+        self.buttons.button(QDialogButtonBox.Cancel).setAutoDefault(False)
+        self.go.setDefault(True)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        column.addWidget(self.buttons)
+        self.setMinimumWidth(round(520 * Z))
+        self.where.setCurrentIndex(max(0, self.where.findData(where)))
+        self.where.currentIndexChanged.connect(self.changed)
+        self.section.currentIndexChanged.connect(self.changed)
+        self.changed()
+        self.where.setFocus()
+
+    def chosen(self):
+        """Which of the file's tracks are ticked."""
+        return [i for i in range(self.tracks.count()) if self.tracks.item(i).checkState() == Qt.Checked]
+
+    def steps(self):
+        return [Fraction(g) for g in self.grid.currentData().split()] or None
+
+    def changed(self, *_):
+        where, some = self.where.currentData(), self.chosen()
+        self.section.setVisible(where == "song")
+        able, said = bool(some), "Tick a track to bring in."
+        if some and where == "new":
+            said = "It opens as a song of its own. Bars that come again are written once, as one section."
+        elif some and where == "song":
+            said = f"{len(some)} new track{'s' if len(some) != 1 else ''}, with sections added at the end if there are too few."
+            if abs(self.found.tempos[0][1] - self.main.project.tempo) > 0.01 or len(self.found.tempos) > 1:
+                said += f" They follow this song’s tempo of {self.main.project.tempo:.4g} BPM, and not the file’s."
+        elif some:
+            able = len(some) == 1
+            track, section = self.cell
+            said = ("Its notes are written in the cell" + (", in place of what is there" if self.main.project.cell(track, section).strip() else "") +
+                    f", as far as they fit in {section.name}.") if able else "A cell holds one track: tick only one."
+        self.summary.setText(said)
+        self.go.setEnabled(able)
 
 
 def megabytes(size):
@@ -4399,6 +4521,7 @@ class Main(QMainWindow):
         self.own_menu = m.addMenu("This Project's SynthDefs")
         self.own_menu.aboutToShow.connect(self.fill_own_menu)
         act(m, "Import Audio…", self.import_audio, "Ctrl+Shift+U")
+        act(m, "Import MIDI…", self.import_midi, "Ctrl+Shift+J")
         self.sounds_menu = m.addMenu("This Project's Sounds")
         self.sounds_menu.aboutToShow.connect(self.fill_sounds_menu)
         m.addSeparator()
@@ -5908,6 +6031,78 @@ class Main(QMainWindow):
             QMessageBox.warning(self, "Import Audio", "\n\n".join(lines[:8]) + (f"\n\nand {len(lines) - 8} more" if len(lines) > 8 else ""))
         return came or had
 
+    def import_midi(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import MIDI", self.settings.value("midi", ""),
+                                              "MIDI files (" + " ".join("*" + k for k in midi.KINDS) + ")")
+        if path:
+            self.settings.setValue("midi", str(Path(path).parent))
+            self.bring_midi(path)
+
+    def bring_midi(self, path, cell=None):
+        """Read a MIDI file, ask where its notes are to go, and put them there. cell: the (track, section) it was dropped on."""
+        name = Path(path).name
+        try:
+            found = midi.read(path)
+            parts = midi.parts_of(found, self.library)
+        except midi.MidiError as e:
+            return QMessageBox.warning(self, "Import MIDI", f"{name} could not be read: {e}.")
+        if not cell and self.selection[0] == "cell" and self.sel_track() and self.sel_section():
+            cell = (self.sel_track(), self.sel_section())
+        bare = not any(code.strip() for code in self.project.cells.values()) and not self.project.audio
+        where = "new" if bare or self.source in self.lessons else "song"
+        asking = ImportingMidi(self, name, found, parts, where, cell[1] if cell else self.sel_section(), cell)
+        go = asking.exec() == QDialog.Accepted
+        where, only, grid = asking.where.currentData(), asking.chosen(), asking.steps()
+        section = self.by_id(self.project.sections, asking.section.currentData())
+        asking.deleteLater()
+        if go:
+            self.place_midi(path, found, where, only, grid, section, cell)
+
+    def place_midi(self, path, found, where="new", only=None, grid=None, section=None, cell=None):
+        """Put a MIDI file's notes in a new song, in new tracks of this one, or in a cell of it."""
+        name, said, steps = Path(path).name, "", len(self.undo_stack)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if where == "new":
+                project, lost = midi.song(found, self.shipped, grid, only)
+            else:
+                self.checkpoint()
+                self.typing = False
+                if where == "song":
+                    tracks, new, lost = midi.into(self.project, self.score, found, self.library, section, grid, only)
+                else:
+                    many, over, lost = midi.fill(self.project, self.score, found, self.library, *cell, grid, only)
+        except midi.MidiError as e:
+            del self.undo_stack[steps:]
+            said = str(e)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if said:
+            return QMessageBox.warning(self, "Import MIDI", f"{name} was not imported: {said}.")
+        plural = lambda n, what: f"{n} {what}{'s' if n != 1 else ''}"
+        if where == "new":
+            if not self.confirm_discard("importing a song"):
+                return
+            self.adopt(project, None)
+            self.saved = ""                     # it is in no file yet, so it shows as changed, and is asked about
+            self.refresh()
+            said = f"Imported {name}: {plural(len(project.tracks), 'track')}, {plural(len(project.sections), 'section')}"
+        elif where == "song":
+            self.changed(structure=True)
+            self.select(("cell", tracks[0].id, (section or self.project.sections[0]).id))
+            said = f"Imported {name}: {plural(len(tracks), 'new track')}" + (f" and {plural(len(new), 'new section')}" if new else "")
+            if new and self.project.form.strip():
+                said += ", which the form does not play until you add " + ("it" if len(new) == 1 else "them")
+        else:
+            self.changed(structure=True)
+            self.select(("cell", cell[0].id, cell[1].id))
+            said = f"Imported {plural(many, 'note')} into {cell[0].name}, {cell[1].name}"
+            if over:
+                said += f". {over} more came after its last bar and {'were' if over != 1 else 'was'} left out"
+        said += "".join(". " + x[0].upper() + x[1:] for x in lost) + "."
+        self.announce(said, force=True)
+        self.statusBar().showMessage(said, 20000)
+
     def cell_free(self, track, section):
         return not self.project.cell(track, section).strip() and not self.project.audio.get((track.id, section.id))
 
@@ -6253,7 +6448,7 @@ class Main(QMainWindow):
     def dragEnterEvent(self, e):
         if QApplication.activeModalWidget():
             return                      # a question is waiting to be answered
-        if synthdef_files(e.mimeData()) or sound_files(e.mimeData()):
+        if synthdef_files(e.mimeData()) or sound_files(e.mimeData()) or midi_files(e.mimeData()):
             e.setDropAction(Qt.CopyAction)
             e.accept()
 
@@ -6261,7 +6456,8 @@ class Main(QMainWindow):
 
     def dropEvent(self, e):
         paths, sounds = synthdef_files(e.mimeData()), sound_files(e.mimeData())
-        if QApplication.activeModalWidget() or not paths and not sounds:
+        notes = midi_files(e.mimeData())
+        if QApplication.activeModalWidget() or not paths and not sounds and not notes:
             return
         e.setDropAction(Qt.CopyAction)
         e.accept()
@@ -6279,6 +6475,8 @@ class Main(QMainWindow):
                 self.bring_in(synths, (lambda n: self.set_instrument(track, n)) if track else None)
             if sounds or heard:
                 self.bring_sounds([*sounds, *(p for p in folders if p in heard)], cell)
+            for i, p in enumerate(notes):
+                self.bring_midi(p, None if i else cell)         # a second file is not to go in the same cell
         QTimer.singleShot(0, self, bring)       # once the drag is over, so that the window it came from is not held up
 
     # -- files -----------------------------------------------------------------
@@ -6624,6 +6822,10 @@ class Main(QMainWindow):
         many = lambda names: ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         said = f"Exported {now['label']}" + (f" to {now['folder']}" if now["folder"] else "") + f", {lasting(done.seconds)}" + (
             "" if len(done.files) == 1 else " each" if done.alike else " the longest")
+        if done.notes:
+            said += f", {done.notes} notes" if done.notes != 1 else ", 1 note"
+        if done.told:
+            said += ". " + ". ".join(x[0].upper() + x[1:] for x in done.told)
         told = [r for r in done.report if r["peak"] is not None]
         if len(done.files) == 1 and told:
             said += f", peak {told[0]['peak']:.1f} dB".replace("-", "\u2212") + (

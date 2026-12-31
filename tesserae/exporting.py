@@ -1,4 +1,4 @@
-"""Writing a project out as sound files, away from the window: the whole song, one section of it, or each track by itself.
+"""Writing a project out as sound files, a video or MIDI, away from the window: the whole song, one section of it, or each track by itself.
 
 An export is of the project as it was when it was asked for. It works from a copy, so editing can go on meanwhile."""
 
@@ -15,7 +15,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from . import audio, film
+from . import audio, film, midi
 from .model import Project
 from .score import Score
 
@@ -24,7 +24,7 @@ RING = 20.0             # seconds, at most, that an ending is waited for
 QUIET = 10 ** (-66 / 20)        # under this it has rung out
 CEILING = 10 ** (-1 / 20)       # the peak that a level is brought to: -1 dB
 TARGET = -14.0          # LUFS, which the streaming services play at
-FORMS = {"wav": ("WAV", ".wav"), "aiff": ("AIFF", ".aiff"), "mp4": ("MP4", ".mp4")}
+FORMS = {"wav": ("WAV", ".wav"), "aiff": ("AIFF", ".aiff"), "mp4": ("MP4", ".mp4"), "mid": ("MIDI", ".mid")}
 DEPTHS = {"16": "int16", "24": "int24", "float": "float"}
 RATES = (44100, 48000, 96000)
 
@@ -36,7 +36,7 @@ class Options:
     section: str = ""
     bars: tuple = (1, 1)        # the first and the last, counting from 1
     parts: str = "mix"          # "mix", "tracks" or "buses": one file, or one for each
-    form: str = "wav"           # "wav", "aiff" or "mp4", a video of the stage
+    form: str = "wav"           # "wav", "aiff", "mp4" (a video of the stage) or "mid" (its notes, and no sound)
     depth: str = "24"           # "16", "24" or "float"
     rate: int = 48000
     level: str = "heard"        # "heard" (through the limiter), "open" (before it), "peak" (to -1 dB) or "loud" (to -14 LUFS)
@@ -52,7 +52,11 @@ class Options:
 
     def sound(self):
         """Itself with only what can be: a set of tracks is not limited or made as loud as a song, since they are to add up.
-        A video is of the whole song's sound, and has it in the one form."""
+        A video is of the whole song's sound, and has it in the one form. MIDI has no sound, and holds every track in one file."""
+        if self.form == "mid":
+            usual = Options()
+            return Options(**{**asdict(self), **{k: getattr(usual, k) for k in ("parts", "depth", "rate", "level", "ending", "tail")},
+                              "takes": max(1, min(int(self.takes), 16))})
         if self.form == "mp4" and (self.parts, self.depth, self.rate) != ("mix", "24", 48000):
             return Options(**{**asdict(self), "parts": "mix", "depth": "24", "rate": 48000}).sound()
         level = self.level if self.parts == "mix" or self.level in ("open", "peak") else "open"
@@ -88,6 +92,7 @@ PRESETS = {         # the ones that come with it
     "Loop": Options(what="section", ending="loop"),
     "To share": Options(depth="16", rate=44100, level="loud"),
     "Video": Options(form="mp4"),
+    "MIDI": Options(form="mid"),
 }
 
 
@@ -114,6 +119,8 @@ class Done:
     left_out: list = field(default_factory=list)    # [(a track's name, why it has no file)]
     missed: list = field(default_factory=list)      # recordings replayed before they were complete
     mistakes: list = field(default_factory=list)    # the cells that are silent for having one
+    notes: int = 0              # for MIDI: how many were written,
+    told: list = field(default_factory=list)        # and what it could not hold, a sentence for each
 
 
 def file_name(text):
@@ -312,6 +319,9 @@ class Export:
 
     def groups(self, o):
         """([(a name for it, the tracks in it, or None for all)], [(a track's name, why it is in none)])"""
+        if o.form == "mid":
+            all_left = [dict(midi.gathered(self.project, self.score, *(span or ()))[1]) for _, span in self.spans(o)]
+            return [("", None)], [(name, why) for name, why in all_left[0].items() if all(name in left for left in all_left)]
         if o.parts == "mix":
             return [("", None)], []
         tracks, left = tracks_of(self.project, self.score, self.library, o.takes > 1)
@@ -345,6 +355,8 @@ class Export:
         """About how many bytes of disk an export takes up while it is being made: what is played, as floats, for every file
         that is worked on together, and a copy or two of one of them."""
         o = o.sound()
+        if o.form == "mid":
+            return 1 << 20
         tail = {"rung": RING, "tail": o.tail, "cut": 0.0, "loop": RING}[o.ending]
         one = (max(self.seconds(o)) + tail) * o.rate * 8
         picture = sum(self.seconds(o)) * o.takes * film.bits(o.size, o.fps) / 8 if o.form == "mp4" else 0
@@ -367,6 +379,8 @@ class Export:
         single = len(names) == 1
         folder = where.parent if single else where
         groups, left = self.groups(o)
+        if o.form == "mid":
+            return self.notes(o, names, where, base, left, progress, stop)
         done = Done(left_out=left, mistakes=self.mistakes())
         head, kind = FORMS[o.form][0] if o.form != "mp4" else "WAV", DEPTHS[o.depth]
         sung = 0.12 if o.form == "mp4" else 1.0         # how much of the work is the sound: most of a video's is the picture
@@ -475,6 +489,29 @@ class Export:
             for name, path in zip(names, done.files):
                 (Path(ready) / name).replace(path)
         done.missed, done.seconds, done.alike = sorted(missed), max(lasted) / o.rate, len(lasted) == 1
+        return done
+
+    def notes(self, o, names, where, base, left, progress, stop):
+        """Write MIDI files, which takes a moment and no sound."""
+        folder = where.parent if len(names) == 1 else where
+        done, told = Done(left_out=left, mistakes=self.mistakes(), files=[where] if len(names) == 1 else [folder / name for name in names]), {}
+        jobs = [(project, score, span) for _, project, score, spans in self.performances(o) for _, span in spans]
+        with tempfile.TemporaryDirectory(prefix=".tesserae-", dir=folder) as ready:
+            for i, (project, score, span) in enumerate(jobs):
+                self.check(stop)
+                try:
+                    many, _, lost = midi.write(Path(ready) / names[i], project, score, self.library, done.files[i].stem, span)
+                except midi.MidiError as e:
+                    raise audio.AudioError((f"{Path(names[i]).stem}: " if len(jobs) > 1 else "") + str(e)) from e
+                done.notes += many
+                told.update(dict.fromkeys(lost))
+                if progress:
+                    progress((i + 1) / len(jobs))
+            self.check(stop)
+            for name, path in zip(names, done.files):
+                (Path(ready) / name).replace(path)
+        lengths = self.seconds(o)
+        done.seconds, done.alike, done.told = max(lengths), len({round(t, 3) for t in lengths}) == 1, list(told)
         return done
 
     def film(self, o, project, seed, span, name, body, seconds, sound, traces, path, progress, stop):

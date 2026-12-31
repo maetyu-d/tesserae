@@ -219,7 +219,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 
 | Menu | What is in it |
 | --- | --- |
-| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Export…**, with its choices of what, format, level and ending |
+| **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Import MIDI**; **Export…**, with its choices of what, format, level and ending |
 | **Edit** | Undo and Redo; Line Up Columns |
 | **View** | The cell grid and the signal flow; the **Stage** for an audience, and how it looks; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
@@ -941,7 +941,7 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 |---|---|
 | **What** | The whole song, one section, a range of bars, or each section as a file of its own. |
 | **As** | One mix, a file for each track, or a file for each bus. |
-| **Format** | WAV or AIFF; 16-bit, 24-bit or 32-bit float; 44.1, 48 or 96 kHz. Or a video of the stage, as an MP4. |
+| **Format** | WAV or AIFF; 16-bit, 24-bit or 32-bit float; 44.1, 48 or 96 kHz. Or a video of the stage, as an MP4, or the notes alone, as MIDI. |
 | **Picture** | For a video: what the stage shows, how large it is, and 30 or 60 pictures a second. |
 | **Level** | As heard, through the limiter; before the limiter; the loudest peak at −1 dB; or a loudness of −14 LUFS, which is what streaming services play at. |
 | **Ending** | Until it has rung out; so many seconds after the last bar; cut at the last bar; or made to loop. |
@@ -949,7 +949,7 @@ Generated music is a dead end the moment you want to change one bar by hand. Bak
 
 The window says how many files there will be, how long and about how large, warns if the disk has too little room to work in, and names anything that will be missing: tracks left out, and cells that are silent for a mistake in their code. Afterwards the bottom of the window gives the file's peak and its loudness in LUFS, and says so if anything was cut off for being over full scale.
 
-- **Presets.** **Master** is the song as heard, in 24 bits, until it has rung out. **Stems for a DAW** is a file for each track in 32-bit float. **Loop** is one section made to go round. **To share** is 16-bit at 44.1 kHz and −14 LUFS. **Video** is the whole song on the stage, 1920 × 1080 at 60 pictures a second. **Keep…** keeps your own choices under a name, and the window opens with whatever you chose last.
+- **Presets.** **Master** is the song as heard, in 24 bits, until it has rung out. **Stems for a DAW** is a file for each track in 32-bit float. **Loop** is one section made to go round. **To share** is 16-bit at 44.1 kHz and −14 LUFS. **Video** is the whole song on the stage, 1920 × 1080 at 60 pictures a second. **MIDI** is the notes of the whole song. **Keep…** keeps your own choices under a name, and the window opens with whatever you chose last.
 - **A section, or a range of bars,** is the song at that point. Effects are as they are there, and recordings made earlier in the song are there to replay, but the echoes of what came before are not. A section is as the form first plays it. Bars are counted as the counter at the top counts them.
 - **A file for each track** is what you hear with that track soloed: its effects, `gain( )`, its fader, its bus and the effects on the whole song. **A file for each bus** is the tracks on that bus together, and one more file for the tracks on none. Either way the files all start together and are the same length, so put them at the start of another program's timeline and they line up. Tracks that are muted, or that never play, are left out.
 - **Tracks and buses are never limited,** since they are to add up to the song. Their level is either as they are, or all turned by the same amount so that the loudest peak is at −1 dB. Where there is a set for each section or performance, each set has an amount of its own. In 32-bit float nothing clips; in 16 or 24 bits, anything over full scale is cut off, and you are told.
@@ -964,8 +964,33 @@ The window says how many files there will be, how long and about how large, warn
   - It can be 1920 × 1080, 3840 × 2160, square or upright. Code is cramped in the last two, which suit Lines Only.
   - At 1920 × 1080 and 60 pictures a second it takes about as long to write as it does to play, and about 70 MB a minute. 30 pictures a second takes about half of each; 3840 × 2160 takes longer and about four times the room.
   - The Mac's own encoder writes it. Elsewhere, `ffmpeg` has to be installed.
+- **MIDI** is the notes and no sound, for another DAW or a notation program: one file, with a track for each of the song's. See [MIDI files](#midi-files).
 
 Together the track files add up to the song before its limiter. The exception is a compressor, drive or anything else on a bus or the whole song that answers to how loud it is: it treats one track differently from all of them together. An instrument with chance built into its sound also varies a little from one export to the next. For the cleanest files, take such effects off before exporting.
+
+### MIDI files
+
+**Out.** Choose **MIDI** as the Format in **File > Export…**. The file has the notes as they are played, with the form, chance, voices and transpositions worked out. It also has the tempo and its glides, the metres, and each section's name as a marker.
+
+- Each track's loudest note has a velocity of 100, and the rest are in proportion.
+- A track that is a drum by its instrument or its name goes on the drum channel, as the General MIDI drum it is most like.
+- MIDI holds twelve pitches to the octave, so a note between two semitones goes to the nearer. Glides, and controls that move while a note sounds, are left out. The bottom of the window says how many notes that was.
+- Effects, recordings, `gain( )` and faders are not notes and are not in it. Muted tracks are left out.
+
+**In.** Choose **File > Import MIDI…** (Ctrl+Shift+J), or drop a `.mid` file on the window. A window shows its tracks, to tick the ones you want, and asks where they are to go:
+
+| Into | What happens |
+|---|---|
+| **A new song** | It opens as a song of its own, with the file's tempo and metres. Sections come from the file's markers, its changes of metre and tempo, and otherwise every eight bars. Bars that come again are written once, and the form plays them again. |
+| **New tracks in this song** | From the section you choose, with sections added at the end if there are too few. This song's tempo and metres are kept. |
+| **The selected cell** | One track's notes, as far as they fit in the section. |
+
+The notes are ordinary code, one `play(phrase( ... ))` to a cell, as [Bake](#bake) writes them. Importing into this song is one undo step.
+
+- **Timing** is as it is in the file, or moved to the nearest sixteenth, eighth or thirty-second note, or to sixteenths and triplets. Something played by hand has long fractions for beats until it is moved.
+- **Instruments** are guessed from the file's General MIDI sounds, at levels that balance. Change any with the button above the code. A drum kit becomes a track for each kind of drum.
+- A gradual change of tempo comes in as a glide where it is close to one. Otherwise each section keeps the tempo it begins with, and you are told.
+- The sustain pedal is turned into longer notes. Pitch bends, other controllers and notes below C0 are left out.
 
 ### Render to audio
 
@@ -1060,6 +1085,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/soundfiles.py` | Bringing sound files in from outside |
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
+| `tesserae/midi.py` | MIDI files, out and in; `tests/test_midi.py` writes songs, reads them back and compares the notes |
 | `tesserae/exporting.py` | Exports in the background, as the Export window's choices say: which part, in how many files, their format, level and ending; `tests/test_export.py` measures them against each other |
 | `tesserae/film.py` | Videos of the stage, drawn by a second copy of tesserae with no window; `tests/test_film.py` checks that sound and picture keep together |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
