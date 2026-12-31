@@ -776,6 +776,7 @@ MEETS = re.compile(r"\b(?:met|meet|whenMet)\b")     # code that looks for meetin
 VALUES = {"was", "met", "tone", "visit", "t", "beat", "n", "x", "y", "bar", "beatsPerBar", "section", "track", "tempo", "sectionLength",
           "sectionBeat", "sectionProgress", "flowStep", "flowProgress", "here", "world", "true", "false", "pi"}
 FUNCTIONS = {}
+CALLED = {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "count", "times", "tempoStep", "arp", "beating"}      # names that give a value when called
 RESERVED = INSTRUCTIONS | VALUES | set(TURNS) | {"cell", "def", "head", "v", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp", "beating"}
 
 
@@ -3637,6 +3638,13 @@ class Machine:
         raise self.unknown(name, h)
 
     def unknown(self, name, h):
+        if name in INSTRUCTIONS or name in FUNCTIONS or name in CALLED:       # there is such a name, but it was written bare
+            return Problem(f"{name} needs brackets after it: {name}( )")
+        if name in VALUES or name == "last" or name in self.places or name in h.vars:
+            return Problem(f"{name} takes no brackets; write {name} by itself")
+        c = self.ctx
+        if any(name in some for some in (SCALES, CARLOS, DIRECTIONS, RELATIVE, ("midi",), c.effects or (), c.sounds, c.sections or (), c.shapers or ())):
+            return Problem(f"nothing is called '{name}'; did you mean \\{name}, with a backslash?")
         known = INSTRUCTIONS | VALUES | set(FUNCTIONS) | set(self.defs) | set(self.places) | set(h.vars) \
             | {"cell", "steps", "phrase", "walk", "chain", "deal", "from", "last", "count", "times", "tempoStep", "arp", "beating"}
         close = difflib.get_close_matches(name, sorted(known), 1, 0.7)

@@ -243,6 +243,12 @@ class Language(unittest.TestCase):
         self.fails("note(9999)", "outside 0 to 127")
         self.fails("note(60)", "scale(\\midi)", "")
         self.fails("nota(60)", "did you mean note?")
+        for bare in ("note", "rest | note(0)", "note(seq)", "note(0, step: steps)"):
+            self.fails(bare, "needs brackets after it")
+        for called in ("bar()", "note(beat())", "a: note(0) | a()", "k = 3 | note(k())"):
+            self.fails(called, "takes no brackets")
+        self.fails("scale(minor)", "did you mean \\minor, with a backslash?")
+        self.fails("turn(down)", "did you mean \\down, with a backslash?")
         self.fails("tune\ndef tune = steps([60])", "play( )")
 
     def test_runaways_stop_quickly(self):

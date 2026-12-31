@@ -150,6 +150,16 @@ Above the text, the selected cell is drawn as the grid it describes. The two are
 - Only code is searched. The names of tracks and sections are not, so after renaming one, replace its name in the code that uses it: `\kick`, or `Verse` in the form.
 - **Esc** or **Done** shuts the bar.
 
+### Suggestions
+
+As you type, a short list under the word shows what it could become, with a few words on what each is for. It works in the code, the cell grid and the boards in the arrangement. Untick **Edit > Suggest While Typing** to turn it off; the choice is remembered. **Suggest Now** (Option+Esc) shows the list when you ask, whether that is ticked or not.
+
+- **Tab** puts in the one that is lit, and so does a click. The arrow keys light another, and then Return puts it in too. Until you use the arrows, Return is a new line as ever. **Esc** shuts the list, and so does moving the cursor.
+- It offers only what fits: instructions where a cell begins, settings inside a call, and only those not yet given. `note(0, cu` finds the track's own `cutoff:`, with its usual value.
+- After a backslash it lists names of the right kind: effects in `fx(\`, tracks after `by:`, scales in `scale(\`, sections in the form, directions in `turn(\`, and your recordings and sound files in `replay(\`. After a dot it lists what a phrase or a cell can do.
+- Your own names are there too: every `def`, named place and `name = value`, from the setup, the section, the track and the cell, and values the form passes on.
+- It says nothing in comments, or for a word that is already whole. `note` is not whole until it has its bracket, so Tab still finishes it.
+
 ### Space
 
 By default a cell is read like a line of text: only notes and rests take time, and every pitch is written out. Three settings make the grid itself count, so that where a playhead goes decides what is heard. Each belongs to the playhead that meets it (a fork inherits them), and all three can go in a track's code or the setup to cover every cell. Set in the setup they cover the tracks' cells but not the form, which keeps its own time unless its own code asks.
@@ -232,7 +242,7 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 | Menu | What is in it |
 | --- | --- |
 | **File** | New, Open, **Open Recent**, **Recover Unsaved Work**, Save; importing SynthDefs and the list of the project's own; **Import Audio** and the list of its named sounds; **Import MIDI**; **Export…**, with its choices of what, format, level and ending |
-| **Edit** | Undo and Redo; **Find and Replace**, through all of the song's code; Line Up Columns |
+| **Edit** | Undo and Redo; **Find and Replace**, through all of the song's code; **Suggest While Typing**, on or off; Line Up Columns |
 | **View** | The cell grid and the signal flow; the **Stage** for an audience, and how it looks; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
 | **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells; render it all to audio, or go back to code |
@@ -1098,6 +1108,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/lang.py` | The cell language, tested by `python3 -m unittest discover tests` |
 | `tesserae/score.py` | Cells to timed notes, cached per edit |
 | `tesserae/finding.py` | Finding and replacing through all of a song's code; `tests/test_finding.py` drives it and the bar |
+| `tesserae/completing.py` | What could be typed next, from the code before the cursor; `tests/test_completing.py` drives it and the list |
 | `tesserae/midi.py` | MIDI files, out and in; `tests/test_midi.py` writes songs, reads them back and compares the notes |
 | `tesserae/exporting.py` | Exports in the background, as the Export window's choices say: which part, in how many files, their format, level and ending; `tests/test_export.py` measures them against each other |
 | `tesserae/film.py` | Videos of the stage, drawn by a second copy of tesserae with no window; `tests/test_film.py` checks that sound and picture keep together |

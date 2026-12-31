@@ -17,15 +17,15 @@ import time
 from fractions import Fraction
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF, QSize, QPointF, QRegularExpression, QSettings, QSizeF, Signal
-from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion,
+from PySide6.QtCore import Qt, QEvent, QTimer, QPoint, QRect, QRectF, QSize, QPointF, QRegularExpression, QSettings, QSizeF, Signal
+from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QAction, QActionGroup, QColor, QPixmap, QFont, QFontMetrics, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion,
                            QSyntaxHighlighter, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
                                QHBoxLayout, QInputDialog, QListWidget, QListWidgetItem, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, exporting, film, finding, frozen, importing, instruments, lang, mac, midi, recovery, soundfiles, stage
+from . import audio, bake, completing, exporting, film, finding, frozen, importing, instruments, lang, mac, midi, recovery, soundfiles, stage
 from .model import Project, Track
 from .score import FORM_BARS, Score, TempoMap
 
@@ -731,6 +731,210 @@ def badge(p, x, y):
     p.setFont(f)
     p.setPen(QColor("#101116"))
     p.drawText(QRectF(x, y, 12, 14), Qt.AlignCenter, "!")
+
+
+class Suggestions(QWidget):
+    """The list of what could be typed next, beside the cursor. It never takes the keyboard: the box typed into keeps it, and
+    this looks at each key first. Tab puts the lit one in. Return does so only once the arrows have been used to choose,
+    so that it can never put in something nobody asked for."""
+    ROWS = 8
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.main, self.box, self.on = main, None, True
+        self.choices, self.typed, self.at, self.top = [], 0, 0, 0
+        self.chosen = self.wrote = self.asked = False
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
+        self.setAccessibleName("Suggestions")
+        self.wait = QTimer(self, interval=0, singleShot=True)       # once the key that was typed has done its work
+        self.wait.timeout.connect(self.settle)
+        self.hide()
+
+    def watch(self, box, place):
+        """Offer suggestions in a box; place() says whose code it holds, as in finding.py."""
+        box.installEventFilter(self)
+        box.place = place
+        box.cursorPositionChanged.connect(self.stirred)
+        box.textChanged.connect(self.stirred)
+        if isinstance(box, QPlainTextEdit):
+            box.viewport().installEventFilter(self)
+
+    def stirred(self, *_):
+        if self.wrote or self.isVisible():
+            self.wait.start()
+
+    def eventFilter(self, box, e):
+        kind = e.type()
+        if kind in (QEvent.FocusOut, QEvent.Hide, QEvent.Wheel, QEvent.MouseButtonPress):
+            if self.isVisible() and (kind != QEvent.FocusOut or box is self.box):
+                self.shut()
+        elif kind == QEvent.ShortcutOverride and self.isVisible() and e.key() == Qt.Key_Escape:
+            e.accept()
+            return True
+        elif kind == QEvent.KeyPress and hasattr(box, "place"):
+            return self.key(box, e)
+        elif kind == QEvent.InputMethod and self.on and hasattr(box, "place"):
+            self.box, self.wrote = box, True
+            self.wait.start()
+        return False
+
+    def key(self, box, e):
+        k, mods = e.key(), e.modifiers() & ~(Qt.KeypadModifier | Qt.ShiftModifier)
+        if self.isVisible() and box is self.box and not mods:
+            if k == Qt.Key_Escape:
+                self.shut()
+                return True
+            if k in (Qt.Key_Up, Qt.Key_Down) and not e.modifiers() & Qt.ShiftModifier:
+                self.light((self.at + (1 if k == Qt.Key_Down else -1)) % len(self.choices))
+                return True
+            if k == Qt.Key_Tab or k in (Qt.Key_Return, Qt.Key_Enter) and self.chosen:
+                self.take(self.at)
+                return True
+        if self.on and not mods and (e.text().isprintable() and e.text().strip() or k == Qt.Key_Backspace and self.isVisible()):
+            self.box, self.wrote = box, True
+            self.wait.start()
+        elif k not in (Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta):
+            self.shut()
+        return False
+
+    def ask(self):
+        """Suggest now, whether or not it is suggesting by itself."""
+        box = QApplication.focusWidget()
+        if hasattr(box, "place"):
+            self.box, self.wrote, self.asked = box, True, True
+            self.settle()
+            if not self.isVisible():
+                self.main.announce("Nothing to suggest here.", force=True)
+
+    def shut(self):
+        self.wait.stop()
+        self.wrote = self.asked = self.chosen = False
+        self.hide()
+
+    def around(self):
+        """(the code before the cursor, the character after it, where the cursor is drawn) in the box typed into."""
+        b = self.box
+        if isinstance(b, QPlainTextEdit):
+            c = b.textCursor()
+            at, after = c.position(), b.document().characterAt(c.position())
+            c.setPosition(0)
+            c.setPosition(at, QTextCursor.KeepAnchor)
+            return c.selectedText().replace("\u2029", "\n"), after, b.viewport(), b.cursorRect()
+        text, at = b.text(), b.cursorPosition()
+        return text[:at], text[at:at + 1], b, b.rect()
+
+    def settle(self):
+        wrote, asked, self.wrote = self.wrote, self.asked, False
+        b = self.box
+        chosen = b.textCursor().hasSelection() if isinstance(b, QPlainTextEdit) else b is not None and b.hasSelectedText()
+        if not wrote or b is None or chosen or not b.isVisible() or not b.place():
+            return self.shut()
+        before, after, where, r = self.around()
+        m = self.main
+        s = completing.scene(m.project, b.place(), m.score.fx_params, m.library, m.score.section_names())
+        self.typed, self.choices = completing.suggest(before, s, asked, after)
+        if not self.choices:
+            return self.shut()
+        self.at = self.top = 0
+        self.asked = self.chosen = False
+        self.lay(where, r)
+        if asked:
+            many = len(self.choices)
+            m.announce(f"{many} suggestion{'s' * (many != 1)}. {self.said()}")
+
+    def said(self):
+        c = self.choices[self.at]
+        return f"{c.name}, {c.about}" if c.about else c.name
+
+    def lay(self, where, r):
+        """Put the list under the word, or over it where there is no room below, and always inside the window."""
+        self.setFont(mono(12 * Z))
+        fm = QFontMetrics(self.font())
+        self.row = fm.height() + int(5 * Z)
+        self.names = max(fm.horizontalAdvance(c.name) for c in self.choices) + int(24 * Z)
+        about = max(fm.horizontalAdvance(c.about) for c in self.choices)
+        main = self.main
+        w = min(self.names + about + int(18 * Z), int(620 * Z), main.width() - 8)
+        h = min(len(self.choices), self.ROWS) * self.row + 6
+        left = r.left() - self.typed * QFontMetrics(where.font()).horizontalAdvance("m") - int(9 * Z) if where is not self.box else 0
+        spot = where.mapTo(main, QPoint(int(left), r.bottom() + 3))
+        y = spot.y()
+        if y + h > main.height() - 4:
+            y = where.mapTo(main, QPoint(0, r.top())).y() - h - 3
+        self.setGeometry(max(4, min(spot.x(), main.width() - w - 4)), max(4, y), w, h)
+        self.show()
+        self.raise_()
+        self.update()
+
+    def light(self, i):
+        self.at, self.chosen = i, True
+        self.top = max(min(self.top, i), i - self.ROWS + 1)
+        self.update()
+        self.main.announce(self.said())
+
+    def take(self, i):
+        """Put one in, in place of what is typed of it."""
+        b, new, n = self.box, self.choices[i].text, self.typed
+        self.shut()
+        if isinstance(b, QPlainTextEdit):
+            c = b.textCursor()
+            c.movePosition(QTextCursor.Left, QTextCursor.KeepAnchor, n)
+            c.insertText(new)
+            b.setTextCursor(c)
+        else:
+            at = b.cursorPosition()
+            b.setSelection(at - n, n)
+            b.insert(new)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(FAINT), 1))
+        p.setBrush(QColor(PANEL))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 5 * Z, 5 * Z)
+        p.setFont(self.font())
+        fm, pad, many = QFontMetrics(self.font()), int(9 * Z), len(self.choices)
+        for k, c in enumerate(self.choices[self.top:self.top + self.ROWS]):
+            y, i = 3 + k * self.row, self.top + k
+            if i == self.at:                        # an edge as well as a shade, so it does not rest on colour alone
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(LINE if BG != "#000000" else RAISED))
+                p.drawRoundedRect(QRectF(3, y, self.width() - 6, self.row), 3 * Z, 3 * Z)
+                p.setBrush(QColor(ACCENT))
+                p.drawRect(QRectF(3, y + 2, 2 * Z, self.row - 4))
+            p.setPen(QColor(SYNTAX[c.kind]))
+            p.drawText(QRectF(pad, y, self.names, self.row), Qt.AlignVCenter | Qt.AlignLeft, c.name)
+            room = self.width() - pad - self.names - int(8 * Z)
+            p.setPen(QColor(DIM))
+            p.drawText(QRectF(pad + self.names, y, room, self.row), Qt.AlignVCenter | Qt.AlignLeft, fm.elidedText(c.about, Qt.ElideRight, room))
+        if many > self.ROWS:                        # there is more than shows
+            tall = self.height() - 8
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(FAINT))
+            p.drawRoundedRect(QRectF(self.width() - 5, 4 + tall * self.top / many, 2.5, tall * self.ROWS / many), 1, 1)
+
+    def spot(self, e):
+        i = self.top + int((e.position().y() - 3) // self.row)
+        return i if 0 <= i < len(self.choices) else None
+
+    def mousePressEvent(self, e):
+        i = self.spot(e)
+        if i is not None and e.button() == Qt.LeftButton:
+            self.take(i)
+
+    def mouseMoveEvent(self, e):
+        i = self.spot(e)
+        if i is not None and i != self.at:          # pointing at one lights it, but only the arrows give Return to the list
+            self.at = i
+            self.update()
+
+    def wheelEvent(self, e):
+        step = -1 if e.angleDelta().y() > 0 else 1
+        self.top = max(0, min(len(self.choices) - self.ROWS, self.top + step))
+        self.at = max(self.top, min(self.at, self.top + self.ROWS - 1))
+        self.update()
+        e.accept()
 
 
 class Entry(QLineEdit):
@@ -4836,6 +5040,10 @@ class Main(QMainWindow):
         self.idle = QTimer(self, interval=1200, singleShot=True)
         self.idle.timeout.connect(lambda: setattr(self, "typing", False))
 
+        self.suggestions = Suggestions(self)
+        for box in (self.editor, self.cells.entry, self.grid.entry):
+            self.suggestions.watch(box, lambda: self.selection)
+
         def act(menu, text, slot, key=None):
             a = QAction(text, self)
             if key:
@@ -4897,6 +5105,10 @@ class Main(QMainWindow):
         act(m, "Find and Replace…", self.finder.open_bar, "Ctrl+F")
         more = [act(m, "Find Next", lambda: self.finder.go(1), "F3"), act(m, "Find Previous", lambda: self.finder.go(-1), "Shift+F3")]
         live(m, [(a, lambda: self.finder.text.text()) for a in more])
+        m.addSeparator()
+        self.suggesting = toggle(m, "Suggest While Typing", self.suggesting_toggled, on=self.settings.value("suggest", True, type=bool))
+        act(m, "Suggest Now", self.suggestions.ask, "Alt+Esc")
+        self.suggestions.on = self.suggesting.isChecked()
         m.addSeparator()
         act(m, "Line Up Columns", self.tidy, "Ctrl+Shift+L")
 
@@ -5282,6 +5494,12 @@ class Main(QMainWindow):
         self.help.setVisible(on)
         self.side_panel()
 
+    def suggesting_toggled(self):
+        self.suggestions.on = on = self.suggesting.isChecked()
+        self.settings.setValue("suggest", on)
+        self.suggestions.shut()
+        self.announce("Suggestions while typing are " + ("on." if on else "off."))
+
     def flow_toggled(self, say=True):
         """The signal flow takes the arrangement's place, or gives it back."""
         on = self.show_flow.isChecked()
@@ -5332,6 +5550,8 @@ class Main(QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        if hasattr(self, "suggestions"):
+            self.suggestions.shut()
         QTimer.singleShot(0, self, self.fit)
         QTimer.singleShot(0, self, self.fit_code)
 
