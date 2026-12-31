@@ -462,7 +462,8 @@ def word(name, taken):
 
 
 def letters():
-    yield from map(chr, range(65, 91))
+    """Names for sections that have none. L and R turn a playhead, so in a form they would not play anything."""
+    yield from (c for c in map(chr, range(65, 91)) if c not in lang.RESERVED and not lang.note_name(c))
     n = 27
     while True:
         yield f"Part{n}"
@@ -487,7 +488,8 @@ def bars_of(found):
 
 
 def tempo_in(tempos, start, end):
-    """The tempo of a section: (bpm, beats to get there or 0, whether that is all it does). Many small steps one way are a glide."""
+    """The tempo of a section: (bpm, beats to get there or 0, whether that is all it does). Many small steps one way are a glide. Any other
+    moving about is its average, so that the section lasts as long as it does in the file."""
     before = [bpm for b, bpm in tempos if b < start]
     inside = [(b, bpm) for b, bpm in tempos if start <= b < end]
     first = inside[0][1] if inside and inside[0][0] == start else before[-1]
@@ -502,7 +504,8 @@ def tempo_in(tempos, start, end):
         if speeds in (sorted(speeds), sorted(speeds, reverse=True)) and all(
                 abs(true.seconds(x) - glide.seconds(x)) < 0.05 for x in ((end - start) * i / 8 for i in range(1, 9))):
             return round(to[1], 3), to[0] - start, True
-    return first, 0, False
+    whole = TempoMap(first, [(b - start, bpm, 0) for b, bpm in inside]).seconds(end - start)
+    return round(float(end - start) * 60 / whole, 3), 0, False
 
 
 def song(found, library, grid=None, only=None):
@@ -530,7 +533,9 @@ def song(found, library, grid=None, only=None):
     at.append(len(sizes))
     speeds = [tempo_in(found.tempos, lines[a], lines[b]) for a, b in zip(at, at[1:])]
     if not all(kept for _, _, kept in speeds):
-        told.append("its tempo moves inside sections, and only the tempo each begins with was kept")
+        told.append("its tempo moves inside sections, and each of those has the average instead")
+    if not speeds[0][1]:
+        p.tempo = speeds[0][0]
     steady = len({(bpm, over) for bpm, over, _ in speeds}) == 1 and not speeds[0][1]
     tracks = []
     for q in parts:

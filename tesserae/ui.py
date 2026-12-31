@@ -4929,6 +4929,15 @@ class Main(QMainWindow):
         if self.right.isVisible() and sizes[1] != want and sum(sizes):
             self.lower.setSizes([max(200, sum(sizes) - want), want])
 
+    def open_to_fit(self):
+        """Show the window filling the screen, but for the menu bar and the Dock. Made smaller again, it is in the middle and
+        still all on the screen."""
+        room = self.screen().availableGeometry()
+        size = QSize(min(1280, round(room.width() * 0.85)), min(800, round(room.height() * 0.85)))
+        self.resize(size)
+        self.move(room.x() + (room.width() - size.width()) // 2, room.y() + (room.height() - size.height()) // 2)
+        self.showMaximized()
+
     def fit(self, force=False):
         """Give the arrangement the height its tracks need, and the rest to the editor."""
         if force:
@@ -6503,7 +6512,7 @@ class Main(QMainWindow):
     def ask(self, question, more, choices, default, apart=None):
         """Put a question over this window, and give the answer chosen."""
         if self.isMinimized():
-            self.showNormal()
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)       # to the size it was, which may be all of the screen
         self.activateWindow()
         box = Question(self, question, more, choices, default, apart)
         taken = [a for a in self.findChildren(QAction) if apart and a.shortcut() == Question.APART]
@@ -7092,6 +7101,6 @@ def launch(path=None):
     app.setApplicationName("tesserae")
     dark(app)
     window = Main(path)
-    window.show()
+    window.open_to_fit()
     QTimer.singleShot(400, window, window.offer_recovery)
     sys.exit(app.exec())

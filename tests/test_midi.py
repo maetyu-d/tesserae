@@ -218,6 +218,26 @@ class ThereAndBack(unittest.TestCase):
         self.assertEqual(sum(s.bars for s in back.sections if s.name != "A") + 8 * back.form.split("\n")[1].split(" | ").count("A"), 21)
         self.assertEqual(played(back), {(80.0, 60): 1})
 
+    def test_a_long_song_s_sections_are_not_called_what_code_already_means(self):
+        """L turns a playhead to the left, so a form with a section of that name went backwards from it."""
+        events = []
+        for bar in range(8 * 30):           # every eight bars different, but for the last eight, which are the first again
+            events += [(0, on(40 + bar // 8 % 29)), (480 * 4, off(40 + bar // 8 % 29))]
+        got = midi.read(file(events))
+        back, _ = midi.song(got, LIBRARY)
+        s = score(back)
+        self.assertEqual((len(back.sections), s.length), (29, 8 * 30 * 4))
+        self.assertEqual(set(s.section_names()), {x.name for x in back.sections})
+        self.assertEqual(sum(played(back).values()), 240)
+
+    def test_a_tempo_that_wanders_takes_as_long(self):
+        tempo = lambda bpm: b"\xff\x51\x03" + struct.pack(">I", round(60e6 / bpm))[1:]
+        got = midi.read(file([(0, tempo(100)), (700, tempo(60)), (300, tempo(140)), (2000, tempo(90))], [(0, on(60)), (480 * 32, off(60))]))
+        back, lost = midi.song(got, LIBRARY)
+        self.assertIn("average", lost[0])
+        want = midi.TempoMap(120, [(b, t, 0) for b, t in got.tempos]).seconds(32)
+        self.assertAlmostEqual(score(back).tempo_map.seconds(32), want, 2)
+
     def test_names_that_code_cannot_say(self):
         got = midi.read(file([(0, b"\xff\x03\x0b1. Le Pi\xe8ce"), (0, b"\xff\x06\x07verse 1"), (0, on(60)), (480, off(60))]))
         back, _ = midi.song(got, LIBRARY)

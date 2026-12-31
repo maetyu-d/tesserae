@@ -989,7 +989,7 @@ The notes are ordinary code, one `play(phrase( ... ))` to a cell, as [Bake](#bak
 
 - **Timing** is as it is in the file, or moved to the nearest sixteenth, eighth or thirty-second note, or to sixteenths and triplets. Something played by hand has long fractions for beats until it is moved.
 - **Instruments** are guessed from the file's General MIDI sounds, at levels that balance. Change any with the button above the code. A drum kit becomes a track for each kind of drum.
-- A gradual change of tempo comes in as a glide where it is close to one. Otherwise each section keeps the tempo it begins with, and you are told.
+- A gradual change of tempo comes in as a glide where it is close to one. Otherwise a section whose tempo moves is given its average, so it lasts as long as it does in the file, and you are told.
 - The sustain pedal is turned into longer notes. Pitch bends, other controllers and notes below C0 are left out.
 
 ### Render to audio

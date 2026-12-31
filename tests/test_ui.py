@@ -937,6 +937,22 @@ class Unsaved(unittest.TestCase):
         self.assertEqual((self.words[0], self.buttons["save"]), ("Save “song” before closing it?", "Save"))
         self.assertIn("note(5)", Path(w.path).read_text())
 
+    def test_the_window_opens_to_fit_the_screen(self):
+        room = self.w.screen().availableGeometry()
+        self.w.open_to_fit()
+        self.app.processEvents()
+        self.assertTrue(self.w.isMaximized())
+        self.assertTrue(room.contains(self.w.geometry()))
+        self.assertTrue(room.contains(self.w.normalGeometry()), "and so does the size it goes back to")
+
+    def test_a_question_brings_it_back_from_the_dock_as_large_as_it_was(self):
+        self.w.open_to_fit()
+        self.w.showMinimized()
+        shown = []
+        self.ui.QTimer.singleShot(100, lambda: (shown.append((self.w.isMinimized(), self.w.isMaximized())), self.app.activeModalWidget().reject()))
+        self.w.ask("Well?", "", {"yes": "Yes", "no": "No"}, "yes")
+        self.assertEqual(shown, [(False, True)])
+
     def test_a_failed_save_closes_nothing(self):
         w = self.w
         self.edit()
