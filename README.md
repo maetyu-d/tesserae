@@ -656,6 +656,20 @@ An effect is a SynthDef the sound passes through. `fx(\reverb, mix: 0.3)` asks f
 - **In beats.** An effect with a `time` control takes `beats:` instead: `fx(\delay, beats: 3/4)` is a dotted-eighth echo at whatever the tempo is there.
 - **Passed by the form.** Settings are ordinary values, so `Verse(wet: 0.6)` in the form and `fx(\reverb, mix: wet)` in the section's code give each playing its own amount.
 
+**Turning part of a sound up or down.** `fx(\eq, mid: -6, midfreq: 400)` takes 6 dB out around 400 Hz and leaves the rest alone. There are four parts, each in decibels, from −36 to 24, and each at 0 until you ask for it:
+
+| Part | What it moves | Where | How wide |
+|---|---|---|---|
+| `low` | everything below | `lowfreq` 120 | |
+| `mid` | a band around | `midfreq` 500 | `midwidth` 1 |
+| `upper` | a band around | `upperfreq` 3000 | `upperwidth` 1 |
+| `high` | everything above | `highfreq` 8000 | |
+
+- **Frequencies are in hertz and widths in octaves.** The two bands can go anywhere, so both can be put low, or both high.
+- **At the edges of a band, and at `lowfreq` and `highfreq`,** the sound has moved by half the decibels asked for.
+- **Any of them can move:** `fx(\eq, mid: 9, midwidth: 1/3, midfreq: over([300, 3000]))` sweeps a narrow peak.
+- **On a track, a bus or the whole song,** like any effect: `fx(\eq, low: 2, high: 1, to: \all)`. Turning a part up makes the whole louder, so watch the meters, or turn the other parts down instead.
+
 **One track shaping another.** `fx(\vocode, by: \talk)` in a track's code gives that track the changing tone and rhythm of the track named `talk`: chords that say what a voice says, or that sound only where a drum is struck. What you hear keeps its own notes. `fx(\transfer, by: \talk)` does the same more finely and smoothly.
 - **Which to use.** `\vocode` is a bank of 24 filters and answers in about 4 milliseconds, so it keeps time with drums. `\transfer` works by Fourier transform and answers in about 20, which suits voices and slow sounds. It also costs the processor under a third as much.
 - **To hear only the result,** mute the track named by `by:`. It is heard before its fader, so muting it or turning it down changes nothing about how it shapes the other. Its own effects do count.
@@ -696,6 +710,7 @@ Effects on one thing run in the order they were first asked for, and each thing 
 | `\crush` | fewer bits and a lower sample rate | `mix` 1, `bits` 8, `rate` 8000 |
 | `\delay` | echoes | `mix` 0.4, `time` 0.375, `feedback` 0.45, `tone` 4000 |
 | `\drive` | distortion | `mix` 1, `gain` 4, `tone` 6000 |
+| `\eq` | parts of the sound up or down | `mix` 1, `low` 0, `lowfreq` 120, `mid` 0, `midfreq` 500, `midwidth` 1, `upper` 0, `upperfreq` 3000, `upperwidth` 1, `high` 0, `highfreq` 8000 |
 | `\freeze` | holds one instant | `mix` 1, `hold` 1 |
 | `\hall` | a large, long space | `mix` 0.3, `time` 4, `damp` 0.5, `size` 1 |
 | `\highpass` | takes the bottom off | `mix` 1, `cutoff` 400, `res` 0.2 |

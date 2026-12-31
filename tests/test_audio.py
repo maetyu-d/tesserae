@@ -341,6 +341,56 @@ class Effects(unittest.TestCase):
         self.assertEqual(said(mix.reroute()), [("/n_set", [mix.tracks[track.id][2], "out", 0])])
         self.assertEqual(mix.reroute(), [])
 
+    def response(self, freqs, **values):
+        """How many decibels the equaliser turns each frequency up by, from what it makes of a single click."""
+        import array
+        import cmath
+        fx, m = instruments.effects()["eq"], audio.message
+        with tempfile.TemporaryDirectory() as tmp:
+            click, out = Path(tmp) / "click.wav", Path(tmp) / "out.wav"
+            data = array.array("f", bytes(48000 * 8))
+            data[9600] = data[9601] = 0.25
+            click.write_bytes(b"RIFF" + struct.pack("<I", 36 + 48000 * 8) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 3, 2, 48000, 384000, 8, 32) +
+                              b"data" + struct.pack("<I", 48000 * 8) + data.tobytes())
+            first = audio.definition_messages([audio.DEFS / f"{audio.TAKE}.scsyndef", fx.path])
+            settings = [x for k, v in values.items() for x in (k, float(v))]
+            audio.nrt(audio.osc_score(first, [(-0.05, [m("/b_allocRead", 70, str(click))]),
+                                              (0, [m("/s_new", audio.TAKE, 2001, 0, 0, "out", 0, "buf", 70, "dur", 1.0),
+                                                   m("/s_new", fx.name, 2002, 1, 0, "in", 0, "out", 0, *settings)])], 1.0), out, 48000, 1.0, "float")
+            got = array.array("f")
+            got.frombytes(out.read_bytes()[audio.data_start(out):][:47000 * 8])
+        self.assertEqual(got[0::2], got[1::2])
+        left = got[0::2]
+        start = next(i for i, x in enumerate(left) if abs(x) > 1e-6)
+        part = left[start:start + 24000]
+        return [20 * math.log10(abs(sum(x * cmath.exp(-2j * math.pi * f * i / 48000) for i, x in enumerate(part) if x)) / 0.25) for f in freqs]
+
+    @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
+    def test_the_equaliser_does_what_it_is_asked(self):
+        def near(got, want, by=0.1):
+            for g, w in zip(got, want):
+                self.assertAlmostEqual(g, w, delta=by, msg=str((got, want)))
+        near(self.response((30, 120, 500, 3000, 12000)), (0,) * 5, 0.01)                       # nothing asked for, nothing done
+        near(self.response((20, 120, 2000), low=6), (6, 3, 0))                                 # a shelf: half way at its frequency
+        near(self.response((500, 8000, 18000), high=-12), (0, -6, -12), 0.2)
+        near(self.response((60, 500 / 2 ** 0.5, 500, 500 * 2 ** 0.5, 8000), mid=-12), (0, -6, -12, -6, 0), 0.2)     # an octave wide
+        near(self.response((1000, 2000, 2000 * 2 ** (1 / 6), 4000), upper=9, upperfreq=2000, upperwidth=1 / 3), (0, 9, 4.5, 0), 0.4)
+        near(self.response((500,), mid=99), (24,))                                              # and no further than it goes
+        near(self.response((500,), mid=-99), (-36,))
+        self.assertTrue(all(map(math.isfinite, self.response((500,), mid=6, midfreq=1e6, midwidth=0, low=3, lowfreq=-5))))
+
+    def test_the_equaliser_in_a_song(self):
+        tone = "scale(\\midi) | note(57, step: 4, hold: 4) | "         # 220 Hz, and little else
+        level = lambda codes, cell: [l for l, _ in self.heard((codes, ""), {(0, 0): cell})]
+        plain = level("", tone + tone.rstrip("| "))
+        cut = level("fx(\\eq, mid: -12, midfreq: 220)", tone + tone.rstrip("| "))
+        self.assertLess(cut[2] / plain[2], 0.5)
+        flat = level("fx(\\eq)", tone + tone.rstrip("| "))
+        self.assertAlmostEqual(flat[2] / plain[2], 1, delta=0.01)
+        moved = level("", "fx(\\eq, mid: over([0, -24]), midfreq: 220) | " + tone + tone.rstrip("| "))
+        self.assertGreater(moved[0] / plain[0], 0.8)
+        self.assertLess(moved[6] / plain[6], moved[3] / plain[3] * 0.8)            # it goes further down as it goes along
+
     SHAPED = ("fx(\\vocode, by: \\two)", "")
     HITS = "scale(\\midi) | set(amp: 0.4) | note(45, step: 2, hold: 1/4)"
     LONG = "scale(\\midi) | set(amp: 0.1) | note([57, 64, 69], step: 8, hold: 8)"

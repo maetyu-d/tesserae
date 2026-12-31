@@ -38,6 +38,16 @@ make.(\highpass, 1, { |sig, open, cutoff=400, res=0.2|
     RHPF.ar(sig, Lag.kr(cutoff, 0.02).clip(20, 18000), (1 - res).clip(0.05, 1)) });
 make.(\bandpass, 1, { |sig, open, cutoff=1000, width=1|
     BPF.ar(sig, Lag.kr(cutoff, 0.02).clip(20, 18000), width.clip(0.05, 4)) * 2 });
+// Four parts of the sound turned up or down, in decibels: everything below lowfreq, a band around midfreq, another around
+// upperfreq, and everything above highfreq. The widths are in octaves, between the points at half the decibels. With all
+// four at 0 the sound passes through untouched.
+make.(\eq, 1, { |sig, open, low=0, lowfreq=120, mid=0, midfreq=500, midwidth=1, upper=0, upperfreq=3000, upperwidth=1, high=0, highfreq=8000|
+    var db = { |x| Lag.kr(x.clip(-36, 24), 0.02) }, at = { |x| Lag.kr(x.clip(20, 18000), 0.02) };
+    var rq = { |x| var w = Lag.kr(x.clip(0.05, 6), 0.02); (2 ** (w * 0.5)) - (2 ** (w * -0.5)) };
+    sig = BLowShelf.ar(sig, at.(lowfreq), 1, db.(low));
+    sig = BPeakEQ.ar(sig, at.(midfreq), rq.(midwidth), db.(mid));
+    sig = BPeakEQ.ar(sig, at.(upperfreq), rq.(upperwidth), db.(upper));
+    BHiShelf.ar(sig, at.(highfreq), 1, db.(high)) });
 make.(\drive, 1, { |sig, open, gain=4, tone=6000|
     LPF.ar((sig * gain.clip(1, 200)).tanh, tone.clip(200, 18000)) / gain.clip(1, 200).sqrt.max(1) });
 make.(\crush, 1, { |sig, open, bits=8, rate=8000|
