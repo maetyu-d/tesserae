@@ -733,13 +733,14 @@ class Meters(unittest.TestCase):
             w.take_levels({**{("track", x.id): chance.random() for x in w.project.tracks}, ("bus", "drums"): chance.random(),
                            "left": chance.random(), "right": chance.random() * 1.4}, now)
             del fresh[:]
-            w.ribbon.update()                       # the form, above, is drawn by the slower tick
+            w.ribbon.frame()                        # the form, above, is drawn by the slower tick
             w.next_frame()
             QApplication.processEvents()
             spared += not fresh
             shown = screen()
             w.grid.update()
             w.output.update()
+            w.ribbon.update()
             QApplication.processEvents()
             self.assertTrue(shown == screen(), f"step {step}")
         self.assertGreater(spared, 18)              # and most frames were drawn from the picture

@@ -137,8 +137,9 @@ class Project:
         return sum(self.section_beats(s) for s in self.sections)
 
     def audible(self, track):
-        if any(t.solo for t in self.tracks):
-            return track.solo
+        for t in self.tracks:
+            if t.solo:
+                return track.solo
         return not track.mute
 
     def bus_level(self, name):

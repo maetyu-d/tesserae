@@ -114,6 +114,22 @@ class Leaving(unittest.TestCase):
 class Meters(unittest.TestCase):
     """What the sound says of its levels, on the real server, with the faders 60 dB down so that nothing is heard."""
 
+    def test_a_song_of_many_tracks_is_set_up_in_one_long_message(self):
+        bundle, message = audio.bundle, audio.message
+        server = audio.Server()
+        try:
+            long = bundle(None, [message("/g_new", 5000 + i, 1, 0) for i in range(600)])
+            self.assertGreater(len(long), 9216)             # the most that macOS sends, if it is not asked for more
+            server.send(long)
+            server.send(message("/n_run", 5599, 1))         # which fails if the last of them is not there
+            server.send(message("/sync", 1))
+            self.assertIsNotNone(server.wait("/synced"))
+            self.assertEqual(server.failures, [])
+            server.send(b"x" * 70000)                       # longer than any can be: it says so
+            self.assertIn("too long", server.failures[-1])
+        finally:
+            server.close()
+
     def test_levels(self):
         p = Project()
         p.tempo = 120

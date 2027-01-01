@@ -38,6 +38,8 @@ class Part:
 
     def plays(self, track):
         """Whether a track, or a voice of one, sounds. A voice goes by its own name or its track's."""
+        if self.only is None and not self.mute:
+            return True
         names = {track.name} | ({track.parent.name} if isinstance(track, Voice) else set())
         return (self.only is None or bool(names & set(self.only))) and not (self.mute and names & set(self.mute))
 
@@ -124,7 +126,8 @@ class Score:
         self.plan = None           # (stamp, the effects in use over the song)
         self.replayed = None       # (stamp, every replay in the song)
         self.cache = {}
-        self.held = None           # the stamp, while one piece of work is under way
+        self.held = None           # the stamp, the form and the tempo map, while one piece of work is under way
+        self.settled = (None, None, None, {})      # what every cell came to, for as long as nothing at all is edited: see settle()
         self.reading = []        # the cells being worked out now, outermost first
         self.log = None          # the cache slots filled while one track asks where another's playheads are
         self.form = None           # (key, parts, result)
@@ -146,6 +149,7 @@ class Score:
         self.made.clear()
         self.asked.clear()
         self.plan = self.form = self.tempo = None
+        self.settled = (None, None, None, {})
 
     # -- the form ------------------------------------------------------------------
     def section_names(self):
@@ -157,6 +161,14 @@ class Score:
         return names
 
     def run_form(self):
+        held = self.held
+        if held is None:
+            return self.find_form()
+        if held[1] is None or held[1] is not self.form:
+            held[1] = self.find_form()
+        return held[1]
+
+    def find_form(self):
         p = self.project
         # The parts hold the sections themselves, so they are made again when undo has put new ones in their place.
         key = (p.form, p.setup, p.beats_per_bar, p.seed, p.tempo, tuple((s.id, s.name, s.bars, s.beats, id(s)) for s in p.sections))
@@ -414,8 +426,10 @@ class Score:
 
     @property
     def tempo_map(self):
-        p = self.project
-        key = (self.run_form()[0], tuple(s.code for s in p.sections))
+        p, held, form = self.project, self.held, self.run_form()
+        if held is not None and self.tempo and held[2] is self.tempo and held[3] is form:
+            return self.tempo[1]
+        key = (form[0], tuple(s.code for s in p.sections))
         if not self.tempo or self.tempo[0] != key:
             _, parts, res, _ = self.run_form()
             changes = [] if res.error else [(float(at), bpm, float(glide)) for at, bpm, glide in res.tempos]
@@ -425,6 +439,8 @@ class Score:
                     changes.append((float(part.start), asked[0], float(asked[1])))
             changes.sort(key=lambda c: c[0])
             self.tempo = (key, TempoMap(p.tempo, changes))
+        if held is not None:
+            held[2:] = self.tempo, form
         return self.tempo[1]
 
     # -- the cells -----------------------------------------------------------------
@@ -434,11 +450,33 @@ class Score:
 
     def result(self, track, section, part=None):
         """The evaluated cell: notes, or the error that stopped it. A part gives its own length and visit."""
-        with self.steady():
-            res = self.work_out(track, section, part)
-            if not self.reading and any(to is None and "by" in dict(values) for _, to, _, values in res.effects):
-                return self.unless_circular(res, getattr(track, "parent", track), section, part)
-            return res
+        if self.held is None:
+            with self.steady():
+                return self.result(track, section, part)
+        if self.reading or self.log is not None:        # asked for by another cell that is being worked out
+            return self.find_result(track, section, part)
+        known, slot = self.settle(), (track.id, section.id, id(part))
+        got = known.get(slot)
+        if got is None or got[0] is not part:
+            res = self.find_result(track, section, part)
+            known = self.settle()                       # a form that reads cells may have been gone through meanwhile
+            got = known[slot] = (part, res)
+        return got[1]
+
+    def settle(self):
+        """{(track, section, part): (the part, what the cell came to)}, emptied when anything a cell could depend on changes.
+        While a song plays the same cells are asked for a hundred times a second, and this is all that it then takes."""
+        stamp, form, sounds = self.stamp(), self.run_form(), self.project.sounds.keys()
+        was = self.settled
+        if was[0] != stamp or was[1] is not form or was[2] != sounds:
+            self.settled = (stamp, form, set(sounds), {})
+        return self.settled[3]
+
+    def find_result(self, track, section, part):
+        res = self.work_out(track, section, part)
+        if not self.reading and any(to is None and "by" in dict(values) for _, to, _, values in res.effects):
+            return self.unless_circular(res, getattr(track, "parent", track), section, part)
+        return res
 
     def unless_circular(self, res, track, section, part):
         """A cell's result, or where its track and another shape each other in this section, one without those effects
@@ -539,11 +577,11 @@ class Score:
 
     @contextlib.contextmanager
     def steady(self):
-        """Work the stamp out once for everything done inside: nothing is edited meanwhile."""
+        """Work the stamp, the form and the tempo out once for everything done inside: nothing is edited meanwhile."""
         if self.held is not None:
             yield
             return
-        self.held = [None]
+        self.held = [None, None, None, None]
         try:
             yield
         finally:
@@ -655,12 +693,13 @@ class Score:
     def gains_between(self, start, end):
         """Which tracks have a gain( ) starting in [start, end) beats."""
         found = set()
-        for part in self.parts:
-            if part.start < end and part.end > start:
-                for track in self.project.tracks:
-                    if part.plays(track) and any(start <= float(part.start) + g[0] < end
-                                                 for g in self.result(track, part.section, part).gains):
-                        found.add(track.id)
+        with self.steady():
+            for part in self.parts:
+                if part.start < end and part.end > start:
+                    for track in self.project.tracks:
+                        if part.plays(track) and any(start <= float(part.start) + g[0] < end
+                                                     for g in self.result(track, part.section, part).gains):
+                            found.add(track.id)
         return found
 
     # -- notes ---------------------------------------------------------------------
@@ -809,7 +848,9 @@ class Score:
                     if not part.plays(who):
                         continue
                     track = getattr(who, "parent", who)        # a voice sounds on its track's channel
-                    for e in self.result(who, part.section, part).events:
+                    res = self.result(who, part.section, part)
+                    first, last = res.span(start - at, end - at)
+                    for e in res.events[first:last]:
                         if start <= at + e.beat < end:
                             if track.id in audio and not (e.sample and e.sample[0] == "record"):
                                 continue            # its audio plays instead; what it records of the song it still does

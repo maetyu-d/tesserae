@@ -19,10 +19,12 @@ from PySide6.QtGui import (QAction, QColor, QFont, QFontMetricsF, QGuiApplicatio
                            QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
 
-from . import depth
+from . import depth, laser
 
-SHOWS = ("both", "code", "blocks", "cycles", "lines", "depth")   # what is on the stage; lines: the trails, the notes they come
-#                         from, and no words; depth: the trails in a space with a camera in it, which depth.py draws
+SHOWS = ("both", "code", "blocks", "cycles", "lines", "depth", "laser")   # what is on the stage; lines: the trails, the notes they come
+#                         from, and no words; depth: the trails in a space with a camera in it, which depth.py draws;
+#                         laser: the same in beams of light, which laser.py draws
+DEEP = "depth", "laser"
 TRAILS = ("fade", "stay", "off")                # what becomes of the light cycles' walls
 COLOURS = ("colour", "mono")                    # the tracks' own colours, or white on black
 TEXTS = {"small": 34.0, "medium": 26.0, "large": 20.0}       # how many times the code's letters go into the height
@@ -192,6 +194,7 @@ class Stage(QWidget):
         self.frames = 0             # how many times it has been drawn
         self.drawn_at = 0.0         # when the field last changed on screen
         self.trails_in_depth = depth.Trails()
+        self.strips, self.tags = None, {}       # over them, the lines of words as pictures, and the names of tracks
         self.pane = None            # what draws those on the graphics card, in the window; False where nothing can
         self.darkroom = None        # and for a video
         self.floor = self.words = None      # the two pictures kept between frames: (what each is of, the picture)
@@ -267,7 +270,7 @@ class Stage(QWidget):
             return
         self.scene = scene
         self.hear(scene)
-        if self.shows == "depth":               # all of it moves
+        if self.shows in DEEP:               # all of it moves
             (self.pane or self).update()
             return
         now = time.monotonic()
@@ -302,7 +305,7 @@ class Stage(QWidget):
         if self.trails == "stay" and scene.part != self.part and self.part is not None:
             self.clear(now)                 # each section has a clean floor to paint
         self.heard_at, self.part = now, scene.part
-        if self.shows == "depth":
+        if self.shows in DEEP:
             return self.hear_in_depth(scene, before, now)
         for y, row in enumerate(scene.rows):
             for beat, hold, *more in row.notes:
@@ -338,21 +341,45 @@ class Stage(QWidget):
     def fit_pane(self, make=False):
         """Have the graphics card draw the stage in depth, where there is one and that is what is shown. The pane is not
         to be made while the window is on its way to the screen, or the window stays black."""
-        if make and self.shows == "depth" and self.pane is None:
+        if make and self.shows in DEEP and self.pane is None:
             self.pane = depth.window(self) or False
         if self.pane:
             self.pane.setGeometry(self.rect())
-            self.pane.setVisible(self.shows == "depth")
+            self.pane.setVisible(self.shows in DEEP)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.fit_pane()
 
     def draw_depth_words(self, p):
-        """Over the picture in depth: the lines of words, and the names of tracks that have just come in."""
-        p.setRenderHint(QPainter.Antialiasing)
-        depth.words(p, self.width(), self.height(), self.trails_in_depth, self.scene.rows, self.hue, mono(self.small()), self.small())
-        self.draw_lines(p)
+        """Over the picture in depth: the lines of words, and the names of tracks that have just come in. They are drawn in a
+        few dots, with no smoothing, and made larger by a whole number, as the picture is. With lasers they are smooth, as it is."""
+        s, w, h, fine = self.scene, self.width(), self.height(), p.device().devicePixelRatioF()
+        if self.shows == "laser":
+            size = min(w, h) / 42 * {"small": 0.75, "medium": 1.0, "large": 1.35}[self.text]
+            return laser.words(p, w, h, s, self.trails_in_depth, max(10.0, size), self.hue, QColor(INK), QColor(QUIET))
+        large = max(1, round(depth.dots(round(w * fine), round(h * fine)) * {"small": 0.5, "medium": 0.75, "large": 1.0}[self.text])) / fine
+        of = s.title, s.where, s.form, w, h, large
+        if not self.strips or self.strips[0] != of:         # they change once a beat at most, so they are kept as pictures
+            self.strips = of, depth.captions(s, math.floor(w / large), QColor(INK), QColor(QUIET))
+        top, foot = self.strips[1]
+        put = lambda x, y, strip: p.drawPixmap(QRectF(round(x * fine) / fine, round(y * fine) / fine, strip.width() * large, strip.height() * large),
+                                               strip, QRectF(strip.rect()))
+        p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+        put(0, 5 * large, top)
+        put(0, h - (depth.LINE + 5) * large, foot)
+        for x, y, name, row, bright in self.trails_in_depth.names(w, h, s.rows, depth.LETTER * large / 0.62):
+            colour = self.hue(s.rows[row].colour)
+            key = name, colour.lighter(125).name() if bright > 0.6 else colour.darker(150).name()       # it goes in steps
+            if key not in self.tags:
+                if len(self.tags) > 200:
+                    self.tags.clear()
+                self.tags[key] = depth.tag(name, QColor(key[1]))
+            if bright > 0.2:
+                put(x, y - 10 * large, self.tags[key])
+
+    def sketch_depth(self, p):
+        (laser if self.shows == "laser" else depth).sketch(p, self.width(), self.height(), self.trails_in_depth)
 
     def paint_depth(self):
         """The stage in depth where it is not the window's own pane that draws it: in a video, or with no graphics card."""
@@ -367,10 +394,10 @@ class Stage(QWidget):
         try:
             if self.darkroom:
                 fine = self.devicePixelRatioF()
-                picture = self.darkroom.picture(self.trails_in_depth, round(self.width() * fine), round(self.height() * fine))
+                picture = self.darkroom.picture(self.trails_in_depth, round(self.width() * fine), round(self.height() * fine), self.shows)
                 p.drawImage(QRectF(self.rect()), picture)
             else:
-                depth.sketch(p, self.width(), self.height(), self.trails_in_depth)
+                self.sketch_depth(p)
             self.draw_depth_words(p)
         finally:
             p.end()
@@ -396,7 +423,7 @@ class Stage(QWidget):
 
     def fading(self):
         """How the walls fade, as FADES has it, or None where there are to be no light cycles."""
-        if self.scene.still or self.shows in ("code", "depth") or self.trails == "off" and self.shows not in ("cycles", "lines"):
+        if self.scene.still or self.shows in ("code", *DEEP) or self.trails == "off" and self.shows not in ("cycles", "lines"):
             return None
         return FADES["stay" if self.trails == "stay" else "fade"]
 
@@ -855,7 +882,7 @@ class Stage(QWidget):
 
     def paintEvent(self, e):
         self.frames += 1
-        if self.shows == "depth":
+        if self.shows in DEEP:
             return None if self.pane else self.paint_depth()
         look = (self.width(), self.height(), self.devicePixelRatioF(), self.shows, self.colours, self.text)
         of = self.floor_of()

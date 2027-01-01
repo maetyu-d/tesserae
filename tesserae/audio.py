@@ -2,6 +2,7 @@
 
 import array
 import atexit
+import errno
 import math
 import operator
 import shutil
@@ -912,6 +913,7 @@ def watch(pid, port):
 class Server:
     def __init__(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 17)      # macOS refuses a message of over 9216 bytes otherwise, and a song of many tracks needs one
         self.sock.settimeout(0.05)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
@@ -949,8 +951,9 @@ class Server:
     def send(self, data):
         try:
             self.sock.sendto(data, ("127.0.0.1", self.port))
-        except OSError:
-            pass
+        except OSError as e:
+            if e.errno == errno.EMSGSIZE:       # or nothing would say why it is silent
+                self.failures.append(f"a message of {len(data)} bytes is too long to send")
 
     def wait(self, address, seconds=2.0):
         deadline = time.monotonic() + seconds
@@ -1318,7 +1321,8 @@ class Player:
         moved = mix.reroute()
         for ident in mix.order:         # one that is listened to must be there to be heard
             mix.ensure(tracks[ident], strip_level(self.project, tracks[ident]), moved)
-            self.levels.setdefault(ident, strip_level(self.project, tracks[ident]))
+            if ident not in self.levels:
+                self.levels[ident] = strip_level(self.project, tracks[ident])
         mix.arrange(moved)
         if moved:
             self.server.send(bundle(when, moved))
@@ -1440,6 +1444,11 @@ class Player:
         self.server.drain()
         self.server.reap()
         self.sync_levels()
+        with self.score.steady():       # nothing is edited while this goes on, so it is looked at for changes only once
+            self.send_ahead()
+
+    def send_ahead(self):
+        """Send everything that starts before LOOKAHEAD from now and has not been sent."""
         m = self.score.tempo_map
         target = time.time() + LOOKAHEAD
         while self.t_sent < target - 1e-6:

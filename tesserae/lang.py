@@ -103,6 +103,18 @@ class Result:
     # A metre of its own, each time one is set: (beat, the lengths of its bars in beats, going round; () is the section's,
     # the playhead that set it).
     metres: list = field(default_factory=list)
+    when: tuple = field(default=(None, None), repr=False, compare=False)       # the events and their beats, for span( )
+
+    def span(self, start, end):
+        """Which events can start in [start, end) beats: none outside events[a:b] does."""
+        if self.when[0] is not self.events or len(self.when[1]) != len(self.events):
+            self.when = self.events, [e.beat for e in self.events]
+            if self.when[1] != sorted(self.when[1]):        # a cell that went wrong can leave them in any order
+                self.when = self.events, [None] * len(self.events)
+        beats = self.when[1]
+        if not beats or beats[0] is None:
+            return 0, len(beats)
+        return bisect.bisect_left(beats, start - 1e-6), bisect.bisect_right(beats, end + 1e-6)
 
 
 @dataclass

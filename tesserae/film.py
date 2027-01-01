@@ -46,7 +46,7 @@ def make(job, progress=None, stop=None):
         asked.write_text(json.dumps({**job, **{k: str(job[k]) for k in ("sound", "traces", "out")}}), encoding="utf8")
         own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "tesserae"]
         env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
-        if job["look"].get("shows") == "depth" and sys.platform == "darwin":
+        if job["look"].get("shows") in ("depth", "laser") and sys.platform == "darwin":
             # The graphics card can only be reached through the Mac's own display. Nothing is shown there, nor in the Dock.
             del env["QT_QPA_PLATFORM"]
             env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"

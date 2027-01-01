@@ -46,7 +46,7 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LINE_H = 15            # a line of code in an arrangement cell
 SECTION_COLOURS = ["#5b8cff", "#c77dff", "#2ee6a6", "#ffb454", "#ff6b8b", "#a6e22e", "#40d9e6", "#ff9e64"]
 STAGE_SHOWS = (("both", "Code and Blocks"), ("code", "Code Only"), ("blocks", "Blocks Only"), ("cycles", "Light Cycles Only"),
-               ("lines", "Lines Only"), ("depth", "Light Cycles in Depth"))
+               ("lines", "Lines Only"), ("depth", "Light Cycles in Depth"), ("laser", "Laser Lines in Depth"))
 TRACK_COLOURS = ["#ffb02e", "#38b6ff", "#ff5c8a", "#7ddc4a", "#b07cff", "#ff7a3d", "#2fd6b5", "#f5d93a"]
 BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD = "#17181c", "#22242a", "#34363e", "#f0f0f3", "#aeb2be", "#ffd9a0", "#ff6b5e"
 BASE, RAISED, FAINT = "#1b1c21", "#2b2d35", "#5c5f6a"
@@ -1446,7 +1446,8 @@ class Grid(QWidget):
         lanes, _, buses = self.fx()
         tracks = self.project.tracks
         band, bus_rows, song = {}, [], None
-        last = {name: max((tracks.index(t) for t in members), default=None) for name, members in buses.items()}
+        place = {id(t): i for i, t in enumerate(tracks)}
+        last = {name: max((place[id(t)] for t in members), default=None) for name, members in buses.items()}
 
         def tall(scope):
             return max(BUS_H, 8 + len(lanes.get(scope, ())) * LANE_H)
@@ -1757,11 +1758,11 @@ class Grid(QWidget):
                 lit[t.id, part.section.id] = (self.lit_cells(t, part.section, beat, met), met)
         return lit
 
-    def meters(self):
-        """Where each meter in the headers is: {its name: its place}."""
+    def meters(self, rows=None):
+        """Where each meter in the headers is: {its name: its place}. rows: as layout( ) gives them, if that is known."""
         ox, _ = self.offsets()
         wide = HEADER_W - METER_X - 16
-        rows, _ = self.layout()
+        rows = self.layout()[0] if rows is None else rows
         return {**{("track", t.id): QRectF(ox + METER_X, y + ROW_H - 12, wide, 3) for t, y, _ in rows},
                 **{("bus", name): QRectF(ox + METER_X, y + 20, wide, 3) for name, y, _ in self.extra[1]}}
 
@@ -1779,9 +1780,9 @@ class Grid(QWidget):
         """A bus's, above its meter as a track's is."""
         return self.groove(top + 8, self.project.bus_level(name))
 
-    def faders(self):
+    def faders(self, rows=None):
         """Every fader: [(a track's id or ("bus", its name), its groove, where its handle is, its colour)]."""
-        rows, _ = self.layout()
+        rows = self.layout()[0] if rows is None else rows
         return ([(t.id, *self.fader(t, y), TRACK_COLOURS[i % len(TRACK_COLOURS)]) for i, (t, y, _) in enumerate(rows)]
                 + [(("bus", name), *self.bus_fader(name, y), BUS_COLOURS[i % len(BUS_COLOURS)])
                    for i, (name, y, _) in enumerate(self.extra[1])])
@@ -1823,6 +1824,8 @@ class Grid(QWidget):
         self.heads = self.heads_at(beat)
         was, had = self.drawn
         region, fine = QRegion(), Z * self.devicePixelRatioF()
+        rows, top = self.layout()[0], self.offsets()[1]
+        foot = top + self.scroll.viewport().height() / Z        # what is scrolled out of sight is let be
 
         def redraw(r):
             nonlocal region
@@ -1832,10 +1835,12 @@ class Grid(QWidget):
             for x, label in was + self.heads:
                 redraw(QRectF(x - 4, HEADER_H, 8, self.height() / Z))
                 redraw(QRectF(x - 2, oy + HEADER_H - 16, 14 + 9 * len(label), 15))
-        for key, r in self.meters().items():
-            if had.get(key) != meter_ends(self.main.level(key), r.width(), fine):
+        for key, r in self.meters(rows).items():
+            if top < r.bottom() + 3 and r.y() - 3 < foot and had.get(key) != meter_ends(self.main.level(key), r.width(), fine):
                 redraw(r)
-        for key, g, _, _ in self.faders():
+        for key, g, _, _ in self.faders(rows):
+            if not top < g.y() + 40 or not g.y() - 30 < foot:
+                continue
             looks = self.fader_looks(key)
             if had.get(("fader", key)) != looks:        # all across its header, as the handle and the figure by it both move
                 redraw(QRectF(self.offsets()[0] + 8, g.y() - 24, HEADER_W - 12, 58 if isinstance(key, tuple) else 40))
@@ -1844,7 +1849,7 @@ class Grid(QWidget):
             super().update(region)
 
     @painted
-    def paintEvent(self, _, p):
+    def paintEvent(self, e, p):
         moving, self.moving = self.moving, False
         of = self.picture_of()
         if not moving or self.still is None or self.still_of != of:     # not asked for by frame(): anything may have changed
@@ -1861,15 +1866,15 @@ class Grid(QWidget):
             finally:
                 q.end()
         p.drawPixmap(self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value(), self.still)
-        self.draw_moving(p)
+        self.draw_moving(p, e.region())
 
-    def draw_moving(self, p):
-        """The playheads and the meters, over the picture of the rest."""
+    def draw_moving(self, p, region):
+        """The playheads and the meters, over the picture of the rest: those that are in the region being painted."""
         p.setRenderHint(QPainter.Antialiasing)
         p.scale(Z, Z)
         ox, oy = self.offsets()
         wide, high = self.width() / Z, self.height() / Z
-        _, bottom = self.layout()
+        rows, bottom = self.layout()
         p.save()
         p.setClipRect(QRectF(ox + HEADER_W, oy + HEADER_H, wide, high), Qt.IntersectClip)      # under the headers
         for px, _ in self.heads:
@@ -1892,14 +1897,19 @@ class Grid(QWidget):
             p.drawText(flag, Qt.AlignCenter, label)
         p.restore()
         p.setClipRect(QRectF(ox, oy + HEADER_H, HEADER_W, high), Qt.IntersectClip)
-        ends = {}
-        for key, r in self.meters().items():
-            level = self.main.level(key)
-            draw_meter(p, r, level)
-            ends[key] = meter_ends(level, r.width(), Z * self.devicePixelRatioF())
-        for key, g, at, hue in self.faders():
-            self.draw_fader(p, key, g, at, QColor(hue))
-            ends["fader", key] = self.fader_looks(key)
+        ends = dict(self.drawn[1])          # of those that are not drawn now, what was drawn last is still there
+
+        def shows(r):
+            return region.intersects(QRect(int(r.x() * Z) - 3, int(r.y() * Z) - 3, int(r.width() * Z) + 7, int(r.height() * Z) + 7))
+        for key, r in self.meters(rows).items():
+            if shows(r):
+                level = self.main.level(key)
+                draw_meter(p, r, level)
+                ends[key] = meter_ends(level, r.width(), Z * self.devicePixelRatioF())
+        for key, g, at, hue in self.faders(rows):
+            if shows(QRectF(ox + 8, g.y() - 24, HEADER_W - 12, 58 if isinstance(key, tuple) else 40)):
+                self.draw_fader(p, key, g, at, QColor(hue))
+                ends["fader", key] = self.fader_looks(key)
         self.drawn = (list(self.heads), ends)
 
     def draw_fader(self, p, key, g, at, hue):
@@ -3384,6 +3394,8 @@ class Ribbon(QWidget):
         self.lanes = []
         self.rows = 1
         self.board, self.starts, self.tw, self.th = (), (), 24.0, 17.0
+        # As in the arrangement, all but the playhead is kept as a picture, which is drawn again when what is lit changes.
+        self.still, self.still_of, self.moving, self.at = None, None, False, None
         self.handles = Handles(self)
         self.setFont(mono(11))
         self.setMouseTracking(True)
@@ -3466,14 +3478,70 @@ class Ribbon(QWidget):
         sections = self.main.project.sections
         return QColor(SECTION_COLOURS[sections.index(section) % len(SECTION_COLOURS)] if section in sections else DIM)
 
+    def update(self, *_):
+        """Something has changed: everything is to be drawn afresh."""
+        self.still = None
+        super().update()
+
+    def beat(self):
+        return self.main.player.position if self.main.player else None
+
+    def picture_of(self, beat):
+        """What the picture depends on that can change without update( ) being called."""
+        now = () if beat is None else tuple(i for i, (_, part) in enumerate(self.lanes) if part.start <= beat < part.end)
+        return self.width(), self.height(), Z, self.devicePixelRatioF(), now, self.lit(beat), self.main.selection
+
+    def head(self, beat):
+        """Where the playhead is, to a quarter of a screen pixel, or None at rest."""
+        if beat is None:
+            return None
+        left, k, m = self.span()
+        fine = Z * self.devicePixelRatioF() * 4
+        return round((left + m.seconds(beat) * k) * fine) / fine
+
+    def frame(self):
+        """Many times a second: move the playhead, and draw the rest again only if what is lit has changed."""
+        if not self.isVisible():
+            return
+        beat = self.beat()
+        if self.still is None or self.still_of != self.picture_of(beat):
+            return self.update()
+        x = self.head(beat)
+        if x != self.at:
+            self.moving = True
+            for edge in (self.at, x):
+                if edge is not None:
+                    super().update(QRect(int(edge * Z) - 3, 0, 7, self.height()))
+
     @painted
     def paintEvent(self, _, p):
+        beat, (moving, self.moving) = self.beat(), (self.moving, False)
+        of = self.picture_of(beat)
+        if not moving or self.still is None or self.still_of != of:
+            fine = self.devicePixelRatioF()
+            self.still = QPixmap(max(1, round(self.width() * fine)), max(1, round(self.height() * fine)))
+            self.still.setDevicePixelRatio(fine)
+            self.still_of = of
+            q = QPainter(self.still)
+            try:
+                self.draw_still(q, beat)
+            finally:
+                q.end()
+        p.drawPixmap(0, 0, self.still)
+        self.at = self.head(beat)
+        if self.at is not None:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.scale(Z, Z)
+            p.setPen(QPen(QColor("#ffffff"), 1.5))
+            p.drawLine(QPointF(self.at, 3), QPointF(self.at, self.height() / Z - 3))
+
+    def draw_still(self, p, beat):
+        """Everything but the playhead."""
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor(BG))
         p.scale(Z, Z)
         main, score = self.main, self.main.score
         left, k, m = self.span()
-        beat = main.player.position if main.player else None
         chosen = main.sel_section()
 
         # the chip that opens the form's code
@@ -3533,11 +3601,6 @@ class Ribbon(QWidget):
                     last = x
         total = m.seconds(end)
         p.drawText(QRectF(self.width() / Z - 60, top, 52, self.TEMPO - 6), Qt.AlignRight | Qt.AlignBottom, f"{int(total // 60)}:{int(total % 60):02d}")
-
-        if beat is not None:
-            x = left + m.seconds(beat) * k
-            p.setPen(QPen(QColor("#ffffff"), 1.5))
-            p.drawLine(QPointF(x, 3), QPointF(x, self.height() / Z - 3))
 
     def lit(self, beat):
         """Where the form's playheads stand at this beat: {(column, row): playhead number}."""
@@ -5646,10 +5709,11 @@ class Main(QMainWindow):
                 "title": "tesserae · {} · {}".format(Path(self.path).stem if self.path else "Untitled", what)}
         part, metre, bar = kept["part"], kept["metre"], kept["bar"]
         local = float(beat - part.start) if part and beat is not None else None
+        deep = getattr(getattr(self, "stage", None), "shows", None) in stage.DEEP      # no code is seen there, so none is looked at
         rows = []
         for track, colour, r, notes, source in kept["tracks"]:
             says = ""
-            if r and local is not None and not r.error:
+            if r and local is not None and not r.error and not deep:
                 j = bisect.bisect_right(r.trace, (local, float("inf")))
                 for at, until, _, a, b, _, _ in reversed(r.trace[max(0, j - 60):j]):
                     if until > local and b > a:
@@ -5661,6 +5725,9 @@ class Main(QMainWindow):
         if kept["shown"] is not None and local is not None:         # following the song: every track's code
             panels = []
             for name, own, r, code, asks in kept["shown"]:
+                if deep:
+                    panels.append(stage.Panel(name, own, code, None, (), (), ""))
+                    continue
                 j = bisect.bisect_right(r.trace, (local, float("inf")))
                 lit = tuple(sorted({(a, min(b, len(code)), own if h == 0 else TRACK_COLOURS[h % len(TRACK_COLOURS)])
                                     for at, until, h, a, b, _, _ in r.trace[max(0, j - 400):j]
@@ -7518,28 +7585,29 @@ class Main(QMainWindow):
             self.frames.setInterval(wait)
 
     def next_frame(self):
-        self.read_levels()
-        if self.player and self.player.playing:
+        if not self.read_levels() and self.player and self.player.playing:
             self.grid.frame()
         if self.stage:
             self.stage.frame()
 
     def read_levels(self):
         """At every frame: take in how loud the sound says everything is, and ask again. It works them out afresh for each
-        block of sound it plays, about a hundred times a second. At rest with nothing sounding it is asked less often."""
+        block of sound it plays, about a hundred times a second. At rest with nothing sounding it is asked less often. True if
+        the arrangement has been given its frame with them."""
         now, playing = time.monotonic(), bool(self.player and self.player.playing)
         if not self.server or now - self.metered < (0.3 if self.acc["motion"] else 0.0 if playing or self.meters_lit else 0.1):
-            return
+            return False
         self.metered = now
         srv = self.server
         srv.drain()
         song = srv.peak("song")
-        self.take_levels({**({"left": song[0], "right": song[1]} if song else {}),
-                          **{key: srv.peak(key) for key in srv.mix.meters}}, now)
+        shown = self.take_levels({**({"left": song[0], "right": song[1]} if song else {}),
+                                  **{key: srv.peak(key) for key in srv.mix.meters}}, now)
         srv.ask_levels()
+        return shown
 
     def take_levels(self, peaks, now):
-        """peaks: meter -> amplitude, or None for one not heard from."""
+        """peaks: meter -> amplitude, or None for one not heard from. True if the arrangement has had its frame."""
         lit = False
         for key, amp in peaks.items():
             if amp is None:
@@ -7558,7 +7626,8 @@ class Main(QMainWindow):
                 if said != self.output.accessibleDescription():
                     self.level_said = now       # there to be asked for, and never read out unasked
                     self.output.setAccessibleDescription(said)
-        self.meters_lit = lit
+        drawn, self.meters_lit = lit or self.meters_lit, lit
+        return drawn
 
     def start_sound(self):
         self.levels.clear()
@@ -7674,7 +7743,7 @@ class Main(QMainWindow):
                 if not self.acc["motion"] or int(beat) != self.drawn_beat:      # reduced motion: once a beat
                     self.drawn_beat = int(beat)
                     self.show_where(beat)
-                    self.ribbon.update()
+                    self.ribbon.frame()
                     self.show_playheads(beat)
                     self.show_effects(beat)
             if self.server.failures:

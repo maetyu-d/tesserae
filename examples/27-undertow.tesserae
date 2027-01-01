@@ -2,8 +2,8 @@
   "tempo": 100,
   "beats_per_bar": 4,
   "seed": 7,
-  "setup": "// 27 · Undertow: arpeggios after Philip Glass, on supersaws, in the haze of My Bloody Valentine. In the first section the\n//   piece tapes its own eight chords. After that the arpeggios play on through a sea made of those tapes: slowed, turned\n//   backwards, blurred, stacked into a wall, and taped again. A flute sings in the haze, and one worn break drags and slips under it.\n// New here: one list of chords for each section, which the notes and the tapes both follow, so that they always agree;\n//   a tape of tapes; one def that bends the time of a whole break; slices added one at a time; SynthDefs kept in the project\n// Try: in a section's code, change the numbers in order: the whole section goes to those chords. In the form, tempo(84).\n// Next: 28 · Vinegar Engine\n\n// Play it from the top: the tapes are made in the last eight bars of Surface.\n\n// Semitones from the E above middle C\nscale(\\chromatic, root: E4)\ndef number = bar + 1\n// Which chord each bar has, from 0 to 7. Every section but the first says its own\ndef order = bar\n// Eight chords: E, C sharp minor, A, A minor, E over G sharp, F sharp minor, C, B. Each moves as few notes as it can from\n// the one before; A minor and C are borrowed from E minor\ndef now = seq(order, [4, 7, 11, 14], [4, 7, 11, 12], [4, 7, 9, 12], [2, 5, 8, 12], [4, 7, 11, 16], [5, 9, 12, 16], [7, 8, 12, 14], [5, 9, 12, 14])\ndef root = seq(order, 0, -3, -7, -7, -8, -10, -4, -5)\ndef third = seq(order, 4, 3, 4, 3, 3, 3, 4, 5)\n// the tune has two notes to a bar, of three beats and one. On A minor the C sharp before it falls to C\ndef long = seq(order, 19, 16, 21, 20, 19, 17, 19, 24)\ndef short = seq(order, 16, 14, 19, 17, 16, 21, 26, 23)\ndef tune = steps([long, short], step: [3, 1])\n// the tapes, a chord to each\ndef tape = seq(order, \\c1, \\c2, \\c3, \\c4, \\c5, \\c6, \\c7, \\c8)\n// How much of the wall there is, from 0 to 1. Each section says how it rises and drains away, a bar at a time, so that\n// no section cuts off the one before\ndef surge = 0\ndef rise = 0\n// The machine the breaks play on. pieces is which sixteenths of the loop a bar is made of, out of 32, so a loop can jump or catch.\n// pull is where in the bar each of its beats lands, so a bar can drag, or hurry, or run down. sag is how far the pitch has sunk,\n// and half is 1 where the loop plays at half its pace, two bars becoming four\ndef pieces = opening\ndef pull = steady\ndef half = 0\ndef sag = 0\ndef gasps = 0\ndef spills = 0\ndef opening = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]\ndef answer = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]\ndef steady = [0, 0.25, 0.5, 0.75, 1]\ndef worn(p) = seq(half, p.cut(32, pieces), p.stretch(2).cut(4, [bar % 4])).warp(pull)\nwet = 0.24\n// The hall is for the sea of chords, the wall and the flutes. The breaks have a small room of their own, so that they stay near\nfx(\\hall, to: \\sea, time: 7, damp: 0.35, mix: wet)\nfx(\\hall, to: \\wall, time: 7, damp: 0.35, mix: wet)\nfx(\\hall, to: \\air, time: 5, damp: 0.45, mix: wet * 0.8)\n// the wall is driven and blurred as one sound, so that its layers run together like paint; it breathes with the kick\nfx(\\highpass, to: \\wall, cutoff: 45, res: 0)\nfx(\\drive, to: \\wall, gain: 7, tone: 10000)\nfx(\\smear, to: \\wall, time: 2, mix: 0.4)\nfx(\\eq, to: \\wall, mid: -4, midfreq: 300, upper: 2, upperfreq: 3000, high: 4, highfreq: 7000)\nfx(\\chorus, to: \\wall, rate: 0.15, depth: 0.007, mix: 0.4)\n// Room for the breaks and the flute: the sea and the wall dip under each kick, and give up just the pitches the flute is on\nfx(\\duck, to: \\wall, by: \\kick, depth: 6, thresh: 0.03, release: 0.4)\nfx(\\duck, to: \\sea, by: \\kick, depth: 4, thresh: 0.03, release: 0.4)\nfx(\\carve, to: \\wall, by: \\flute, depth: 6, thresh: 0.01, release: 0.3)\nfx(\\carve, to: \\sea, by: \\flute, depth: 5, thresh: 0.01, release: 0.3)\n// the breaks are squeezed, put through an old sampler, warmed, wavered like a worn reel, and put in a room of their own\nfx(\\compress, to: \\breaks, thresh: 0.15, ratio: 3, attack: 0.012, release: 0.12, gain: 2.1)\nfx(\\crush, to: \\breaks, bits: 10, rate: 24000, mix: 0.5)\nfx(\\drive, to: \\breaks, gain: 2.6, tone: 10000)\nfx(\\eq, to: \\breaks, low: -1, lowfreq: 90, upper: 4, upperfreq: 3000, high: 3)\nfx(\\chorus, to: \\breaks, rate: 0.4, depth: 0.004, mix: 0.3)\nfx(\\reverb, to: \\breaks, room: 0.5, damp: 0.5, mix: 0.13)\nfx(\\compress, to: \\all, thresh: 0.5, ratio: 2.5, attack: 0.03, release: 0.3, gain: 0.85)\n",
-  "form": "// quiet and opening out; sinking; a slow wave; drifting, nearly nothing; and everything, then away\ntempo(100) | Surface(wet: 0.22) | Below(wet: 0.3) | Flood(wet: 0.28) | Drift(wet: 0.34) | Tide(wet: 0.28) | @\n",
+  "setup": "// 27 · Undertow: arpeggios after Philip Glass, on supersaws, in the haze of My Bloody Valentine. In the first section the\n//   piece tapes its own eight chords. After that the arpeggios play on through a sea made of those tapes: slowed, turned\n//   backwards, blurred, stacked into a wall, and taped again. A flute sings in the haze, and one worn break drags and slips under it.\n//   Between the first wave and the next is a dark room with a slow band in it, and when it is all over the band is still there.\n// New here: one list of chords for each section, which the notes and the tapes both follow, so that they always agree;\n//   a tape of tapes; one def that bends the time of a whole break; slices added one at a time; a section that is\n//   played twice and knows it, by visit; SynthDefs kept in the project\n// Try: in a section's code, change the numbers in order: the whole section goes to those chords. In the form, tempo(84).\n// Next: 28 · Vinegar Engine\n\n// Play it from the top: the tapes are made in the last eight bars of Surface.\n\n// Semitones from the E above middle C\nscale(\\chromatic, root: E4)\ndef number = bar + 1\n// Which chord each bar has, from 0 to 7. Every section but the first says its own\ndef order = bar\n// Eight chords: E, C sharp minor, A, A minor, E over G sharp, F sharp minor, C, B. Each moves as few notes as it can from\n// the one before; A minor and C are borrowed from E minor\ndef now = seq(order, [4, 7, 11, 14], [4, 7, 11, 12], [4, 7, 9, 12], [2, 5, 8, 12], [4, 7, 11, 16], [5, 9, 12, 16], [7, 8, 12, 14], [5, 9, 12, 14])\ndef root = seq(order, 0, -3, -7, -7, -8, -10, -4, -5)\ndef third = seq(order, 4, 3, 4, 3, 3, 3, 4, 5)\n// the tune has two notes to a bar, of three beats and one. On A minor the C sharp before it falls to C\ndef long = seq(order, 19, 16, 21, 20, 19, 17, 19, 24)\ndef short = seq(order, 16, 14, 19, 17, 16, 21, 26, 23)\ndef tune = steps([long, short], step: [3, 1])\n// the tapes, a chord to each\ndef tape = seq(order, \\c1, \\c2, \\c3, \\c4, \\c5, \\c6, \\c7, \\c8)\n// How much of the wall there is, from 0 to 1. Each section says how it rises and drains away, a bar at a time, so that\n// no section cuts off the one before\ndef surge = 0\ndef rise = 0\n// and how near the band in the dark room is\ndef near = 1\n// The machine the breaks play on. pieces is which sixteenths of the loop a bar is made of, out of 32, so a loop can jump or catch.\n// pull is where in the bar each of its beats lands, so a bar can drag, or hurry, or run down. sag is how far the pitch has sunk,\n// and half is 1 where the loop plays at half its pace, two bars becoming four\ndef pieces = opening\ndef pull = steady\ndef half = 0\ndef sag = 0\ndef gasps = 0\ndef spills = 0\ndef opening = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]\ndef answer = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]\ndef steady = [0, 0.25, 0.5, 0.75, 1]\ndef worn(p) = seq(half, p.cut(32, pieces), p.stretch(2).cut(4, [bar % 4])).warp(pull)\nwet = 0.24\n// The hall is for the sea of chords, the wall and the flutes. The breaks have a small room of their own, so that they stay near\nfx(\\hall, to: \\sea, time: 7, damp: 0.35, mix: wet)\nfx(\\hall, to: \\wall, time: 7, damp: 0.35, mix: wet)\nfx(\\hall, to: \\air, time: 5, damp: 0.45, mix: wet * 0.8)\n// the wall is driven and blurred as one sound, so that its layers run together like paint; it breathes with the kick\nfx(\\highpass, to: \\wall, cutoff: 45, res: 0)\nfx(\\drive, to: \\wall, gain: 7, tone: 10000)\nfx(\\smear, to: \\wall, time: 2, mix: 0.4)\nfx(\\eq, to: \\wall, mid: -4, midfreq: 300, upper: 0.5, upperfreq: 3000, high: 4, highfreq: 7000)\nfx(\\chorus, to: \\wall, rate: 0.15, depth: 0.007, mix: 0.4)\n// Room for the breaks and the flute: the sea and the wall dip under each kick, and give up just the pitches the flute is on\nfx(\\duck, to: \\wall, by: \\kick, depth: 6, thresh: 0.03, release: 0.4)\nfx(\\duck, to: \\sea, by: \\kick, depth: 4, thresh: 0.03, release: 0.4)\nfx(\\carve, to: \\wall, by: \\flute, depth: 6, thresh: 0.01, release: 0.3)\nfx(\\carve, to: \\sea, by: \\flute, depth: 5, thresh: 0.01, release: 0.3)\n// the breaks are squeezed, put through an old sampler, warmed, wavered like a worn reel, and put in a room of their own\nfx(\\compress, to: \\breaks, thresh: 0.15, ratio: 3, attack: 0.012, release: 0.12, gain: 2.1)\nfx(\\crush, to: \\breaks, bits: 10, rate: 24000, mix: 0.5)\nfx(\\drive, to: \\breaks, gain: 2.6, tone: 10000)\nfx(\\eq, to: \\breaks, low: -1, lowfreq: 90, upper: 6, upperfreq: 3000, high: 3)\nfx(\\chorus, to: \\breaks, rate: 0.4, depth: 0.004, mix: 0.3)\nfx(\\reverb, to: \\breaks, room: 0.5, damp: 0.5, mix: 0.13)\n// the band in the dark room is close to the ear, on a tape a little slow and a little dull, with a long tail behind it\nfx(\\compress, to: \\room, thresh: 0.2, ratio: 2.5, attack: 0.02, release: 0.25, gain: 1.05)\nfx(\\drive, to: \\room, gain: 1.8, tone: 8000)\nfx(\\eq, to: \\room, low: 1.5, lowfreq: 90, mid: -2, midfreq: 350)\nfx(\\chorus, to: \\room, rate: 0.23, depth: 0.003, mix: 0.25)\nfx(\\hall, to: \\room, time: 4.5, damp: 0.55, mix: wet * 0.7)\n// what is cut out of the tape at the end is squeezed hard and has no room round it at all\nfx(\\highpass, to: \\scrap, cutoff: 90, res: 0)\nfx(\\compress, to: \\scrap, thresh: 0.12, ratio: 4, attack: 0.004, release: 0.08, gain: 2)\nfx(\\drive, to: \\scrap, gain: 2.5, tone: 12000)\nfx(\\eq, to: \\scrap, mid: -2, midfreq: 400, upper: 3, upperfreq: 3000, high: 4)\nfx(\\compress, to: \\all, thresh: 0.5, ratio: 2.5, attack: 0.03, release: 0.3, gain: 0.85)\n",
+  "form": "// quiet and opening out; a dark room; a slow wave; drifting, nearly nothing; everything, then away; and the dark room again,\n// where the band gets faster and faster until it is at twice the pace,\n// and then comes apart\ntempo(100) | Surface(wet: 0.22) | Below(wet: 0.3) | Flood(wet: 0.28) | Drift(wet: 0.34) | Tide(wet: 0.28) | tempo(200, beats: 64) | Below(wet: 0.34) | tempo(240, beats: 168) | Splinter(wet: 0.1) | @\n",
   "tracks": [
     {
       "id": 6,
@@ -126,7 +126,7 @@
       "id": 19,
       "name": "spill",
       "instrument": "snareOto309",
-      "code": "// strokes that run down like a dropped ball, each gap longer than the one before, and falling in pitch as the reel slows\nbus(\\breaks)\nscale(\\midi)\ndef fall() { note(curve([52, 45]), hits: 7, step: 2, rush: 1/4, rel: 0.07, amp: curve([0.13, 0.05]), accent: rise) }\n",
+      "code": "// strokes that run down like a dropped ball, each gap longer than the one before, and falling in pitch as the reel slows\nbus(\\breaks)\nscale(\\midi)\ndef fall() { note(curve([52, 45]), hits: 7, step: 2, rush: 1/4, rel: 0.07, amp: curve([0.13, 0.05]), accent: rise) }\n// and the same stroke so many times, climbing, until it is a tone\ndef rattle(many, size, low, high) { note(curve([low, high]), hits: many, step: size, rel: 0.04, amp: curve([0.03, 0.1]), accent: rise) }\n",
       "gain": 0.9,
       "mute": false,
       "solo": false
@@ -247,6 +247,96 @@
       "gain": 0.8,
       "mute": false,
       "solo": false
+    },
+    {
+      "id": 33,
+      "name": "sax",
+      "instrument": "smokeSax",
+      "code": "// A tenor saxophone, low and close, more breath than tone. It plays one chorus of a blues and leaves as much out as it can\nset(amp: 0.3, att: 0.16, rel: 0.55, air: 0.6, pan: 0.12, glide: 1/6, bend: wow(0.07, 6), late: 1/10)\nfx(\\ping, beats: 4/3, feedback: 0.3, tone: 2200, mix: 0.14)\nfx(\\smear, time: 2, mix: 0.16)\nbus(\\room)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 34,
+      "name": "keys",
+      "instrument": "smokeKeys",
+      "code": "// An electric piano with worn tines: the chord, and then its echo, a little before the fourth beat\nset(amp: 0.25, att: 0.014, bell: 0.08, tone: 2000, rel: 1.4, pan: -0.12, late: 1/16)\nfx(\\smear, time: 3, mix: 0.2)\nbus(\\room)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 35,
+      "name": "double bass",
+      "instrument": "nightBass",
+      "code": "// two or three notes to a bar and the last one leans on the next, a semitone over or under it\nset(amp: 0.28, rel: 0.3, glide: 1/12)\nbus(\\room)\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 36,
+      "name": "ride",
+      "instrument": "darkRide",
+      "code": "// the cymbal of someone who is thinking about something else\nset(pan: 0.3, late: 1/24)\nbus(\\room)\n",
+      "gain": 0.556,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 37,
+      "name": "brushes",
+      "instrument": "brush",
+      "code": "// two and four, late, and the breath of the others between them\nset(tap: 1, att: 0.002, rel: 0.25, hold: 1/4, pan: -0.1, late: 1/10)\nbus(\\room)\n",
+      "gain": 0.7149,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 38,
+      "name": "swirl",
+      "instrument": "brush",
+      "code": "// the other brush goes round and round on the skin, once to a slow beat. It is the first of the band to arrive\nset(tap: 0, att: 0.6, rel: 1.2, round: 0.833, pan: 0)\nbus(\\room)\n",
+      "gain": 0.6355,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 39,
+      "name": "soft kick",
+      "instrument": "kick_oto309",
+      "code": "// a foot, more than a drum\nset(amp: 0.3, att: 0.012, rel: 0.5, noiseAmp: 0.1, pulseAmp: 0.15, filterHarmonic: 1, preamp: 1)\nscale(\\midi)\nbus(\\room)\n",
+      "gain": 0.6355,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 40,
+      "name": "memory",
+      "instrument": "boustroTone",
+      "code": "// The second time, the first time is there too, off the tape: the band at half speed, and then backwards, each bar under its own\nfx(\\lowpass, cutoff: 1500, res: 0)\nfx(\\smear, time: 4, mix: 0.6)\nbus(\\sea)\ndef recall(part, fast, loud) { if(visit < 1, { rest(8) }, { replay(\\blue, slice: part, slices: 4, speed: fast, step: 8, amp: loud) }) }\n",
+      "gain": 0.8,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 42,
+      "name": "splice",
+      "instrument": "boustroTone",
+      "code": "// The band, in pieces. \\noir is twenty-eight beats of it, so a slice out of 112 is a sixteenth, and out of 56 an eighth.\n// The chords begin at 0, 32, 64 and 96 sixteenths, and there are brushes two beats after each\nbus(\\scrap)\ndef chop(list) { replay(\\noir, slices: 112, order: list, step: 1/4, hold: 1/4) }\ndef lump(list) { replay(\\noir, slices: 56, order: list, step: 1/2, hold: 1/2) }\n// one eighth again and again, climbing or falling\ndef zip(part, many, size, to) { replay(\\noir, slice: part, slices: 56, hits: many, step: size, hold: size / many, pitch: curve([0, to])) }\ndef flip(part, size) { replay(\\noir, slice: part, slices: 28, speed: -1, step: size) }\n// a hand on the reel\ndef brake(part, size) { replay(\\noir, slice: part, slices: 28, hits: 6, step: size, hold: size / 6, pitch: curve([0, -9])) }\ndef halt(part, size) { replay(\\noir, slice: part, slices: 28, hits: 3, step: size, hold: size / 3, pitch: curve([-11, -24])) }\n",
+      "gain": 0.62,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "id": 43,
+      "name": "torn",
+      "instrument": "boustroTone",
+      "code": "// The splicing, taped with the breaks on top of it, and spliced: an octave up, so that an eighth of it is a sixteenth long\nbus(\\scrap)\nfx(\\crush, bits: 9, rate: 16000, mix: 0.5)\ndef tear(list) { replay(\\torn, slices: 56, order: list, step: 1/2, hold: 1/4, speed: 2, pan: [-0.5, 0.5, 0]) }\ndef grind(part, many, size, to) { replay(\\torn, slice: part, slices: 28, hits: many, step: size, hold: size / many, pitch: curve([0, to]), pan: curve([-0.6, 0.6])) }\n",
+      "gain": 0.24,
+      "mute": false,
+      "solo": false
     }
   ],
   "sections": [
@@ -259,8 +349,8 @@
     {
       "id": 2,
       "name": "Below",
-      "bars": 16,
-      "code": "// the tapes at half speed, an octave down, with the same tapes backwards under them. The arpeggios sink into it\ndef order = seq(bar, 0, 0, 2, 2, 3, 3, 4, 4, 6, 6, 5, 5, 7, 7, 7, 7)\ndef surge = seq(bar, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.02, 0.04, 0.07, 0.11, 0.15, 0.18)\n"
+      "bars": 24,
+      "code": "// A blues of twelve bars in C sharp minor at half the pace, so each of them is two of these. The band plays by the light of the\n// tapes, which are at half speed under it. The second time, visit is 1: the flute sings with the saxophone, the form has it speed up, and it ends here\ndef order = seq(bar, 1, 1, 3, 3, 1, 1, 2, 2, 5, 5, 5, 5, 1, 1, 1, 1, 3, 3, 6, 6, 7, 7, seq(visit, 7, 1), seq(visit, 7, 1))\ndef surge = seq(visit, seq(bar, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.02, 0.04, 0.07, 0.11, 0.15, 0.18), 0)\n// the band comes in as if a door were opening, and more slowly the second time\ndef near = seq(visit, seq(bar, 0.75, 0.75, 0.88, 0.88, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1), seq(bar, 0.4, 0.4, 0.52, 0.52, 0.64, 0.64, 0.76, 0.76, 0.88, 0.88, 1, 1, 1.04, 1.04, 1.08, 1.08, 1.12, 1.12, 1.15, 1.15, 1.15, 1.15, 1.15, 1.15))\n// where the four slow beats of each bar land: the drummer leans back, and twice nearly stops\ndef lean = seq(bar, even, even, even, even, behind, behind, even, even, behind, behind, even, even, behind, behind, stopping, stopping, even, even, behind, behind, behind, behind, stopping, stopping)\ndef even = [0, 0.255, 0.5, 0.755, 1]\ndef behind = [0, 0.265, 0.505, 0.77, 1]\ndef stopping = [0, 0.235, 0.48, 0.745, 1]\n"
     },
     {
       "id": 3,
@@ -279,6 +369,13 @@
       "name": "Tide",
       "bars": 32,
       "code": "// the arpeggios come back, and the wall rises over them, this time from the tapes of the wall. Then A, A minor, and home\ndef order = seq(bar, 0, 1, 2, 3, 4, 5, 6, 7, 2, 3, 5, 7, 0, 2, 3, 4, 6, 5, 7, 7, 2, 2, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0)\ndef surge = seq(bar, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.13, 0.18, 0.26, 0.38, 0.54, 0.74, 0.9, 1, 1, 1, 1, 1, 1, 0.72, 0.52, 0.37, 0.26, 0.18, 0.12, 0.08, 0.05, 0.03, 0.02, 0, 0)\n// how much of the breaks there is, and a filter that brings them up from under water and lets them sink, two bars a step\ndef rise = seq(bar, 0, 0, 0.12, 0.2, 0.3, 0.4, 0.5, 0.6, 0.62, 0.7, 0.8, 0.9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.88, 0.74, 0.58, 0.42, 0.28, 0.15, 0.08, 0, 0, 0, 0)\nfx(\\lowpass, to: \\breaks, res: 0.1, cutoff: over([400, 600, 1200, 2800, 6000, 11000, 15000, 15000, 15000, 15000, 13000, 7000, 3000, 1200, 500, 400, 400]))\n// half speed until bar 8; the loop; at the top it is caught, tripped and turned over; and half speed again to the end\ndef pieces = seq(bar, opening, opening, opening, opening, opening, opening, opening, opening, opening, answer, opening, [0, 1, 2, 3, 4, 5, 4, 5, 4, 5, 10, 11, 12, 13, 14, 15], opening, [0, 1, 10, 11, 4, 5, 6, 7, 0, 1, 10, 7, 12, 13, 12, 15], [16, 17, 18, 19, 20, 21, 22, 16, 17, 18, 19, 20, 21, 22, 28, 31], [0, 1, 2, 3, 4, 5, 4, 5, 4, 5, 10, 11, 12, 13, 14, 15], opening, [0, 3, 2, 1, 4, 7, 6, 5, 10, 11, 9, 10, 12, 15, 14, 13], [16, 17, 18, 19, 20, 21, 22, 16, 17, 18, 19, 20, 21, 22, 28, 31], [0, 1, 2, 3, 4, 5, 4, 5, 4, 5, 10, 11, 12, 13, 14, 15], opening, opening, opening, opening, opening, opening, opening, opening, opening, opening, opening, opening)\ndef pull = seq(bar, [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], steady, steady, steady, steady, steady, [0, 0.26, 0.505, 0.765, 1], [0, 0.27, 0.5, 0.73, 1], [0, 0.17, 0.38, 0.65, 1], steady, [0, 0.26, 0.505, 0.765, 1], [0, 0.27, 0.5, 0.73, 1], [0, 0.17, 0.38, 0.65, 1], steady, [0, 0.29, 0.55, 0.79, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.17, 0.38, 0.65, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1], [0, 0.26, 0.505, 0.765, 1])\ndef sag = seq(bar, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -2, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1)\ndef half = seq(bar, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)\ndef gasps = seq(bar, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\ndef spills = seq(bar, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n"
+    },
+    {
+      "id": 41,
+      "name": "Splinter",
+      "bars": 24,
+      "code": "// Seven beats to a bar, and faster still. Nobody plays a note of jazz here: it is all off a tape of seven bars\n// near the end of the blues. Bars 5 to 8 are taped as well, with the breaks that are over them, and cut up in their turn from bar 13\ndef order = seq(bar, 1, 1, 3, 6, 7, 1, 3, 6, 3, 3, 7, 7, 3, 6, 7, 1, 3, 6, 7, 1, 3, 7, 1, 1)\n// the worn break from Flood, in sixteenths, at more than twice the speed it was worn at\ndef jolt = [0, 1, 2, 3, 4, 5, 10, 7, 4, 9, 10, 11, 12, 13, 0, 1, 4, 5, 10, 10, 12, 13, 4, 15, 0, 7, 12, 15]\ndef skid = [0, 10, 4, 4, 7, 10, 12, 9, 0, 0, 4, 5, 10, 12, 12, 15, 4, 7, 0, 10, 20, 20, 22, 25, 28, 31, 28, 28]\ndef spit = [16, 17, 20, 20, 19, 20, 25, 26, 28, 28, 16, 19, 20, 22, 12, 12, 10, 12, 0, 4, 10, 4, 7, 12, 4, 4, 12, 12]\ndef trip = [0, 1, 2, 4, 5, 6, 0, 1, 2, 4, 5, 6, 0, 1, 12, 13, 14, 12, 13, 14, 10, 11, 12, 15, _, _, _, 4]\ndef limp = [0, _, _, _, _, _, _, 14, _, _, _, _, _, _, 12, _, _, _, _, 9, _, _, _, _, _, _, 10, _]\ndef nothing = [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _]\ndef pieces = seq(bar, nothing, jolt, jolt, skid, jolt, spit, trip, skid, limp, limp, limp, limp, spit, jolt, trip, skid, spit, trip, skid, nothing, spit, spit, nothing, nothing)\ndef rise = seq(bar, 0.5, 0.72, 0.75, 0.78, 0.8, 0.84, 0.88, 0.92, 0.7, 0.7, 0.7, 0.7, 0.8, 0.82, 0.85, 0.88, 0.9, 0.93, 0.96, 1, 1, 1.05, 1, 1)\n",
+      "beats": 7
     }
   ],
   "cells": [
@@ -290,7 +387,7 @@
     {
       "track": 6,
       "section": 2,
-      "code": "// from bar 9 it comes back from a long way off\nif(number < 9, { rest(4) }, { play(arp(now, \\updown, step: 1/3), att: 0.06, cutoff: 500 + (bar - 8) * 180, amp: 0.05 + (bar - 8) * 0.055, accent: [1, 0.7, 0.8, 0.9, 0.7, 0.8]) })\n"
+      "code": "// from bar 17 it comes back from a long way off; the second time it has half as many\n// notes, and as the song is twice as fast by then, it is back at the speed it began the piece with\nif(number < 17, { rest(4) }, { if(visit < 1,\n  { play(arp(now, \\updown, step: 1/3), att: 0.06, cutoff: 500 + (bar - 16) * 180, amp: 0.05 + (bar - 16) * 0.055, accent: [1, 0.7, 0.8, 0.9, 0.7, 0.8]) },\n  { if(number < 23, { play(arp(now, \\updown, step: 2/3), att: 0.03, cutoff: 900 + (bar - 16) * 350, amp: 0.16 + (bar - 16) * 0.05) }, { rest(4) }) }) })\n"
     },
     {
       "track": 6,
@@ -340,7 +437,7 @@
     {
       "track": 9,
       "section": 2,
-      "code": "// under the end of it\nif(number < 11, { rest(8) }, { note([root - 24, root - 12], step: 8, hold: 8, att: 2, cutoff: 260, amp: 0.05 + (bar - 10) * 0.035) })\n"
+      "code": "// under the end of it, the first time\nif(number < 19, { rest(8) }, { if(visit < 1, { note([root - 24, root - 12], step: 8, hold: 8, att: 2, cutoff: 260, amp: 0.05 + (bar - 18) * 0.035) }, { rest(8) }) })\n"
     },
     {
       "track": 9,
@@ -365,7 +462,7 @@
     {
       "track": 10,
       "section": 2,
-      "code": "// rising into Flood\nif(number < 11, { rest(8) }, { note(now - 12, step: 8, hold: 8, att: 2, bend: wow(0.45, 4), cutoff: 900 + (bar - 10) * 350, amp: 0.02 + (bar - 10) * 0.014) })\n"
+      "code": "// rising into Flood\nif(number < 19, { rest(8) }, { if(visit < 1, { note(now - 12, step: 8, hold: 8, att: 2, bend: wow(0.45, 4), cutoff: 900 + (bar - 18) * 350, amp: 0.02 + (bar - 18) * 0.014) }, { rest(8) }) })\n"
     },
     {
       "track": 10,
@@ -405,7 +502,7 @@
     {
       "track": 13,
       "section": 2,
-      "code": "// alone over the slow tapes, two bars to a chord\nplay(steps([_, 16, 12, 9, 12, 8, 7, 5, 4, 11, _, 14, 15, 7, _, 16, 14, 9, 5, 14, 12, 11, 9, 7], step: [10, 3, 1, 2, 1, 3, 2, 2, 2, 4, 2, 3, 1, 2, 2, 3, 1, 2, 2, 4, 2, 4, 2, 4]), att: 0.2, rel: 1.4, bend: wow(0.14, 5), amp: 0.24)\n"
+      "code": "// Across the room. The first time it only answers, where the saxophone takes a breath; the second time the two sing together\nplay(seq(visit,\n  steps([_, 16, 14, _, 12, 11, 14, _, 11, 7, _, 9, 12, 14], step: [28, 3, 1, 12, 2, 1, 1, 10, 3, 3, 27, 2, 1, 2]),\n  steps([_, 16, 14, 12, 11, 7, 9, 12, 16, 14, 12, 11, 15, 14, 16, 17, 12, 19, 14, 14, 12, 11, 16], step: [4, 4, 5, 3, 6, 2, 8, 5, 3, 6, 2, 4, 1, 3, 8, 4, 4, 5, 3, 4, 4, 3, 5])),\n  att: 0.25, rel: 1.8, bend: wow(0.14, 5), amp: seq(visit, 0.2, 0.26))\n"
     },
     {
       "track": 13,
@@ -460,7 +557,7 @@
     {
       "track": 16,
       "section": 3,
-      "code": "play(worn(loop), accent: rise, bend: sag)\n"
+      "code": "play(worn(loop), accent: rise * 1.35, bend: sag)\n"
     },
     {
       "track": 16,
@@ -470,12 +567,12 @@
     {
       "track": 16,
       "section": 5,
-      "code": "play(worn(loop), accent: rise, bend: sag)\n"
+      "code": "// harder at the top, where the wall is at its fullest\nplay(worn(loop), accent: rise * (1.15 + surge * 0.35), bend: sag)\n"
     },
     {
       "track": 17,
       "section": 3,
-      "code": "play(worn(loop), accent: rise)\n"
+      "code": "play(worn(loop), accent: rise * 1.8)\n"
     },
     {
       "track": 17,
@@ -485,7 +582,7 @@
     {
       "track": 17,
       "section": 5,
-      "code": "play(worn(loop), accent: rise)\n"
+      "code": "play(worn(loop), accent: rise * (1.3 + surge * 0.7))\n"
     },
     {
       "track": 18,
@@ -525,12 +622,12 @@
     {
       "track": 22,
       "section": 2,
-      "code": "// they carry on from Surface, going away\nif(number < 9, { replay(tape, step: 4, amp: seq(bar, 1.9, 1.45, 1.1, 0.8, 0.55, 0.35, 0.2, 0.1)) }, { rest(4) })\n"
+      "code": "// they carry on from Surface, going away\nif(number < 9, { replay(tape, step: 4, amp: seq(bar, 1.8, 1.3, 0.85, 0.55, 0.34, 0.2, 0.12, 0.06) * seq(visit, 1, 0.2)) }, { rest(4) })\n"
     },
     {
       "track": 23,
       "section": 2,
-      "code": "// it comes up as the arpeggios go\nreplay(tape, speed: 1/2, step: 8, amp: seq(bar, 0.3, 0.3, 0.45, 0.45, 0.5, 0.5, 0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.5, 0.5, 0.55, 0.55))\n"
+      "code": "// it comes up as the arpeggios go, and stays low, like the lamp over the bar\nreplay(tape, speed: 1/2, step: 8, amp: seq(bar, 0.4, 0.4, 0.6, 0.6, 0.7, 0.7, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.7, 0.7, 0.65, 0.65, 0.6, 0.6, 0.55, 0.55))\n"
     },
     {
       "track": 23,
@@ -545,7 +642,7 @@
     {
       "track": 24,
       "section": 2,
-      "code": "rest(4) | replay(tape, speed: -1, step: 4, amp: 0.3)\n"
+      "code": "rest(4) | replay(tape, speed: -1, step: 4, amp: 0.36)\n"
     },
     {
       "track": 24,
@@ -565,7 +662,7 @@
     {
       "track": 25,
       "section": 2,
-      "code": "replay(tape, step: 4, amp: seq(bar, 0.15, 0.15, 0.12, 0.12, 0.1, 0.1, 0.1, 0.1, 0.12, 0.14, 0.16, 0.18, 0.25, 0.35, 0.5, 0.7))\n"
+      "code": "replay(tape, step: 4, amp: seq(visit, seq(bar, 0.15, 0.15, 0.12, 0.12, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.22, 0.27, 0.35, 0.5, 0.7), 0.2))\n"
     },
     {
       "track": 25,
@@ -585,7 +682,7 @@
     {
       "track": 26,
       "section": 2,
-      "code": "if(number < 9, { rest(4) }, { replay(tape, speed: 2, hits: 2, step: 4, amp: (bar - 8) * 0.04) })\n"
+      "code": "if(number < 17, { rest(4) }, { replay(tape, speed: 2, hits: 2, step: 4, amp: seq(visit, (bar - 16) * 0.04, 0.08)) })\n"
     },
     {
       "track": 26,
@@ -605,7 +702,7 @@
     {
       "track": 27,
       "section": 2,
-      "code": "rest(seq(t, 3, 5, 2)) | replay(tape, slice: twinkle, slices: 12, speed: 2, hold: 1/6, step: seq(t, 3, 2, 1), amp: 0.5)\n"
+      "code": "rest(seq(t, 3, 5, 2)) | replay(tape, slice: twinkle, slices: 12, speed: 2, hold: 1/6, step: seq(t, 3, 2, 1), amp: 0.3)\n"
     },
     {
       "track": 27,
@@ -681,12 +778,150 @@
       "track": 32,
       "section": 4,
       "code": "// at half speed each chord lasts two bars, as they all do here, so that it keeps to the rest\nreplay(\\wall, speed: 1/2, step: 32, amp: 0.07) | replay(\\crest, speed: 1/2, step: 32, amp: 0.07)\n"
+    },
+    {
+      "track": 21,
+      "section": 2,
+      "code": "// the band, in the fifth to eighth of its twelve bars, to be remembered by; and the second time the end of it, for cutting up\nrest(32) | if(visit < 1, { record(\\blue, beats: 32) }) | rest(32) | if(visit > 0, { record(\\noir, beats: 28) }) | rest(32)\n"
+    },
+    {
+      "track": 33,
+      "section": 2,
+      "code": "// the G natural before the G sharp, in the seventh of the twelve bars, is the blue one\ndef chorus = steps([_, 4, 7, 9, 8, 5, 2, 4, _, 0, 2, 4, _, 9, 7, 5, 4, 5, 2, _, 3, 4, -1, -3, _, 0, 5, 8, 7, 2, 3],\n  step: [2, 3, 1, 2, 5, 1, 2, 4, 2, 4/3, 2/3, 5, 4, 3, 4/3, 2/3, 2, 3, 4, 3, 2/3, 10/3, 2, 6, 3, 1, 2, 4, 3, 3, 2])\ndef leaving = steps([2, 0, -3, -5, _], step: [5, 1, 2, 5, 3])\ndef ending = steps([2, 0, -1, -3, _], step: [4, 2, 2, 7, 1])\nplay(chorus, amp: 0.28 * near, att: 16 / tempo) | play(seq(visit, leaving, ending), amp: 0.25 * near, att: 16 / tempo, rel: seq(visit, 0.55, 2.5))\n"
+    },
+    {
+      "track": 34,
+      "section": 5,
+      "code": "// the last four bars, under what is left of the arpeggios: somebody has sat down at the piano\nrest(112) | note(now - 12, step: 8, hold: 7.5, amp: 0.05) | note(now - 12, step: 8, hold: 7.5, amp: 0.09)\n"
+    },
+    {
+      "track": 34,
+      "section": 2,
+      "code": "// the last chord of the piece is left to ring\nnote(now - 12, step: 16/3, hold: 5, accent: near) | note(now - 12, step: 8/3, hold: 2.5, amp: 0.14, bell: 0.04, accent: near) | note(now - 12, step: 8, hold: 7.5 + visit * max(0, bar - 21) * 16, amp: 0.23, accent: near)\n"
+    },
+    {
+      "track": 35,
+      "section": 5,
+      "code": "// a C sharp under the E that is fading, which turns it into the next chord before it comes\nrest(120) | note(-27, step: 8, hold: 8, att: 0.15, amp: 0.09)\n"
+    },
+    {
+      "track": 35,
+      "section": 2,
+      "code": "def line = steps([-27, -20, -30, -31, -28, -27, -24, -32, -31, -33, -34, -27, -31, -34, -29, -28, -27, -27, -25, -24, -32, -31, -29, -28, -30, -29, -22, seq(visit, -30, -28)],\n  step: [5, 1, 2, 6, 2, 4, 2, 2, 6, 2, 5, 1, 2, 6, 1, 1, 8, 3, 1, 2, 2, 6, 2, 6, 2, 5, 1, 2])\nplay(line, accent: near) | note(seq(visit, -29, -27), step: 8, hold: 7.5 + visit * 16)\n"
+    },
+    {
+      "track": 36,
+      "section": 2,
+      "code": "// slow four, with the skip that makes it swing; only one and three for the first two bars\ndef time = steps([0, 0, 0, 0, 0, 0], step: [2, 4/3, 2/3, 2, 4/3, 2/3], amp: [0.2, 0.14, 0.07, 0.18, 0.13, 0.08], ping: [0.7, 0.5, 0.25, 0.6, 0.45, 0.3])\nif(number < 5, { play(steps([0, 0], step: 4, amp: [0.2, 0.15]), accent: near) }, { play(time.warp(lean), accent: near) })\n"
+    },
+    {
+      "track": 36,
+      "section": 3,
+      "code": "// it is heard a little longer, through the wall\nif(number < 5, { note(0, step: 2, amp: 0.13 - bar * 0.03) }, { rest(4) })\n"
+    },
+    {
+      "track": 37,
+      "section": 2,
+      "code": "def taps = steps([_, 0, 0, _, 0, 0, 0], step: [2, 4/3, 2/3, 4/3, 2/3, 4/3, 2/3], amp: [0.95, 0.24, 0.18, 1.05, 0.3, 0.2])\nif(number < 3, { rest(8) }, { play(taps.warp(lean), accent: near) })\n"
+    },
+    {
+      "track": 38,
+      "section": 1,
+      "code": "rest(88) | note(0, step: 8, hold: 8, att: 4, amp: 0.45)\n"
+    },
+    {
+      "track": 38,
+      "section": 2,
+      "code": "note(0, step: 8, hold: 7.6, amp: 0.65, round: tempo / 120)\n"
+    },
+    {
+      "track": 38,
+      "section": 3,
+      "code": "note(0, step: 8, hold: 7, amp: 0.5) | note(0, step: 8, hold: 7, amp: 0.25) | rest(80)\n"
+    },
+    {
+      "track": 38,
+      "section": 5,
+      "code": "rest(112) | note(0, step: 16, hold: 16, att: 8, amp: 0.5)\n"
+    },
+    {
+      "track": 39,
+      "section": 2,
+      "code": "if(number < 3, { rest(8) }, { play(steps([33, _, 33], step: [16/3, 2, 2/3], amp: [0.34, 0.16]).warp(lean), accent: near * seq(visit, 1.5, 1.1)) })\n"
+    },
+    {
+      "track": 40,
+      "section": 2,
+      "code": "// the seventh bar, then the eighth, far down; the middle of it backwards; and the seventh once more\nrecall(2, 1/2, 0.35) | rest(8) | recall(3, 1/2, 0.3) | rest(8) | recall(0, -1, 0.3) | recall(1, -1, 0.3) | recall(2, -1, 0.3) | recall(3, -1, 0.3) | rest(24) | recall(2, 1/2, 0.25)\n"
+    },
+    {
+      "track": 42,
+      "section": 2,
+      "code": "rest(94) | if(visit < 1, { rest(2) }, { replay(\\noir, slice: 24, slices: 28, hits: 3, step: 2, hold: 1/3, amp: [0.2, 0.3, 0.4]) })\n"
+    },
+    {
+      "track": 42,
+      "section": 41,
+      "code": "// The lines are read downwards, one after another\nhead 0 0 v\nreplay(\\noir, slice: 24, slices: 28, hits: 1, step: 1, hold: 1/2, pitch: curve([0.0, 0.0]), amp: 0.5)\nreplay(\\noir, slice: 24, slices: 28, hits: 2, step: 1, hold: 1/2, pitch: curve([0.0, 0.0]), amp: 0.58)\nreplay(\\noir, slice: 24, slices: 28, hits: 2, step: 1, hold: 1/2, pitch: curve([0.0, 0.0]), amp: 0.67)\nreplay(\\noir, slice: 24, slices: 28, hits: 3, step: 1, hold: 1/3, pitch: curve([0.0, 0.0]), amp: 0.75)\nreplay(\\noir, slice: 24, slices: 28, hits: 4, step: 1, hold: 1/4, pitch: curve([0.0, 0.0]), amp: 0.83)\nreplay(\\noir, slice: 24, slices: 28, hits: 6, step: 1, hold: 1/6, pitch: curve([0.0, 0.0]), amp: 0.92)\nreplay(\\noir, slice: 24, slices: 28, hits: 8, step: 1, hold: 1/8, pitch: curve([0.0, 0.0]), amp: 1.0)\nlump([48, 48, _, 48, 0, 1, 48, _, 4, 5, 48, 48])\nzip(52, 6, 1, 7)\nlump([0, 1, _, 0, 4, 5, 0, _, 12, 13, 0, 0, 4, 4])\nlump([16, 17, _, 16, 20, 21, _, 28, 28, 29, 16, _])\nzip(20, 8, 1, 12)\nchop([64, 65, _, 64, 72, 73, 64, 65, _, 88, 89, 64, 72, 72, 72, 73, 64, _, 84, 85, 64, 65, 88, 88, 88, 89, 72, 73])\nlump([48, 49, 48, _, 52, 53])\nflip(25, 1)\nzip(52, 6, 1, 7)\nlump([48, _, 52, 52])\nchop([0, 1, 4, 5, 8, 9, 8, 9, 16, 17, 16, 17, 18, _, 0, 0, 4, 4, 8, 8, 16, 16, 16, 16])\nrest(1)\nzip(16, 16, 2, 12)\nlump([16, 17, 20, 21, 28, 29])\nbrake(8, 1)\nhalt(8, 1)\nrest(7)\nrest(4)\nzip(20, 12, 3, -12)\nrest(7)\nrest(3)\nreplay(\\noir, slice: 24, slices: 28, hits: 3, step: 1, hold: 1/3, pitch: curve([0.0, 3.0]), amp: 0.3)\nreplay(\\noir, slice: 24, slices: 28, hits: 5, step: 1, hold: 1/5, pitch: curve([3.0, 6.0]), amp: 0.53)\nreplay(\\noir, slice: 24, slices: 28, hits: 8, step: 1, hold: 1/8, pitch: curve([6.0, 9.0]), amp: 0.77)\nreplay(\\noir, slice: 24, slices: 28, hits: 13, step: 1, hold: 1/13, pitch: curve([9.0, 12.0]), amp: 1.0)\nchop([0, 1, 4, 5, 8, 9, 8, 9, 16, 17, 16, 17, 18, _, 0, 0, 4, 4, 8, 8, 16, 16, 16, 16, 18, 19, 20, 21])\nchop([32, 33, 32, 33, 40, 41, 40, _, 56, 57, 32, 32, _, 32, 40, 40, 40, 41, 52, 53, 32, 33, 56, 56, 57, 57, 40, 41])\nchop([64, 65, _, 64, 72, 73, 64, 65, _, 88, 89, 64, 72, 72, 72, 73, 64, _, 84, 85, 64, 65, 88, 88])\nrest(1)\nlump([48, 48, 52, _, 48, 49])\nzip(48, 8, 1, 12)\nzip(52, 8, 1, -12)\nlump([48, _, 55, 55])\nchop([21, 20, 19, 18, 16, 16, 16, 16, 8, 8, 4, 4, 0, 0, _, 18, 17, 16, 17, 16, 9, 8, 9, 8, 5, 4, 1, 0])\nchop([32, 33, 32, 33, 40, 41, 40, _, 56, 57, 32, 32])\nzip(28, 12, 1, 19)\nzip(16, 12, 1, -7)\nchop([32, 33, 56, 56, 57, 57, 40, 41])\nzip(0, 8, 1, 5)\nzip(16, 8, 1, 7)\nzip(32, 8, 1, 12)\nzip(48, 16, 2, 12)\nflip(24, 2)\nbrake(24, 2)\nhalt(24, 2)\nrest(1)\nzip(48, 12, 2, 24)\nchop([0, 1, 4, 5, 8, 9, 8, 9, 16, 17, 16, 17, 18, _, 0, 0])\nchop([72, 72, 72, 73, 64, _, 84, 85, 64, 65, 88, 88])\nchop([32, 33, 32, 33, 40, 41, 40, _])\nchop([64, 65, _, 64, 72, 73, 64, 65])\nzip(48, 24, 3, 24)\nrest(7)\nrest(4)\nreplay(\\noir, start: 6/7, end: 1, step: 3)\n"
+    },
+    {
+      "track": 43,
+      "section": 41,
+      "code": "// The lines are read downwards, one after another\nhead 0 0 v\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nrest(5)\ngrind(6, 8, 2, 12)\nrest(7)\ntear([0, _, 3, _, 0, 7, _, 4, _, 10, 11, _, 20, 21])\nrest(3)\nreplay(\\torn, slice: 5, slices: 7, speed: -1, step: 4)\ntear([28, 28, _, 31, _, 35, 36, _, 42, 42, _, 45, 49, 50])\nrest(3)\ngrind(14, 12, 2, 7)\nrest(2)\ntear([0, 7, 14, 21, 28, 35, 42, 49, 1, 8, 15, 22, 29, 36])\nrest(4)\ngrind(0, 24, 3, 19)\ntear([42, 42, 45, 45, 49, 49, 28, 28, 31, 31, 35, 35, 0, 0])\ntear([0, _, 7, _, 14, _, 21, _])\ngrind(27, 24, 3, 24)\nreplay(\\torn, slice: 0, slices: 28, hits: 13, step: 1, hold: 1/13, pitch: curve([12.0, 6.14]), amp: 1.0)\nreplay(\\torn, slice: 0, slices: 28, hits: 8, step: 1, hold: 1/8, pitch: curve([6.14, 0.29]), amp: 0.98)\nreplay(\\torn, slice: 0, slices: 28, hits: 5, step: 1, hold: 1/5, pitch: curve([0.29, -5.57]), amp: 0.97)\nreplay(\\torn, slice: 0, slices: 28, hits: 3, step: 1, hold: 1/3, pitch: curve([-5.57, -11.43]), amp: 0.95)\nreplay(\\torn, slice: 0, slices: 28, hits: 2, step: 1, hold: 1/2, pitch: curve([-11.43, -17.29]), amp: 0.93)\nreplay(\\torn, slice: 0, slices: 28, hits: 1, step: 1, hold: 1/2, pitch: curve([-17.29, -23.14]), amp: 0.92)\nreplay(\\torn, slice: 0, slices: 28, hits: 1, step: 1, hold: 1/2, pitch: curve([-23.14, -29.0]), amp: 0.9)\nreplay(\\torn, slice: 3, slices: 7, speed: 1/4, step: 4, amp: curve([0.5, 0.5]))\nrest(3)\n"
+    },
+    {
+      "track": 21,
+      "section": 41,
+      "code": "// the first cuttings, and the breaks over them\nrest(28) | record(\\torn, beats: 28) | rest(140)\n"
+    },
+    {
+      "track": 40,
+      "section": 41,
+      "code": "// where everything stops: the saxophone and the chord under it, an octave down, as slow as the room was\nrest(56) | replay(\\noir, start: 0, end: 1/4, speed: 1/2, step: 14, amp: 1.3) | replay(\\noir, start: 4/7, end: 23/28, speed: 1/2, step: 14, amp: 1.3) | rest(84)\n"
+    },
+    {
+      "track": 15,
+      "section": 41,
+      "code": "swing(50) | play(worn(loop), accent: rise, late: 0)\n"
+    },
+    {
+      "track": 16,
+      "section": 41,
+      "code": "swing(50) | play(worn(loop), accent: rise, late: 0, bend: sag)\n"
+    },
+    {
+      "track": 17,
+      "section": 41,
+      "code": "swing(50) | play(worn(loop), accent: rise * 1.35, late: 0)\n"
+    },
+    {
+      "track": 19,
+      "section": 41,
+      "code": "// The lines are read downwards, one after another\nhead 0 0 v\nrest(3)\nrattle(20, 4, 40, 55)\nrest(7)\nrest(7)\nrest(6)\nrattle(8, 1, 47, 59)\nrest(7)\nrest(3)\nrattle(6, 1, 50, 45)\nrest(3)\nrest(7)\nrest(5)\nrattle(20, 2, 43, 64)\nrest(7)\nrest(7)\nrest(7)\nrest(3)\nrattle(44, 4, 38, 66)\nrest(7)\nrest(6)\nrattle(12, 1, 60, 45)\nrest(7)\nrest(5)\nrattle(24, 2, 45, 69)\nrest(7)\nrest(3)\nrattle(16, 2, 47, 62)\nrest(2)\nrest(7)\nrest(4)\nrattle(36, 3, 40, 71)\nrest(7)\nrest(4)\nrattle(40, 3, 45, 76)\nrest(7)\nrest(7)\n"
+    },
+    {
+      "track": 35,
+      "section": 41,
+      "code": "// the one player who is still playing: short, hard, and all over the neck. The very last note is the blues again\ndef slap = steps([0, _, 0, 12, _, 0, _, 10, 12, _, 0, _, _, 7, 0, _, 12, _, 0, -1, _, 0, 3, _, 12, _, 11, 10], step: 1/4, amp: [0.25, 0.18, 0.22, 0.15, 0.25, 0.16])\ndef jab = steps([0, 0, _, 12, _, _, 0, 3, _, 5, 6, _, 7, _, 12, _, 10, _, 0, _, 0, 12, 0, 12, _, 3, 2, 1], step: 1/4, amp: [0.25, 0.18, 0.22, 0.15, 0.25, 0.16])\n// The lines are read downwards, one after another\nhead 0 0 v\nset(rel: 0.05, glide: 0, growl: 1, wood: 1.2, tone: 2200, ring: 1)\nrest(7)\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nrest(7)\nrest(7)\nrest(7)\nrest(7)\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nrest(7)\nplay(seq(bar, slap, jab).transpose(root - 24))\nplay(seq(bar, slap, jab).transpose(root - 24))\nrest(7)\nrest(4)\nnote(root - 24, step: 3, hold: 19, amp: 0.26, rel: 3)\n"
+    },
+    {
+      "track": 34,
+      "section": 41,
+      "code": "// and the piano puts the chord back\nrest(165) | note(now - 12, step: 3, hold: 19, amp: 0.25)\n"
     }
   ],
   "synths": {
     "sevenSaws": "U0NnZgAAAAIAAQlzZXZlblNhd3MAAAAlP4AAAAAAAABAAAAAQEAAAMLGAABAoAAAwIAAADuDEm9CcAAARoTQAL3hR64+gAAAQgwAADz1wo+/gAAAvYDRtz8eNT8/KPXDvJ++dz5xqfy+qPXDP1qfvjyjBVM+8an8Pqj1wz1+xW09uFHsvyj1wz3cKPY/NT99P0zMzUGgAABGHEAAP8AAAEaMoAA9zMzNPrMzMwAAABAAAAAAQ1wAAD3MzM0AAAAAP4AAADwj1wo+zMzNPwAAAD+AAAA+mZmaPxmZmj9mZmZFegAAP4AAAD6ZmZo/MzMzAAAAEANvdXQAAAAABGZyZXEAAAABA2FtcAAAAAIDcGFuAAAAAwRnYXRlAAAABANhdHQAAAAFA2RlYwAAAAYDc3VzAAAABwNyZWwAAAAIBmRldHVuZQAAAAkEc2lkZQAAAAoGc3ByZWFkAAAACwZjdXRvZmYAAAAMBXN3ZWVwAAAADQRmZGVjAAAADgJycQAAAA8AAABlB0NvbnRyb2wBAAAAAAAAABAAAAEBAQEBAQEBAQEBAQEBAQEGRW52R2VuAgAAABUAAAABAAAAAAAAAAAABP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAC/////wAAAAH/////AAAAA/////8AAAAC/////wAAAAT/////AAAAAAAAAAAAAAAF/////wAAAAX/////AAAABgAAAAAAAAAHAAAAAAAAAAb/////AAAABf////8AAAAG/////wAAAAEAAAAAAAAACP////8AAAAF/////wAAAAYCBkVudkdlbgEAAAARAAAAAQAA/////wAAAAD/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAf////8AAAAB/////wAAAAL/////AAAABP////8AAAAE/////wAAAAD/////AAAAB/////8AAAAF/////wAAAAb/////AAAAAQAAAAAAAAAO/////wAAAAX/////AAAABgEGTXVsQWRkAQAAAAMAAAABAAAAAAAAAAAADQAAAAIAAAAA/////wAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAwAAAADAAAAAAEEQ2xpcAEAAAADAAAAAQAAAAAABAAAAAD/////AAAACP////8AAAAJAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAUAAAAA/////wAAACEBBENsaXABAAAAAwAAAAEAAAAAAAYAAAAA/////wAAAAj/////AAAAIgEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAL/////AAAACgAAAAAAAAAJAQZNdWxBZGQBAAAAAwAAAAEAAAAAAAgAAAAA/////wAAAAv/////AAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAAAAAAAQAAAAkAAAAAAQNTYXcCAAAAAQAAAAEAAAAAAAoAAAAAAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEADQAAAAoAAAAA/////wAAAAwBDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAE/////wAAAAEAAAAMAAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAwAAAANAAAAAP////8AAAANAQZEZWxheU4CAAAAAwAAAAEAAAAAAAsAAAAA/////wAAAA0AAAAOAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAEAAAAAAAAAAwAAAAAAAAALAQRDbGlwAQAAAAMAAAABAAAAAAAQAAAAAP////8AAAAO/////wAAAAABBFBhbjICAAAAAwAAAAIAAAAAAA8AAAAAAAAAEQAAAAAAAAAAAAAACgICDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAC/////wAAAA8AAAAAAAAACQEGTXVsQWRkAQAAAAMAAAABAAAAAAATAAAAAP////8AAAAL/////wAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAEAAAAUAAAAAAEDU2F3AgAAAAEAAAABAAAAAAAVAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAA0AAAAVAAAAAP////8AAAAMAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEABP////8AAAAQAAAAFwAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAMAAAAGAAAAAD/////AAAADQEGRGVsYXlOAgAAAAMAAAABAAAAAAAWAAAAAP////8AAAANAAAAGQAAAAACBk11bEFkZAEAAAADAAAAAQAAAAAAAAAAAAv/////AAAAEQAAAAAAAAADAQRDbGlwAQAAAAMAAAABAAAAAAAbAAAAAP////8AAAAO/////wAAAAABBFBhbjICAAAAAwAAAAIAAAAAABoAAAAAAAAAHAAAAAAAAAAAAAAACgICDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAC/////wAAABIAAAAAAAAACQEGTXVsQWRkAQAAAAMAAAABAAAAAAAeAAAAAP////8AAAAL/////wAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAEAAAAfAAAAAAEDU2F3AgAAAAEAAAABAAAAAAAgAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAA0AAAAgAAAAAP////8AAAAMAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEABP////8AAAATAAAAIgAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAMAAAAIwAAAAD/////AAAADQEGRGVsYXlOAgAAAAMAAAABAAAAAAAhAAAAAP////8AAAANAAAAJAAAAAACBk11bEFkZAEAAAADAAAAAQAAAAAAAAAAAAv/////AAAAFAAAAAAAAAADAQRDbGlwAQAAAAMAAAABAAAAAAAmAAAAAP////8AAAAO/////wAAAAABBFBhbjICAAAAAwAAAAIAAAAAACUAAAAAAAAAJwAAAAAAAAAAAAAACgICA1NhdwIAAAABAAAAAQAAAAAAAAAAAAECDEJpbmFyeU9wVUdlbgEAAAACAAAAAQANAAAAAAAAAAH/////AAAADAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAT/////AAAAFQAAACoAAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEADAAAACsAAAAA/////wAAAA0BBkRlbGF5TgIAAAADAAAAAQAAAAAAKQAAAAD/////AAAADQAAACwAAAAAAgRDbGlwAQAAAAMAAAABAAAAAAAAAAAAA/////8AAAAO/////wAAAAABBFBhbjICAAAAAwAAAAIAAAAAAC0AAAAAAAAALgAAAAD/////AAAAAAICBFN1bTQCAAAABAAAAAEAAAAAAC8AAAAAAAAAKAAAAAAAAAAdAAAAAAAAABIAAAAAAgRTdW00AgAAAAQAAAABAAAAAAAvAAAAAQAAACgAAAABAAAAHQAAAAEAAAASAAAAAQIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAL/////AAAAFgAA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",
-    "hazeFlute": "U0NnZgAAAAIAAQloYXplRmx1dGUAAAAfP4AAAAAAAABAAAAAQEAAAMLGAABAoAAAwEAAAD9mZmY/MzMzPXXCj7yj1wo9uFHsP6ZmZjsDEm8+zMzNPpmZmj+MzM09zMzNQIAAADz1wo89TMzNPuZmZj6AAAA/gUeuQCAAAEYMoAA/GZmaPwAAAD4PXClDSAAARnoAAAAAAA4AAAAAQ9wAAD3MzM0AAAAAP4AAAD4PXCk+zMzNP0zMzT9mZmY+mZmaQJMzMzw0OVg/MzMzRZxAAAAAAA4Db3V0AAAAAARmcmVxAAAAAQNhbXAAAAACA3BhbgAAAAMEZ2F0ZQAAAAQDYXR0AAAABQNkZWMAAAAGA3N1cwAAAAcDcmVsAAAACANhaXIAAAAJB3ZpYlJhdGUAAAAKCHZpYkRlcHRoAAAACwh2aWJEZWxheQAAAAwEdG9uZQAAAA0AAAA/B0NvbnRyb2wBAAAAAAAAAA4AAAEBAQEBAQEBAQEBAQEBBkVudkdlbgIAAAAVAAAAAQAAAAAAAAAAAAT/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAv////8AAAAB/////wAAAAP/////AAAAAv////8AAAAE/////wAAAAAAAAAAAAAABf////8AAAAF/////wAAAAYAAAAAAAAABwAAAAAAAAAG/////wAAAAX/////AAAABv////8AAAABAAAAAAAAAAj/////AAAABf////8AAAAGAgtVbmFyeU9wVUdlbgIAAAABAAAAAQAMAAAAAQAAAAACC1VuYXJ5T3BVR2VuAgAAAAEAAAABAAwAAAABAAAAAAIGRW52R2VuAQAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAE/////wAAAAT/////AAAAAQAAAAAAAAAM/////wAAAAP/////AAAAAf////8AAAAA/////wAAAAf/////AAAAA/////8AAAABAQRDbGlwAQAAAAMAAAABAAAAAAAAAAAADf////8AAAAd/////wAAAB4BCExGTm9pc2UxAQAAAAEAAAABAAD/////AAAACAEGTXVsQWRkAQAAAAMAAAABAAAAAAAGAAAAAP////8AAAAJ/////wAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAoAAAAHAAAAAAEGU2luT3NjAQAAAAIAAAABAAAAAAAIAAAAAP////8AAAABAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAkAAAAAAAAABAAAAAABBk11bEFkZAEAAAADAAAAAQAAAAAACgAAAAAAAAAAAAAAC/////8AAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAAAAAABAAAACwAAAAABBk11bEFkZAEAAAADAAAAAQAAAAAACgAAAAD/////AAAAHP////8AAAAAAQZFbnZHZW4BAAAADQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAACv////8AAAAA/////wAAAAT/////AAAABP////8AAAAB/////wAAAAv/////AAAAA/////8AAAABAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAP////8AAAAAAAAADgAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAADAAAAAAAAAAPAAAAAAEITEZOb2lzZTEBAAAAAQAAAAEAAP////8AAAAMAQZNdWxBZGQBAAAAAwAAAAEAAAAAABEAAAAA/////wAAAA3/////AAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAQAAAAAAAAABIAAAAAAQZTaW5Pc2MCAAAAAgAAAAEAAAAAABMAAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAEwAAAAD/////AAAAAgEGU2luT3NjAgAAAAIAAAABAAAAAAAVAAAAAP////8AAAAOAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABYAAAAA/////wAAAA8CBk11bEFkZAIAAAADAAAAAQAAAAAAFwAAAAAAAAABAAAAAAAAABQAAAAAAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAABMAAAAA/////wAAAAMBBlNpbk9zYwIAAAACAAAAAQAAAAAAGQAAAAD/////AAAAEAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAaAAAAAP////8AAAARAgZNdWxBZGQCAAAAAwAAAAEAAAAAABsAAAAAAAAAAgAAAAAAAAAYAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAATAAAAAP////8AAAASAQZTaW5Pc2MCAAAAAgAAAAEAAAAAAB0AAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAHgAAAAD/////AAAAEwIGTXVsQWRkAgAAAAMAAAABAAAAAAAfAAAAAAAAAAMAAAAAAAAAHAAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAIAAAAAAAAAANAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAhAAAAAP////8AAAAbAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAABMAAAAA/////wAAABcBDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAEwAAAAD/////AAAAGAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAwAAAAkAAAAAP////8AAAAZAQZFbnZHZW4CAAAAEQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAAAf////8AAAAC/////wAAAAT/////AAAABP////8AAAAA/////wAAABT/////AAAAAP////8AAAAB/////wAAABX/////AAAAFv////8AAAAA/////wAAAAECCVBpbmtOb2lzZQIAAAAAAAAAAQAAAgNCUEYCAAAAAwAAAAEAAAAAACcAAAAAAAAAEwAAAAD/////AAAACwIJUGlua05vaXNlAgAAAAAAAAABAAACA0JQRgIAAAADAAAAAQAAAAAAKQAAAAAAAAAjAAAAAP////8AAAALAglQaW5rTm9pc2UCAAAAAAAAAAEAAAIDQlBGAgAAAAMAAAABAAAAAAArAAAAAAAAACUAAAAA/////wAAABoCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAALAAAAAD/////AAAAGwIGTXVsQWRkAgAAAAMAAAABAAAAAAAoAAAAAP////8AAAAFAAAALQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAALgAAAAAAAAAAAAAACQIGTXVsQWRkAgAAAAMAAAABAAAAAAAvAAAAAAAAACYAAAAAAAAAIgAAAAACA0xQRgIAAAACAAAAAQAAAAAAMAAAAAAAAAAFAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAxAAAAAAAAAAEAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADIAAAAAAAAAAAAAAAICCVBpbmtOb2lzZQIAAAAAAAAAAQAAAgNCUEYCAAAAAwAAAAEAAAAAADQAAAAAAAAAJQAAAAD/////AAAAGgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAA1AAAAAP////8AAAAbAgZNdWxBZGQCAAAAAwAAAAEAAAAAACoAAAAA/////wAAAAUAAAA2AAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAA3AAAAAAAAAAAAAAAJAgZNdWxBZGQCAAAAAwAAAAEAAAAAADgAAAAAAAAAJgAAAAAAAAAiAAAAAAIDTFBGAgAAAAIAAAABAAAAAAA5AAAAAAAAAAUAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADoAAAAAAAAAAQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAOwAAAAAAAAAAAAAAAgIIQmFsYW5jZTICAAAABAAAAAIAAAAAADMAAAAAAAAAPAAAAAAAAAAAAAAAA/////8AAAAAAgIDT3V0AgAAAAMAAAAAAAAAAAAAAAAAAAAAAD0AAAAAAAAAPQAAAAEAAA=="
+    "hazeFlute": "U0NnZgAAAAIAAQloYXplRmx1dGUAAAAfP4AAAAAAAABAAAAAQEAAAMLGAABAoAAAwEAAAD9mZmY/MzMzPXXCj7yj1wo9uFHsP6ZmZjsDEm8+zMzNPpmZmj+MzM09zMzNQIAAADz1wo89TMzNPuZmZj6AAAA/gUeuQCAAAEYMoAA/GZmaPwAAAD4PXClDSAAARnoAAAAAAA4AAAAAQ9wAAD3MzM0AAAAAP4AAAD4PXCk+zMzNP0zMzT9mZmY+mZmaQJMzMzw0OVg/MzMzRZxAAAAAAA4Db3V0AAAAAARmcmVxAAAAAQNhbXAAAAACA3BhbgAAAAMEZ2F0ZQAAAAQDYXR0AAAABQNkZWMAAAAGA3N1cwAAAAcDcmVsAAAACANhaXIAAAAJB3ZpYlJhdGUAAAAKCHZpYkRlcHRoAAAACwh2aWJEZWxheQAAAAwEdG9uZQAAAA0AAAA/B0NvbnRyb2wBAAAAAAAAAA4AAAEBAQEBAQEBAQEBAQEBBkVudkdlbgIAAAAVAAAAAQAAAAAAAAAAAAT/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAv////8AAAAB/////wAAAAP/////AAAAAv////8AAAAE/////wAAAAAAAAAAAAAABf////8AAAAF/////wAAAAYAAAAAAAAABwAAAAAAAAAG/////wAAAAX/////AAAABv////8AAAABAAAAAAAAAAj/////AAAABf////8AAAAGAgtVbmFyeU9wVUdlbgIAAAABAAAAAQAMAAAAAQAAAAACC1VuYXJ5T3BVR2VuAgAAAAEAAAABAAwAAAABAAAAAAIGRW52R2VuAQAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAE/////wAAAAT/////AAAAAQAAAAAAAAAM/////wAAAAP/////AAAAAf////8AAAAA/////wAAAAf/////AAAAA/////8AAAABAQRDbGlwAQAAAAMAAAABAAAAAAAAAAAADf////8AAAAd/////wAAAB4BCExGTm9pc2UxAQAAAAEAAAABAAD/////AAAACAEGTXVsQWRkAQAAAAMAAAABAAAAAAAGAAAAAP////8AAAAJ/////wAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAoAAAAHAAAAAAEGU2luT3NjAQAAAAIAAAABAAAAAAAIAAAAAP////8AAAABAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAkAAAAAAAAABAAAAAABBk11bEFkZAEAAAADAAAAAQAAAAAACgAAAAAAAAAAAAAAC/////8AAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAAAAAABAAAACwAAAAABBk11bEFkZAEAAAADAAAAAQAAAAAACgAAAAD/////AAAAHP////8AAAAAAQZFbnZHZW4BAAAADQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAACv////8AAAAA/////wAAAAT/////AAAABP////8AAAAB/////wAAAAv/////AAAAA/////8AAAABAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAP////8AAAAAAAAADgAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAADAAAAAAAAAAPAAAAAAEITEZOb2lzZTEBAAAAAQAAAAEAAP////8AAAAMAQZNdWxBZGQBAAAAAwAAAAEAAAAAABEAAAAA/////wAAAA3/////AAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAQAAAAAAAAABIAAAAAAQZTaW5Pc2MCAAAAAgAAAAEAAAAAABMAAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAEwAAAAD/////AAAAAgEGU2luT3NjAgAAAAIAAAABAAAAAAAVAAAAAP////8AAAAOAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABYAAAAA/////wAAAA8CBk11bEFkZAIAAAADAAAAAQAAAAAAFwAAAAAAAAABAAAAAAAAABQAAAAAAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAABMAAAAA/////wAAAAMBBlNpbk9zYwIAAAACAAAAAQAAAAAAGQAAAAD/////AAAAEAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAaAAAAAP////8AAAARAgZNdWxBZGQCAAAAAwAAAAEAAAAAABsAAAAAAAAAAgAAAAAAAAAYAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAATAAAAAP////8AAAASAQZTaW5Pc2MCAAAAAgAAAAEAAAAAAB0AAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAHgAAAAD/////AAAAEwIGTXVsQWRkAgAAAAMAAAABAAAAAAAfAAAAAAAAAAMAAAAAAAAAHAAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAIAAAAAAAAAANAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAhAAAAAP////8AAAAbAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAABMAAAAA/////wAAABcBDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAEwAAAAD/////AAAAGAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAwAAAAkAAAAAP////8AAAAZAQZFbnZHZW4CAAAAEQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAAAf////8AAAAC/////wAAAAT/////AAAABP////8AAAAA/////wAAABT/////AAAAAP////8AAAAB/////wAAABX/////AAAAFv////8AAAAA/////wAAAAECCVBpbmtOb2lzZQIAAAAAAAAAAQAAAgNCUEYCAAAAAwAAAAEAAAAAACcAAAAAAAAAEwAAAAD/////AAAACwIJUGlua05vaXNlAgAAAAAAAAABAAACA0JQRgIAAAADAAAAAQAAAAAAKQAAAAAAAAAjAAAAAP////8AAAALAglQaW5rTm9pc2UCAAAAAAAAAAEAAAIDQlBGAgAAAAMAAAABAAAAAAArAAAAAAAAACUAAAAA/////wAAABoCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAALAAAAAD/////AAAAGwIGTXVsQWRkAgAAAAMAAAABAAAAAAAoAAAAAP////8AAAAFAAAALQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAALgAAAAAAAAAAAAAACQIGTXVsQWRkAgAAAAMAAAABAAAAAAAvAAAAAAAAACYAAAAAAAAAIgAAAAACA0xQRgIAAAACAAAAAQAAAAAAMAAAAAAAAAAFAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAxAAAAAAAAAAEAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADIAAAAAAAAAAAAAAAICCVBpbmtOb2lzZQIAAAAAAAAAAQAAAgNCUEYCAAAAAwAAAAEAAAAAADQAAAAAAAAAJQAAAAD/////AAAAGgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAA1AAAAAP////8AAAAbAgZNdWxBZGQCAAAAAwAAAAEAAAAAACoAAAAA/////wAAAAUAAAA2AAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAA3AAAAAAAAAAAAAAAJAgZNdWxBZGQCAAAAAwAAAAEAAAAAADgAAAAAAAAAJgAAAAAAAAAiAAAAAAIDTFBGAgAAAAIAAAABAAAAAAA5AAAAAAAAAAUAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADoAAAAAAAAAAQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAOwAAAAAAAAAAAAAAAgIIQmFsYW5jZTICAAAABAAAAAIAAAAAADMAAAAAAAAAPAAAAAAAAAAAAAAAA/////8AAAAAAgIDT3V0AgAAAAMAAAAAAAAAAAAAAAAAAAAAAD0AAAAAAAAAPQAAAAEAAA==",
+    "smokeSax": "U0NnZgAAAAIAAQhzbW9rZVNheAAAADE/gAAAAAAAAEAAAABAQAAAwsYAAECgAADAAAAAP4zMzT8ZmZo9j1wpv4AAAD4uFHs7I9cKPCPXCsCAAAA89cKPP0AAAD31wo89o9cKP7MzMz3MzM0+OFHsPq4Uez5hR64/MzMzPpmZmj/ZmZo+szMzP364UkEQAABAGZmaQ8gAAENIAABD8AAAP2ZmZkSPwAA+gAAAP0zMzUUcQAA9I9cKPwAAAETUgAA/zMzNRZxAADqDEm88o9cKPuZmZkK0AABGDKAAAAAAEAAAAABDXAAAPczMzQAAAAA/gAAAPiPXCj8AAAA/TMzNPxmZmj8MzM0+szMzPzMzM0CWZmY8E3S8P0zMzUWigAAAAAAQA291dAAAAAAEZnJlcQAAAAEDYW1wAAAAAgNwYW4AAAADBGdhdGUAAAAEA2F0dAAAAAUDZGVjAAAABgNzdXMAAAAHA3JlbAAAAAgDYWlyAAAACQRiaXRlAAAACgVzY29vcAAAAAsHdmliUmF0ZQAAAAwIdmliRGVwdGgAAAANCHZpYkRlbGF5AAAADgR0b25lAAAADwAAAGgHQ29udHJvbAEAAAAAAAAAEAAAAQEBAQEBAQEBAQEBAQEBAQZFbnZHZW4CAAAAFQAAAAEAAAAAAAAAAAAE/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAL/////AAAAAf////8AAAAD/////wAAAAL/////AAAABP////8AAAAAAAAAAAAAAAX/////AAAABf////8AAAAGAAAAAAAAAAcAAAAAAAAABv////8AAAAF/////wAAAAb/////AAAAAQAAAAAAAAAI/////wAAAAX/////AAAABgILVW5hcnlPcFVHZW4CAAAAAQAAAAEADgAAAAEAAAAAAgZFbnZHZW4BAAAAEQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAAAf////8AAAAC/////wAAAAT/////AAAABP////8AAAABAAAAAAAAAA7/////AAAAA/////8AAAAB/////wAAAAD/////AAAAB/////8AAAAD/////wAAAAEBBkVudkdlbgEAAAARAAAAAQAAAAAAAAAAAAT/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAf////8AAAAB/////wAAAAL/////AAAAAP////8AAAAE/////wAAAAD/////AAAADf////8AAAAF/////wAAAA7/////AAAAAQAAAAAAAAAI/////wAAAAX/////AAAADgEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAH/////AAAAAAAAAAQAAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAv////8AAAAPAAAABQAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAB/////wAAAAAAAAAGAAAAAAEGTXVsQWRkAQAAAAMAAAABAAAAAAAAAAAACv////8AAAAI/////wAAABABDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAAQAAAAAAAAAIAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAL/////AAAAHQAAAAAAAAAKAQhMRk5vaXNlMQEAAAABAAAAAQAA/////wAAAAgBBk11bEFkZAEAAAADAAAAAQAAAAAACwAAAAD/////AAAACf////8AAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAAAAAAMAAAADAAAAAABBlNpbk9zYwEAAAACAAAAAQAAAAAADQAAAAD/////AAAAAQEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAOAAAAAAAAAAMAAAAAAQZNdWxBZGQBAAAAAwAAAAEAAAAAAA8AAAAAAAAAAAAAAA3/////AAAAAAEGTXVsQWRkAQAAAAMAAAABAAAAAAAPAAAAAP////8AAAAR/////wAAAAABDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAACQAAAAAAAAARAAAAAAIGRW52R2VuAQAAAA0AAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAr/////AAAAAP////8AAAAE/////wAAAAT/////AAAAAf////8AAAAL/////wAAAAP/////AAAAAQEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAAAAAACwAAABMAAAAAAQtVbmFyeU9wVUdlbgEAAAABAAAAAQATAAAAFAAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAEAAAAVAAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAWAAAAAAAAABAAAAAAAQhMRk5vaXNlMQEAAAABAAAAAQAA/////wAAAAcBBk11bEFkZAEAAAADAAAAAQAAAAAAGAAAAAD/////AAAADP////8AAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAABcAAAAAAAAAGQAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAGgAAAAAAAAAHAAAAAAEFUHVsc2UCAAAAAgAAAAEAAAAAABsAAAAA/////wAAABYCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAHAAAAAD/////AAAAFwIGU2luT3NjAgAAAAIAAAABAAAAAAAbAAAAAP////8AAAABAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAABsAAAAA/////wAAAAIBBlNpbk9zYwIAAAACAAAAAQAAAAAAHwAAAAD/////AAAACAIDU2F3AgAAAAEAAAABAAAAAAAbAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAbAAAAAP////8AAAACAQhMRk5vaXNlMQEAAAABAAAAAQAA/////wAAAAMBBk11bEFkZAEAAAADAAAAAQAAAAAAIwAAAAD/////AAAAEv////8AAAAAAQxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABIAAAAAAAAAJAAAAAACBENsaXACAAAAAwAAAAEAAAAAACUAAAAA/////wAAAAH/////AAAAEwIGTXVsQWRkAgAAAAMAAAABAAAAAAAmAAAAAP////8AAAAU/////wAAABUCBlZhclNhdwIAAAADAAAAAQAAAAAAGwAAAAD/////AAAAAQAAACcAAAAAAgZNdWxBZGQCAAAAAwAAAAEAAAAAACgAAAAA/////wAAABgAAAAdAAAAAAIGTXVsQWRkAgAAAAMAAAABAAAAAAAeAAAAAP////8AAAAZAAAAKQAAAAACBk11bEFkZAIAAAADAAAAAQAAAAAAIAAAAAD/////AAAAFgAAACoAAAAAAgZNdWxBZGQCAAAAAwAAAAEAAAAAACEAAAAA/////wAAABkAAAArAAAAAAIGTXVsQWRkAgAAAAMAAAABAAAAAAAmAAAAAP////8AAAAa/////wAAAAgCBk11bEFkZAIAAAADAAAAAQAAAAAALAAAAAAAAAAtAAAAAP////8AAAAbAgtVbmFyeU9wVUdlbgIAAAABAAAAAQAkAAAALgAAAAACBkxlYWtEQwIAAAACAAAAAQAAAAAALwAAAAD/////AAAAHAIGTXVsQWRkAgAAAAMAAAABAAAAAAAmAAAAAAAAAAoAAAAA/////wAAAB4CBk11bEFkZAIAAAADAAAAAQAAAAAAMQAAAAAAAAAbAAAAAP////8AAAAfAgRDbGlwAgAAAAMAAAABAAAAAAAyAAAAAP////8AAAAgAAAAAAAAAA8CA0xQRgIAAAACAAAAAQAAAAAAMAAAAAAAAAAzAAAAAAIDQlBGAgAAAAMAAAABAAAAAAA0AAAAAP////8AAAAh/////wAAABsCBk11bEFkZAIAAAADAAAAAQAAAAAANQAAAAD/////AAAAIgAAADQAAAAAAgNCUEYCAAAAAwAAAAEAAAAAADQAAAAA/////wAAACP/////AAAAJAIGTXVsQWRkAgAAAAMAAAABAAAAAAA3AAAAAP////8AAAAlAAAANgAAAAACA0JQRgIAAAADAAAAAQAAAAAANAAAAAD/////AAAAJv////8AAAAkAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADkAAAAA/////wAAAAgCBk11bEFkZAIAAAADAAAAAQAAAAAAOgAAAAAAAAAmAAAAAAAAADgAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADsAAAAA/////wAAAC4CDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAPAAAAAAAAAABAAAAAAIGRW52R2VuAgAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAE/////wAAAAT/////AAAAAP////8AAAAn/////wAAAAD/////AAAAAf////8AAAAo/////wAAABn/////AAAAAP////8AAAABAglQaW5rTm9pc2UCAAAAAAAAAAEAAAIJUGlua05vaXNlAgAAAAAAAAABAAACCExGTm9pc2UxAQAAAAEAAAABAAD/////AAAAAgEGTXVsQWRkAQAAAAMAAAABAAAAAABBAAAAAP////8AAAAf/////wAAACkBA0JQRgIAAAADAAAAAQAAAAAAPwAAAAAAAABCAAAAAP////8AAAAiAgNCUEYCAAAAAwAAAAEAAAAAAEAAAAAAAAAAQgAAAAD/////AAAAIgIJUGlua05vaXNlAgAAAAAAAAABAAACA0JQRgIAAAADAAAAAQAAAAAARQAAAAAAAAAiAAAAAP////8AAAARAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAEYAAAAA/////wAAACoCBk11bEFkZAIAAAADAAAAAQAAAAAAQwAAAAD/////AAAAKAAAAEcAAAAAAglQaW5rTm9pc2UCAAAAAAAAAAEAAAIDQlBGAgAAAAMAAAABAAAAAABJAAAAAAAAACIAAAAA/////wAAABECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAASgAAAAD/////AAAAKgIGTXVsQWRkAgAAAAMAAAABAAAAAABEAAAAAP////8AAAAoAAAASwAAAAACCVBpbmtOb2lzZQIAAAAAAAAAAQAAAgNIUEYCAAAAAgAAAAEAAAAAAE0AAAAA/////wAAACsCBk11bEFkZAIAAAADAAAAAQAAAAAATgAAAAD/////AAAAFAAAAEgAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAE8AAAAAAAAAAAAAAAkCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAUAAAAAAAAAA+AAAAAAIGTXVsQWRkAgAAAAMAAAABAAAAAABRAAAAAAAAAAIAAAAAAAAAPQAAAAACCVBpbmtOb2lzZQIAAAAAAAAAAQAAAgNIUEYCAAAAAgAAAAEAAAAAAFMAAAAA/////wAAACsCBk11bEFkZAIAAAADAAAAAQAAAAAAVAAAAAD/////AAAAFAAAAEwAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAFUAAAAAAAAAAAAAAAkCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAVgAAAAAAAAA+AAAAAAIGTXVsQWRkAgAAAAMAAAABAAAAAABXAAAAAAAAAAIAAAAAAAAAPQAAAAACB0ltcHVsc2UCAAAAAgAAAAEAAP////8AAAAB/////wAAAAECBkRlY2F5MgIAAAADAAAAAQAAAAAAWQAAAAD/////AAAALP////8AAAAtAgpCcm93bk5vaXNlAgAAAAAAAAABAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAWwAAAAD/////AAAAEQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAABaAAAAAAAAAFwAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAAAAAFIAAAAAAAAAXQAAAAACA0hQRgIAAAACAAAAAQAAAAAAXgAAAAD/////AAAALwIDTFBGAgAAAAIAAAABAAAAAABfAAAAAP////8AAAAwAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAGAAAAAAAAAAAAAAAAICDEJpbmFyeU9wVUdlbgIAAAACAAAAAQAAAAAAWAAAAAAAAABdAAAAAAIDSFBGAgAAAAIAAAABAAAAAABiAAAAAP////8AAAAvAgNMUEYCAAAAAgAAAAEAAAAAAGMAAAAA/////wAAADACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAZAAAAAAAAAAAAAAAAgIIQmFsYW5jZTICAAAABAAAAAIAAAAAAGEAAAAAAAAAZQAAAAAAAAAAAAAAA/////8AAAAAAgIDT3V0AgAAAAMAAAAAAAAAAAAAAAAAAAAAAGYAAAAAAAAAZgAAAAEAAA==",
+    "nightBass": "U0NnZgAAAAIAAQluaWdodEJhc3MAAAAiP4AAAAAAAABAQAAAwsYAAECgAABAAAAAPwzMzT6zMzPAQAAAOoMSb8CAAAA8RJumPfXCjz9MzM06xJumPoAAAD6ZmZo9zMzNQCAAAD2j1wo/gDEnPszMzT/AAAA/MzMzPo9cKUOvAABDlgAAQzQAAD8AAABEbYAAPUzMzT8ZmZo/mZmaQgAAAAAAAAsAAAAAQlwAAD3MzM0AAAAAP4AAADwDEm8+szMzQKAAAD8AAABEYQAAPrMzMwAAAAsDb3V0AAAAAARmcmVxAAAAAQNhbXAAAAACA3BhbgAAAAMEZ2F0ZQAAAAQDYXR0AAAABQNyZWwAAAAGBHJpbmcAAAAHBHdvb2QAAAAIBHRvbmUAAAAJBWdyb3dsAAAACgAAAC4HQ29udHJvbAEAAAAAAAAACwAAAQEBAQEBAQEBAQEGRW52R2VuAgAAABUAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAD/////wAAAAP/////AAAAAAAAAAAAAAAF/////wAAAAT/////AAAABf////8AAAAG/////wAAAAf/////AAAABP////8AAAAI/////wAAAAEAAAAAAAAAB/////8AAAAE/////wAAAAgCBkVudkdlbgIAAAARAAAAAQAAAAAAAAAAAAT/////AAAAAP////8AAAAB/////wAAAAD/////AAAABf////8AAAAB/////wAAAAX/////AAAAAP////8AAAAD/////wAAAAD/////AAAACf////8AAAAE/////wAAAAr/////AAAAAQAAAAAAAAAG/////wAAAAT/////AAAACgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAABAAAAAAAAAAIAAAAAAgZFbnZHZW4BAAAADQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAAC/////8AAAAA/////wAAAAP/////AAAAA/////8AAAAB/////wAAAAz/////AAAABP////8AAAAIAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAP////8AAAAAAAAABAAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAEAAAAFAAAAAAEITEZOb2lzZTEBAAAAAQAAAAEAAP////8AAAANAQZNdWxBZGQBAAAAAwAAAAEAAAAAAAcAAAAA/////wAAAA7/////AAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAGAAAAAAAAAAgAAAAAAQZWYXJTYXcCAAAAAwAAAAEAAAAAAAkAAAAA/////wAAAAH/////AAAAEwIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAJAAAAAP////8AAAAUAQZWYXJTYXcCAAAAAwAAAAEAAAAAAAsAAAAA/////wAAABD/////AAAAEAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAMAAAAAP////8AAAAVAgZNdWxBZGQCAAAAAwAAAAEAAAAAAAoAAAAA/////wAAAA0AAAANAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAJAAAAAP////8AAAAWAQZTaW5Pc2MCAAAAAgAAAAEAAAAAAAkAAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAACQAAAAD/////AAAABQEGU2luT3NjAgAAAAIAAAABAAAAAAARAAAAAP////8AAAABAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABIAAAAA/////wAAABgCBkVudkdlbgIAAAARAAAAAQAA/////wAAAAD/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAX/////AAAAA/////8AAAAD/////wAAAA//////AAAAEP////8AAAAE/////wAAAAj/////AAAAEf////8AAAAS/////wAAAAT/////AAAACAIGTXVsQWRkAgAAAAMAAAABAAAAAAAUAAAAAAAAAAAAAAAJAAAADwAAAAACBFJMUEYCAAAAAwAAAAEAAAAAAA4AAAAAAAAAFQAAAAD/////AAAAFwILVW5hcnlPcFVHZW4CAAAAAQAAAAEADgAAABQAAAAAAgZNdWxBZGQCAAAAAwAAAAEAAAAAABMAAAAAAAAAFwAAAAAAAAAQAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAYAAAAAP////8AAAAfAgZNdWxBZGQCAAAAAwAAAAEAAAAAABYAAAAA/////wAAAAYAAAAZAAAAAAIGRW52R2VuAQAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAABf////8AAAAD/////wAAAAP/////AAAAAP////8AAAAP/////wAAAAD/////AAAAAf////8AAAAQ/////wAAABb/////AAAAAP////8AAAABAQZNdWxBZGQBAAAAAwAAAAEAAAAAABsAAAAA/////wAAABn/////AAAAGgEDQlBGAgAAAAMAAAABAAAAAAAOAAAAAAAAABwAAAAA/////wAAABUCBk11bEFkZAIAAAADAAAAAQAAAAAAHQAAAAAAAAAAAAAACgAAABoAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAB4AAAAA/////wAAACACC1VuYXJ5T3BVR2VuAgAAAAEAAAABACQAAAAfAAAAAAIKV2hpdGVOb2lzZQIAAAAAAAAAAQAAAgNCUEYCAAAAAwAAAAEAAAAAACEAAAAA/////wAAABv/////AAAAHAIDQlBGAgAAAAMAAAABAAAAAAAhAAAAAP////8AAAAd/////wAAABUCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQAAAAAAIgAAAAAAAAAjAAAAAAIGRW52R2VuAgAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAABf////8AAAAD/////wAAAAP/////AAAAAP////8AAAAJ/////wAAAAT/////AAAACv////8AAAAB/////wAAAB7/////AAAABP////8AAAAKAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACQAAAAAAAAAJQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAJgAAAAAAAAAAAAAACAIGTXVsQWRkAgAAAAMAAAABAAAAAAAnAAAAAP////8AAAAWAAAAIAAAAAACA0hQRgIAAAACAAAAAQAAAAAAKAAAAAD/////AAAAIQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAApAAAAAAAAAAMAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACoAAAAAAAAAAAAAAAICBFBhbjICAAAAAwAAAAIAAAAAACsAAAAAAAAAAAAAAAP/////AAAAAAICA091dAIAAAADAAAAAAAAAAAAAAAAAAAAAAAsAAAAAAAAACwAAAABAAA=",
+    "smokeKeys": "U0NnZgAAAAIAAQlzbW9rZUtleXMAAAATP4AAAAAAAABAQAAAwsYAAECgAAA/AAAAPxmZmsBAAABAAAAAOoMSb8CAAAA6nUlSPrMzMz2j1wpA4PXDP4AW8D+AJ1I/pmZmPfXCjwAAAA0AAAAAQ1wAAD3MzM0AAAAAP4AAADuDEm8/zMzNQOAAAD8AAAA/jMzNPrMzMz9MzM1FIoAAAAAADQNvdXQAAAAABGZyZXEAAAABA2FtcAAAAAIDcGFuAAAAAwRnYXRlAAAABANhdHQAAAAFA3JlbAAAAAYEcmluZwAAAAcEYmVsbAAAAAgEd2FybQAAAAkEc3dheQAAAAoEcmF0ZQAAAAsEdG9uZQAAAAwAAAAyB0NvbnRyb2wBAAAAAAAAAA0AAAEBAQEBAQEBAQEBAQEGRW52R2VuAgAAABUAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAD/////wAAAAP/////AAAAAAAAAAAAAAAF/////wAAAAT/////AAAAAP////8AAAAF/////wAAAAb/////AAAABP////8AAAAH/////wAAAAEAAAAAAAAAB/////8AAAAE/////wAAAAcCBkVudkdlbgIAAAARAAAAAQAAAAAAAAAAAAT/////AAAAAP////8AAAAB/////wAAAAD/////AAAACP////8AAAAB/////wAAAAj/////AAAAAP////8AAAAD/////wAAAAD/////AAAACf////8AAAAE/////wAAAAr/////AAAAAQAAAAAAAAAG/////wAAAAT/////AAAACgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAABAAAAAAAAAAIAAAAAAgZTaW5Pc2MBAAAAAgAAAAEAAAAAAAAAAAAL/////wAAAAEBDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAABAAAAAAAAAAAAAAACgEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAH/////AAAAAAAAAAUAAAAAAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAP////8AAAAAAAAABQAAAAABCExGTm9pc2UxAQAAAAEAAAABAAD/////AAAABQEGTXVsQWRkAQAAAAMAAAABAAAAAAAIAAAAAP////8AAAAL/////wAAAAABDEJpbmFyeU9wVUdlbgEAAAACAAAAAQACAAAAAAAAAAEAAAAJAAAAAAEMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAKAAAAAP////8AAAAOAQZTaW5Pc2MCAAAAAgAAAAEAAAAAAAsAAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAADAAAAAAAAAAAAAAACAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAKAAAAAP////8AAAAPAQZTaW5Pc2MCAAAAAgAAAAEAAAAAAA4AAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAADwAAAAAAAAAAAAAACQIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAKAAAAAP////8AAAAQAQZTaW5Pc2MCAAAAAgAAAAEAAAAAAAoAAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAEgAAAAAAAAAAAAAACQIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAKAAAAAP////8AAAAIAQZTaW5Pc2MCAAAAAgAAAAEAAAAAABQAAAAA/////wAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAFQAAAAD/////AAAAEgIGRW52R2VuAgAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAD/////AAAACP////8AAAAD/////wAAAAP/////AAAADP////8AAAAF/////wAAAAT/////AAAAB/////8AAAAN/////wAAAAL/////AAAABP////8AAAAHAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABYAAAAAAAAAFwAAAAACBkVudkdlbgIAAAARAAAAAQAA/////wAAAAD/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAf////8AAAAB/////wAAAAj/////AAAAA/////8AAAAD/////wAAAAD/////AAAACf////8AAAAE/////wAAAAr/////AAAAAf////8AAAAM/////wAAAAT/////AAAACgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAANAAAAAAAAABkAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABoAAAAA/////wAAAAYCBk11bEFkZAIAAAADAAAAAQAAAAAAEAAAAAAAAAAXAAAAAAAAABsAAAAAAgZTaW5Pc2MCAAAAAgAAAAEAAAAAAAoAAAAAAAAAHAAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAHQAAAAD/////AAAAEQILVW5hcnlPcFVHZW4CAAAAAQAAAAEAJAAAAB4AAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAAAAAB8AAAAAAAAAGAAAAAACA0xQRgIAAAACAAAAAQAAAAAAIAAAAAAAAAAAAAAADAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAhAAAAAAAAAAYAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACIAAAAAAAAAAwAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAIwAAAAAAAAAAAAAAAgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAkAAAAAP////8AAAAGAgZNdWxBZGQCAAAAAwAAAAEAAAAAABMAAAAAAAAAFwAAAAAAAAAbAAAAAAIGU2luT3NjAgAAAAIAAAABAAAAAAARAAAAAAAAACYAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACcAAAAA/////wAAABECC1VuYXJ5T3BVR2VuAgAAAAEAAAABACQAAAAoAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAAAAAApAAAAAAAAABgAAAAAAgNMUEYCAAAAAgAAAAEAAAAAACoAAAAAAAAAAAAAAAwCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAKwAAAAAAAAAHAAAAAAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAsAAAAAAAAAAMAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAC0AAAAAAAAAAAAAAAICDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAALgAAAAD/////AAAABgIIQmFsYW5jZTICAAAABAAAAAIAAAAAACUAAAAAAAAALwAAAAAAAAAAAAAAA/////8AAAAAAgIDT3V0AgAAAAMAAAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAMAAAAAEAAA==",
+    "brush": "U0NnZgAAAAIAAQVicnVzaAAAAB0/gAAAAAAAAEAAAADCxgAAQKAAAMAAAABASQ/bRGEAAD8ZmZo+szMzP0zMzT7mZmY/DMzNRcsgAD44Uew7gxJvwKAAAD4j1wo/gKPXP9wo9j8AAAA7AxJvwIAAAD4FHrg/jMzNRYygAMDAAAA+mZmaQBmZmgAAAAoAAAAAPczMzQAAAAA/gAAAPoAAAD7MzM0AAAAAP0zMzUVIAABDOQAAAAAACgNvdXQAAAAAA2FtcAAAAAEDcGFuAAAAAgRnYXRlAAAAAwNhdHQAAAAEA3JlbAAAAAUDdGFwAAAABgVyb3VuZAAAAAcEdG9uZQAAAAgEc2tpbgAAAAkAAABAB0NvbnRyb2wBAAAAAAAAAAoAAAEBAQEBAQEBAQEGRW52R2VuAgAAABEAAAABAAAAAAAAAAAAA/////8AAAAA/////wAAAAH/////AAAAAP////8AAAAC/////wAAAAH/////AAAAAv////8AAAAA/////wAAAAP/////AAAAAAAAAAAAAAAE/////wAAAAT/////AAAABf////8AAAABAAAAAAAAAAX/////AAAABP////8AAAAFAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAAAAAAJ/////wAAABIBBlNpbk9zYwIAAAACAAAAAQAAAAAAAgAAAAD/////AAAAAQIGU2luT3NjAgAAAAIAAAABAAAAAAAAAAAACf////8AAAABAgxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAAAAAAJ/////wAAABMBBlNpbk9zYwIAAAACAAAAAQAAAAAABQAAAAD/////AAAAAQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAGAAAAAP////8AAAAUAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAAAAAAQAAAAAAAAABwAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQAAAAAAAwAAAAAAAAAHAAAAAAIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAIAAAAAAAAACP////8AAAAYAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAf////8AAAAAAAAAAAAAAAYBDEJpbmFyeU9wVUdlbgEAAAACAAAAAQAB/////wAAAAAAAAAAAAAABgEITEZOb2lzZTABAAAAAQAAAAEAAP////8AAAABAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAA0AAAAA/////wAAAAYBBlNpbk9zYwIAAAACAAAAAQAAAAAAAAAAAAcAAAAOAAAAAAIGTXVsQWRkAgAAAAMAAAABAAAAAAAPAAAAAP////8AAAAJ/////wAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAAAAAAAgAAAAQAAAAAAIGTXVsQWRkAgAAAAMAAAABAAAAAAAPAAAAAP////8AAAAL/////wAAAAwCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAADwAAAAD/////AAAAGwIGTXVsQWRkAgAAAAMAAAABAAAAAAATAAAAAAAAAAwAAAAAAAAAAAAAAAICCVBpbmtOb2lzZQIAAAAAAAAAAQAAAglQaW5rTm9pc2UCAAAAAAAAAAEAAAIFRHVzdDICAAAAAQAAAAEAAP////8AAAAHAgZNdWxBZGQCAAAAAwAAAAEAAAAAABcAAAAA/////wAAAAgAAAAVAAAAAAIDQlBGAgAAAAMAAAABAAAAAAAYAAAAAAAAABEAAAAA/////wAAAAoCA0hQRgIAAAACAAAAAQAAAAAAGAAAAAD/////AAAADQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAaAAAAAP////8AAAAOAgZNdWxBZGQCAAAAAwAAAAEAAAAAABkAAAAAAAAAEgAAAAAAAAAbAAAAAAIDQlBGAgAAAAMAAAABAAAAAAAYAAAAAAAAAAoAAAAA/////wAAABgCA0hQRgIAAAACAAAAAQAAAAAAGAAAAAD/////AAAAGQIFRHVzdDICAAAAAQAAAAEAAP////8AAAAHAgZNdWxBZGQCAAAAAwAAAAEAAAAAAB8AAAAA/////wAAAAgAAAAWAAAAAAIDQlBGAgAAAAMAAAABAAAAAAAgAAAAAAAAABEAAAAA/////wAAAAoCA0hQRgIAAAACAAAAAQAAAAAAIAAAAAD/////AAAADQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAiAAAAAP////8AAAAOAgZNdWxBZGQCAAAAAwAAAAEAAAAAACEAAAAAAAAAEgAAAAAAAAAjAAAAAAIDQlBGAgAAAAMAAAABAAAAAAAgAAAAAAAAAAoAAAAA/////wAAABgCA0hQRgIAAAACAAAAAQAAAAAAIAAAAAD/////AAAAGQIGRW52R2VuAgAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAD/////wAAAAP/////AAAAAP////8AAAAP/////wAAAAT/////AAAAEP////8AAAAB/////wAAABH/////AAAABP////8AAAAQAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAB0AAAAAAAAAJwAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAJQAAAAAAAAAnAAAAAAIGRW52R2VuAgAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAD/////wAAAAP/////AAAAAP////8AAAAV/////wAAAAT/////AAAAFv////8AAAAB/////wAAABf/////AAAABP////8AAAAWAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAAgAAAAAAAAAKgAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAACQAAAAAAAAAqAAAAAAIGRW52R2VuAgAAABEAAAABAAD/////AAAAAP////8AAAAA/////wAAAAH/////AAAAAP////8AAAAB/////wAAAAH/////AAAAAv////8AAAAD/////wAAAAP/////AAAAAP////8AAAAV/////wAAAAT/////AAAAGv////8AAAAB/////wAAABv/////AAAABP////8AAAAaAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAB4AAAAAAAAALQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAALgAAAAD/////AAAAFAIGTXVsQWRkAgAAAAMAAAABAAAAAAAoAAAAAP////8AAAAcAAAALwAAAAACBk11bEFkZAIAAAADAAAAAQAAAAAAKwAAAAD/////AAAACQAAADAAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADEAAAAAAAAAAAAAAAYCBk11bEFkZAIAAAADAAAAAQAAAAAAHAAAAAAAAAALAAAAAAAAADIAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACYAAAAAAAAALQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAANAAAAAD/////AAAAFAIGTXVsQWRkAgAAAAMAAAABAAAAAAApAAAAAP////8AAAAcAAAANQAAAAACBk11bEFkZAIAAAADAAAAAQAAAAAALAAAAAD/////AAAACQAAADYAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADcAAAAAAAAAAAAAAAYCBk11bEFkZAIAAAADAAAAAQAAAAAAJAAAAAAAAAALAAAAAAAAADgAAAAAAghCYWxhbmNlMgIAAAAEAAAAAgAAAAAAMwAAAAAAAAA5AAAAAAAAABQAAAAA/////wAAAAACAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAADoAAAAAAAAAAQAAAAACDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAOwAAAAAAAAAAAAAAAQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAA6AAAAAQAAAAEAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAD0AAAAAAAAAAAAAAAECA091dAIAAAADAAAAAAAAAAAAAAAAAAAAAAA8AAAAAAAAAD4AAAAAAAA=",
+    "darkRide": "U0NnZgAAAAIAAQhkYXJrUmlkZQAAAR4/gAAAAAAAAEAAAADCxgAAO8SbpkCgAADAoAAARZxAADuDEm/AgAAAPPXCj0SkQ/E/AHL2PqO/7kSvdrQ+/FgAPp2ZKUSyuHo+9bQUP1ksn0S/WpQ/HiL0P0zBzETGzsA/QauzPr1UAkTPbVw/NSkUP10R/ETT040/UVuaPwCmZkThZ9s/I01xPxZZ+kTmtnw/QF1bPo2rsUTsJRI/G6xyPyQ5qET/rx4/PphCPyxFhUUD7js/IP8FPyI3TEUGnFU+yyktP06UnUUMFVw/C+4VPsrbG0USg/A/N4VrPxnBrEUX6pQ/GqtzP1LKwEUj3lc/MdQmPrJ89UUlGys+xkj6Pzk0ZUUs3es/AFqTPrEDeEUzgQQ/BJdhPy1gAkU996I+z3gjPzjfgkVJXJM/DNDzPxTiyUVQ8D8/HujwPxcVwEVYQKY+6D+mP1Mz90VjTRw+uciQPxK1g0Vrua0+2dQFPvPmc0V0BsQ+zlxyPu27PkV9x98+0dOGP1xVpEWEI5Q+7aK+PplbHUWJmzI+0RwxPsbpHEWRrog+6pdePtHI40WVhqM+0gk1PxnrBkWcd8o/AmtqPyzw+0Wl2ww+sAYoPyhiOUWqEa4+y7/oPrN2M0WvFhY+p8vvPyHUCEW69sM+06u1Pxk6jkW+Goo+42GMPw2rd0XIYTw+0FVRPu5LvEXTlTE+iN4iPrwOG0Xcja4+0RrXPyTfr0XjrR0+ukOFPo4IP0XqaB8+xGvtPrblpkX6v4g+h/dqP0Wn9kSlG+I/VvvvP0l6A0SrN/k/N5jmPyxJK0Sw6EE/NejtPvsymUS4dQI+9OmnPuOZ8ETFUc8/JT1sPzvTlkTOFtc/N3FVP0XoakTVUyM/LDMFP2RmVUTb7Fc/VXKKP0hr40TnklE/TNHFP2GZ00TxFBY/SUAaPuR4iET6HeI/Az2/P0TBrEUDGms/Cd26Pzuut0UKB7A+8TKwP2U8pEUOHcg/P6kLPoV+yEUUvjw/NTFTPrEEQEUbIXY/JzKRP0MrYkUgeHs/INkKPurUw0UrIPI/Hs6PPzU3HkUuDzc/F3liP017EEU53R4/JkDsPvwpUUU+aUY/Afk7P0rkTkVGQRU+15CDPvRFDkVMLYQ+8+HHPyfm0UVXFGw/Ft1uPyXNBUVeHsU+sCiTP1Lga0Vqe00/AldFPowhCEVvm10/FEvKP2BCKUV7CpA+qMjsPqwSikWDy4s+7kBpPyKgTEWL3qc+8fL9P0Sy+EWSWFw/Bck2PxBLBUWT6RQ++S10PoBFA0WbnWg+s4d3PrzawUWhVb0++Ri0Py1iv0Wohd0+yKKwPqLDTUWz/+I+zGG0PojwSUW6ajo+zHKjPtDlDUXENkI+eJIwP1+wkUXFKFg+4Jd7P1/pokXPeVc+wsQXPxu6oEXc86g+swZnPvUuU0Xi58g+vMK9PrPZA0XoTYk+xGcMPpc+fEXzK1w+xRYpPzvBoUVIAAA/mZmaPwAAAD8zMzM9I9cKRZYAAD+MzM0+zMzNPIMSb0RhAABAkzMzAAAACQAAAAA9zMzNAAAAAD+AAABAkAAAPxmZmj8AAAA/gAAARdrAAAAAAAkDb3V0AAAAAANhbXAAAAABA3BhbgAAAAIEZ2F0ZQAAAAMDcmVsAAAABARwaW5nAAAABQR3YXNoAAAABgRzaXplAAAABwR0b25lAAAACAAAAC0HQ29udHJvbAEAAAAAAAAACQAAAQEBAQEBAQEBBkVudkdlbgIAAAARAAAAAQAA/////wAAAAD/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAv////8AAAAB/////wAAAAL/////AAAAA/////8AAAAD/////wAAAAD/////AAAABP////8AAAAF/////wAAAAb/////AAAAAQAAAAAAAAAE/////wAAAAX/////AAAABgIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAL/////AAABEwAAAAAAAAAHAQxCaW5hcnlPcFVHZW4BAAAAAgAAAAEAAgAAAAAAAAAE/////wAAARYBBkVudkdlbgIAAAARAAAAAQAA/////wAAAAD/////AAAAAP////8AAAAB/////wAAAAD/////AAAAAf////8AAAAB/////wAAAAL/////AAAAA/////8AAAAD/////wAAAAD/////AAABF/////8AAAAF/////wAAAAH/////AAAAAQAAAAMAAAAA/////wAAAAX/////AAAACQIMQmluYXJ5T3BVR2VuAQAAAAIAAAABAAL/////AAABGAAAAAAAAAAHAQlQaW5rTm9pc2UCAAAAAAAAAAEAAAIDTFBGAgAAAAIAAAABAAAAAAAGAAAAAP////8AAAAHAglQaW5rTm9pc2UCAAAAAAAAAAEAAAIDTFBGAgAAAAIAAAABAAAAAAAIAAAAAP////8AAAAHAgZFbnZHZW4CAAAAEQAAAAEAAP////8AAAAA/////wAAAAD/////AAAAAf////8AAAAA/////wAAAAH/////AAAAAf////8AAAAC/////wAAAAP/////AAAAA/////8AAAAA/////wAAAAj/////AAAABf////8AAAAJ/////wAAAAH/////AAAACv////8AAAAF/////wAAAAkCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAABwAAAAAAAAAKAAAAAAIFS2xhbmsCAAAAiAAAAAEAAAAAAAsAAAAAAAAAAAAAAAf/////AAAAAf////8AAAAA/////wAAAAv/////AAAADP////8AAAAN/////wAAAA7/////AAAAD/////8AAAAQ/////wAAABH/////AAAAEv////8AAAAT/////wAAABT/////AAAAFf////8AAAAW/////wAAABf/////AAAAGP////8AAAAZ/////wAAABr/////AAAAG/////8AAAAc/////wAAAB3/////AAAAHv////8AAAAf/////wAAACD/////AAAAIf////8AAAAi/////wAAACP/////AAAAJP////8AAAAl/////wAAACb/////AAAAJ/////8AAAAo/////wAAACn/////AAAAKv////8AAAAr/////wAAACz/////AAAALf////8AAAAu/////wAAAC//////AAAAMP////8AAAAx/////wAAADL/////AAAAM/////8AAAA0/////wAAADX/////AAAANv////8AAAA3/////wAAADj/////AAAAOf////8AAAA6/////wAAADv/////AAAAPP////8AAAA9/////wAAAD7/////AAAAP/////8AAABA/////wAAAEH/////AAAAQv////8AAABD/////wAAAET/////AAAARf////8AAABG/////wAAAEf/////AAAASP////8AAABJ/////wAAAEr/////AAAAS/////8AAABM/////wAAAE3/////AAAATv////8AAABP/////wAAAFD/////AAAAUf////8AAABS/////wAAAFP/////AAAAVP////8AAABV/////wAAAFb/////AAAAV/////8AAABY/////wAAAFn/////AAAAWv////8AAABb/////wAAAFz/////AAAAXf////8AAABe/////wAAAF//////AAAAYP////8AAABh/////wAAAGL/////AAAAY/////8AAABk/////wAAAGX/////AAAAZv////8AAABn/////wAAAGj/////AAAAaf////8AAABq/////wAAAGv/////AAAAbP////8AAABt/////wAAAG7/////AAAAb/////8AAABw/////wAAAHH/////AAAAcv////8AAABz/////wAAAHT/////AAAAdf////8AAAB2/////wAAAHf/////AAAAeP////8AAAB5/////wAAAHr/////AAAAe/////8AAAB8/////wAAAH3/////AAAAfv////8AAAB//////wAAAID/////AAAAgf////8AAACC/////wAAAIP/////AAAAhP////8AAACF/////wAAAIb/////AAAAh/////8AAACI/////wAAAIn/////AAAAiv////8AAACL/////wAAAIz/////AAAAjf////8AAACOAgNCUEYCAAAAAwAAAAEAAAAAAAsAAAAAAAAAAgAAAAD/////AAABFAIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAANAAAAAP////8AAAEVAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAA4AAAAAAAAAAAAAAAUCBk11bEFkZAIAAAADAAAAAQAAAAAADAAAAAD/////AAABGwAAAA8AAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAAkAAAAAAAAACgAAAAACBUtsYW5rAgAAAIgAAAABAAAAAAARAAAAAAAAAAAAAAAH/////wAAAAH/////AAAAAP////8AAACP/////wAAAJD/////AAAAkf////8AAACS/////wAAAJP/////AAAAlP////8AAACV/////wAAAJb/////AAAAl/////8AAACY/////wAAAJn/////AAAAmv////8AAACb/////wAAAJz/////AAAAnf////8AAACe/////wAAAJ//////AAAAoP////8AAACh/////wAAAKL/////AAAAo/////8AAACk/////wAAAKX/////AAAApv////8AAACn/////wAAAKj/////AAAAqf////8AAACq/////wAAAKv/////AAAArP////8AAACt/////wAAAK7/////AAAAr/////8AAACw/////wAAALH/////AAAAsv////8AAACz/////wAAALT/////AAAAtf////8AAAC2/////wAAALf/////AAAAuP////8AAAC5/////wAAALr/////AAAAu/////8AAAC8/////wAAAL3/////AAAAvv////8AAAC//////wAAAMD/////AAAAwf////8AAADC/////wAAAMP/////AAAAxP////8AAADF/////wAAAMb/////AAAAx/////8AAADI/////wAAAMn/////AAAAyv////8AAADL/////wAAAMz/////AAAAzf////8AAADO/////wAAAM//////AAAA0P////8AAADR/////wAAANL/////AAAA0/////8AAADU/////wAAANX/////AAAA1v////8AAADX/////wAAANj/////AAAA2f////8AAADa/////wAAANv/////AAAA3P////8AAADd/////wAAAN7/////AAAA3/////8AAADg/////wAAAOH/////AAAA4v////8AAADj/////wAAAOT/////AAAA5f////8AAADm/////wAAAOf/////AAAA6P////8AAADp/////wAAAOr/////AAAA6/////8AAADs/////wAAAO3/////AAAA7v////8AAADv/////wAAAPD/////AAAA8f////8AAADy/////wAAAPP/////AAAA9P////8AAAD1/////wAAAPb/////AAAA9/////8AAAD4/////wAAAPn/////AAAA+v////8AAAD7/////wAAAPz/////AAAA/f////8AAAD+/////wAAAP//////AAABAP////8AAAEB/////wAAAQL/////AAABA/////8AAAEE/////wAAAQX/////AAABBv////8AAAEH/////wAAAQj/////AAABCf////8AAAEK/////wAAAQv/////AAABDP////8AAAEN/////wAAAQ7/////AAABD/////8AAAEQ/////wAAARH/////AAABEgIDQlBGAgAAAAMAAAABAAAAAAARAAAAAAAAAAIAAAAA/////wAAARQCDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAEwAAAAD/////AAABFQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAUAAAAAAAAAAAAAAAFAgZNdWxBZGQCAAAAAwAAAAEAAAAAABIAAAAA/////wAAARsAAAAVAAAAAAIKV2hpdGVOb2lzZQIAAAAAAAAAAQAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABcAAAAAAAAABAAAAAACA0JQRgIAAAADAAAAAQAAAAAAGAAAAAAAAAAFAAAAAP////8AAAEZAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAABkAAAAA/////wAAARoCBk11bEFkZAIAAAADAAAAAQAAAAAAGgAAAAAAAAAAAAAABgAAABAAAAAAAgNIUEYCAAAAAgAAAAEAAAAAABsAAAAA/////wAAARwCA0xQRgIAAAACAAAAAQAAAAAAHAAAAAAAAAAAAAAACAIKV2hpdGVOb2lzZQIAAAAAAAAAAQAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAAB4AAAAAAAAABAAAAAACA0JQRgIAAAADAAAAAQAAAAAAHwAAAAAAAAAFAAAAAP////8AAAEZAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACAAAAAA/////wAAARoCBk11bEFkZAIAAAADAAAAAQAAAAAAIQAAAAAAAAAAAAAABgAAABYAAAAAAgNIUEYCAAAAAgAAAAEAAAAAACIAAAAA/////wAAARwCA0xQRgIAAAACAAAAAQAAAAAAIwAAAAAAAAAAAAAACAIIQmFsYW5jZTICAAAABAAAAAIAAAAAAB0AAAAAAAAAJAAAAAAAAAAAAAAAAv////8AAAAAAgIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAlAAAAAAAAAAEAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACYAAAAAAAAAAAAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAJwAAAAD/////AAABHQIMQmluYXJ5T3BVR2VuAgAAAAIAAAABAAIAAAAlAAAAAQAAAAEAAAAAAgxCaW5hcnlPcFVHZW4CAAAAAgAAAAEAAgAAACkAAAAAAAAAAAAAAAECDEJpbmFyeU9wVUdlbgIAAAACAAAAAQACAAAAKgAAAAD/////AAABHQIDT3V0AgAAAAMAAAAAAAAAAAAAAAAAAAAAACgAAAAAAAAAKwAAAAAAAA=="
   },
-  "next_id": 33,
+  "buses": {
+    "breaks": 0.7943
+  },
+  "next_id": 44,
   "version": 2
 }
