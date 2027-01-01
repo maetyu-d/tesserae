@@ -46,6 +46,10 @@ def make(job, progress=None, stop=None):
         asked.write_text(json.dumps({**job, **{k: str(job[k]) for k in ("sound", "traces", "out")}}), encoding="utf8")
         own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "tesserae"]
         env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+        if job["look"].get("shows") == "depth" and sys.platform == "darwin":
+            # The graphics card can only be reached through the Mac's own display. Nothing is shown there, nor in the Dock.
+            del env["QT_QPA_PLATFORM"]
+            env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
         env["PYTHONPATH"] = os.pathsep.join(x for x in (str(Path(__file__).resolve().parent.parent), env.get("PYTHONPATH")) if x)
         said = ""
         with open(Path(tmp) / "log", "w+", encoding="utf8", errors="replace") as log:
@@ -117,13 +121,14 @@ def watched(job):
 
 def draw(job, told=None):
     """Draw a film and write it, in the program that `make` started for it."""
-    from PySide6.QtCore import QPoint
+    from PySide6.QtCore import QPoint, Qt
     from PySide6.QtGui import QColor, QImage, QPainter
     from . import stage
     w, h = SIZES[job["size"]]
     fps, body, seconds = job["fps"], job["body"], job["seconds"]
     main = watched(job)
     view = stage.Stage(main, **job["look"])
+    view.setAttribute(Qt.WA_DontShowOnScreen)
     view.setMinimumSize(1, 1)
     view.resize(w, h)
     view.show()

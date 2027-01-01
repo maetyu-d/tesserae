@@ -46,7 +46,7 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LINE_H = 15            # a line of code in an arrangement cell
 SECTION_COLOURS = ["#5b8cff", "#c77dff", "#2ee6a6", "#ffb454", "#ff6b8b", "#a6e22e", "#40d9e6", "#ff9e64"]
 STAGE_SHOWS = (("both", "Code and Blocks"), ("code", "Code Only"), ("blocks", "Blocks Only"), ("cycles", "Light Cycles Only"),
-               ("lines", "Lines Only"))
+               ("lines", "Lines Only"), ("depth", "Light Cycles in Depth"))
 TRACK_COLOURS = ["#ffb02e", "#38b6ff", "#ff5c8a", "#7ddc4a", "#b07cff", "#ff7a3d", "#2fd6b5", "#f5d93a"]
 BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD = "#17181c", "#22242a", "#34363e", "#f0f0f3", "#aeb2be", "#ffd9a0", "#ff6b5e"
 BASE, RAISED, FAINT = "#1b1c21", "#2b2d35", "#5c5f6a"
@@ -5640,7 +5640,9 @@ class Main(QMainWindow):
             kept = self.stage_kept = {
                 "shown": shown,
                 "token": token, "from": ends[0], "until": ends[1], "part": part, "metre": metre, "bar": bar, "steps": steps,
-                "tracks": tracks, "playing": now, "form": tuple((q.section.name, i == now) for i, q in enumerate(played[start:start + 9], start)),
+                "tracks": tracks, "playing": now,
+                "tint": SECTION_COLOURS[p.sections.index(section) % len(SECTION_COLOURS)] if section else SECTION_COLOURS[0],
+                "form": tuple((q.section.name, i == now) for i, q in enumerate(played[start:start + 9], start)),
                 "title": "tesserae · {} · {}".format(Path(self.path).stem if self.path else "Untitled", what)}
         part, metre, bar = kept["part"], kept["metre"], kept["bar"]
         local = float(beat - part.start) if part and beat is not None else None
@@ -5654,7 +5656,8 @@ class Main(QMainWindow):
                         says = " ".join(source[a:b].split())[:48]
                         break
             heard = self.level(("track", track.id)) if self.server and beat is not None else None
-            rows.append(stage.Row(track.name, colour, says, round(meter_place(heard[0]) * 40) / 40 if heard else None, notes))
+            rows.append(stage.Row(track.name, colour, says, round(meter_place(heard[0]) * 40) / 40 if heard else None, notes,
+                                  "kick" in f"{track.name} {track.instrument}".lower()))
         if kept["shown"] is not None and local is not None:         # following the song: every track's code
             panels = []
             for name, own, r, code, asks in kept["shown"]:
@@ -5678,7 +5681,8 @@ class Main(QMainWindow):
             title=kept["title"], panels=tuple(panels), rows=tuple(rows), beats=metre,
             origin=None if local is None else float(part.start) + bar * metre,
             steps=kept["steps"], at=None if local is None else round((local - bar * metre) * 256) / 256, form=kept["form"],
-            where=re.sub(r"\s{2,}", "   ", self.where.text().strip()), still=bool(self.acc["motion"]), part=kept["playing"])
+            where=re.sub(r"\s{2,}", "   ", self.where.text().strip()), still=bool(self.acc["motion"]), part=kept["playing"],
+            tint=kept["tint"])
 
     # -- selection -------------------------------------------------------------
     def by_id(self, items, ident):
@@ -7704,6 +7708,7 @@ def dark(app):
 
 def launch(path=None):
     mac.take_name()                     # before there is an application to have one
+    stage.depth.prepare()
     app = QApplication(sys.argv[:1])
     app.setApplicationName("tesserae")
     mac.take_icon(app)

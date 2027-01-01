@@ -19,7 +19,10 @@ from PySide6.QtGui import (QAction, QColor, QFont, QFontMetricsF, QGuiApplicatio
                            QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
 
-SHOWS = ("both", "code", "blocks", "cycles", "lines")   # what is on the stage; lines: the trails, the notes they come from, and no words
+from . import depth
+
+SHOWS = ("both", "code", "blocks", "cycles", "lines", "depth")   # what is on the stage; lines: the trails, the notes they come
+#                         from, and no words; depth: the trails in a space with a camera in it, which depth.py draws
 TRAILS = ("fade", "stay", "off")                # what becomes of the light cycles' walls
 COLOURS = ("colour", "mono")                    # the tracks' own colours, or white on black
 TEXTS = {"small": 34.0, "medium": 26.0, "large": 20.0}       # how many times the code's letters go into the height
@@ -53,6 +56,7 @@ class Row:
     says: str = ""          # the instruction it is on
     level: float = None     # how loud it is now, 0 to 1; None where nothing measures it
     notes: tuple = ()       # (beat within the bar shown, beats held); a beat below 0 is in the bar before
+    kick: bool = False      # whether it is a kick drum: seen in depth, its strokes spread over the floor
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,7 @@ class Scene:
     where: str = ""
     still: bool = False     # reduced motion: nothing rises or falls
     part: int = None        # which of the sections played this is, counted along the song
+    tint: str = "#5b8cff"   # the section's colour
 
     def texts(self):
         """What is in words, which changes far less often than the field does."""
@@ -186,6 +191,9 @@ class Stage(QWidget):
         self.named = None           # the rows' names and words as last drawn
         self.frames = 0             # how many times it has been drawn
         self.drawn_at = 0.0         # when the field last changed on screen
+        self.trails_in_depth = depth.Trails()
+        self.pane = None            # what draws those on the graphics card, in the window; False where nothing can
+        self.darkroom = None        # and for a video
         self.floor = self.words = None      # the two pictures kept between frames: (what each is of, the picture)
         self.name_window()
         self.setAttribute(Qt.WA_OpaquePaintEvent)
@@ -199,6 +207,7 @@ class Stage(QWidget):
     # -- where it is -----------------------------------------------------------
     def present(self):
         """Show it: on the other screen and filling it where there are two, and as a window where there is one."""
+        self.fit_pane(True)             # before it is on screen: its window is then made for the graphics card from the first
         home = self.main.screen()
         others = [s for s in QGuiApplication.screens() if s is not home]
         if others:
@@ -238,11 +247,14 @@ class Stage(QWidget):
     def choose(self, shows=None, colours=None, text=None, trails=None):
         self.shows = shows if shows in SHOWS else self.shows
         self.name_window()
+        if colours in COLOURS and colours != self.colours:
+            self.trails_in_depth.clear()
         self.colours = colours if colours in COLOURS else self.colours
         self.text = text if text in TEXTS else self.text
         if trails in TRAILS and trails != self.trails:
             self.trails = trails
             self.forget()
+        self.fit_pane(self.isVisible())
         self.update()
 
     def frame(self):
@@ -255,6 +267,9 @@ class Stage(QWidget):
             return
         self.scene = scene
         self.hear(scene)
+        if self.shows == "depth":               # all of it moves
+            (self.pane or self).update()
+            return
         now = time.monotonic()
         if scene.texts() != was.texts():        # the words are shown at once: the typing must not lag
             self.all = True
@@ -276,6 +291,8 @@ class Stage(QWidget):
         if scene.at is None or scene.origin is None:
             return self.forget()
         now, before = scene.origin + scene.at, self.heard_at
+        if before is None or now < before - 1e-6:
+            self.trails_in_depth.clear()
         if before is not None and now < before - 1e-6:          # gone back: a loop, or played again
             self.clear(now)
             self.hits.clear()
@@ -285,6 +302,8 @@ class Stage(QWidget):
         if self.trails == "stay" and scene.part != self.part and self.part is not None:
             self.clear(now)                 # each section has a clean floor to paint
         self.heard_at, self.part = now, scene.part
+        if self.shows == "depth":
+            return self.hear_in_depth(scene, before, now)
         for y, row in enumerate(scene.rows):
             for beat, hold, *more in row.notes:
                 if row.level is not None and 0 <= scene.at - beat <= max(hold, LATCH):
@@ -296,8 +315,69 @@ class Stage(QWidget):
             self.hits = {k: v for k, v in self.hits.items() if k[1] > now - 3 * scene.beats}
         self.run(now)
 
+    # -- in depth ------------------------------------------------------------------------
+    def hear_in_depth(self, scene, before, now):
+        """Each note that has started since draws the next piece of its track's line. Those of a chord have a line each."""
+        trails, levels = self.trails_in_depth, [None if r.level is None else loudness(r.level) for r in scene.rows]
+        started = []
+        for y, row in enumerate(scene.rows):
+            chord = {}
+            for beat, hold, *more in sorted(row.notes, key=lambda n: (n[0], -(n[2] if len(n) > 2 and n[2] is not None else 0))):
+                at = scene.origin + beat
+                if before < at <= now:
+                    chord[round(at, 3)] = voice = chord.get(round(at, 3), -1) + 1
+                    if voice < depth.VOICES:
+                        started.append((at, y, voice, hold, more[0] if more else None))
+        for at, y, voice, hold, pitch in sorted(started, key=lambda s: s[:3]):
+            row, loud = scene.rows[y], UNHEARD if levels[y] is None else levels[y]
+            trails.note(y, voice, at, hold, pitch, loud, self.hue(row.colour), self.trails == "stay")
+            if row.kick and not voice and not scene.still:
+                trails.kick(at, loud)
+        trails.move(now, levels, self.hue(scene.tint), scene.still)
+
+    def fit_pane(self, make=False):
+        """Have the graphics card draw the stage in depth, where there is one and that is what is shown. The pane is not
+        to be made while the window is on its way to the screen, or the window stays black."""
+        if make and self.shows == "depth" and self.pane is None:
+            self.pane = depth.window(self) or False
+        if self.pane:
+            self.pane.setGeometry(self.rect())
+            self.pane.setVisible(self.shows == "depth")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit_pane()
+
+    def draw_depth_words(self, p):
+        """Over the picture in depth: the lines of words, and the names of tracks that have just come in."""
+        p.setRenderHint(QPainter.Antialiasing)
+        depth.words(p, self.width(), self.height(), self.trails_in_depth, self.scene.rows, self.hue, mono(self.small()), self.small())
+        self.draw_lines(p)
+
+    def paint_depth(self):
+        """The stage in depth where it is not the window's own pane that draws it: in a video, or with no graphics card."""
+        if self.darkroom is None:
+            try:
+                if QGuiApplication.platformName() in ("offscreen", "minimal"):
+                    raise RuntimeError("there is nothing here to draw on the graphics card with")
+                self.darkroom = depth.Darkroom()
+            except RuntimeError:
+                self.darkroom = False
+        p = QPainter(self)
+        try:
+            if self.darkroom:
+                fine = self.devicePixelRatioF()
+                picture = self.darkroom.picture(self.trails_in_depth, round(self.width() * fine), round(self.height() * fine))
+                p.drawImage(QRectF(self.rect()), picture)
+            else:
+                depth.sketch(p, self.width(), self.height(), self.trails_in_depth)
+            self.draw_depth_words(p)
+        finally:
+            p.end()
+
     def forget(self):
-        """Nothing is playing: no note has been heard, and no wall is alight."""
+        """Nothing is playing: no note has been heard, and no wall is alight. Seen in depth, what the song drew stays to be
+        looked at until it is played again."""
         if self.marks or self.cycles or self.old:
             self.all = True
         self.hits.clear()
@@ -316,7 +396,7 @@ class Stage(QWidget):
 
     def fading(self):
         """How the walls fade, as FADES has it, or None where there are to be no light cycles."""
-        if self.scene.still or self.shows == "code" or self.trails == "off" and self.shows not in ("cycles", "lines"):
+        if self.scene.still or self.shows in ("code", "depth") or self.trails == "off" and self.shows not in ("cycles", "lines"):
             return None
         return FADES["stay" if self.trails == "stay" else "fade"]
 
@@ -775,6 +855,8 @@ class Stage(QWidget):
 
     def paintEvent(self, e):
         self.frames += 1
+        if self.shows == "depth":
+            return None if self.pane else self.paint_depth()
         look = (self.width(), self.height(), self.devicePixelRatioF(), self.shows, self.colours, self.text)
         of = self.floor_of()
         if self.shows != "code" and (not self.floor or self.floor[0] != of):       # the floor and the notes lying on it

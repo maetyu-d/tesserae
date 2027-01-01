@@ -78,7 +78,7 @@ class Options:
         made = cls(**got)
         allowed = dict(what=("song", "section", "bars", "sections"), parts=("mix", "tracks", "buses"), form=tuple(FORMS), depth=tuple(DEPTHS),
                        rate=RATES, level=("heard", "open", "peak", "loud"), ending=("rung", "tail", "cut", "loop"),
-                       shows=("both", "code", "blocks", "cycles", "lines"), size=tuple(film.SIZES), fps=film.RATES)
+                       shows=("both", "code", "blocks", "cycles", "lines", "depth"), size=tuple(film.SIZES), fps=film.RATES)
         for name, some in allowed.items():
             if getattr(made, name) not in some:
                 setattr(made, name, getattr(usual, name))

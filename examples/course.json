@@ -199,13 +199,19 @@
     "new": "rotate( ) and phase( ) together, so that each section starts where the last one held; a chord read by bar; one tape played at half, twice and a quarter of its speed; tapes through \\vocode; drums made of slices, bent to a length with speed: \\fit"
    },
    {
-    "file": "27-vinegar-engine",
+    "file": "27-undertow",
+    "title": "Undertow",
+    "about": "Arpeggios after Philip Glass, played by supersaws in the haze of My Bloody Valentine. In the first of its five sections the piece tapes its own eight chords. Then the arpeggios play on through a sea made of those tapes: at half speed and backwards in the second, a blurred, leaning wall with a half-buried tune in the third, single slices drifting in the fourth, and in the last the wall again, from tapes of itself, before it all slows and fades. A blurred flute sings through all but the first, and under it one worn two-bar break on the acid drums drags, catches, runs down and drops to half speed.",
+    "new": "one list of chords for each section, which the notes and the tapes both follow; a tape of tapes; one def that bends the time of kick, snare and hats together, with cut( ), stretch( ) and warp( ); slices added one at a time; SynthDefs kept in the project"
+   },
+   {
+    "file": "28-vinegar-engine",
     "title": "Vinegar Engine",
     "about": "An acid track whose drums are cut from its own recording: two sliding 303s, a tune and a choir over breaks taken off tape. Adapted from boustro.",
     "new": "a bar as a named instruction, t_hit: and glide: for a sliding 303, hold: across rests, voice( ) for a choir sung twice, a bus as a room"
    },
    {
-    "file": "28-sundown",
+    "file": "29-sundown",
     "title": "Sundown",
     "about": "A full piece built on the Fibonacci series: melodic acid over drums that are taped and cut up, a slow, sad interlude that leaves the series behind, the acid again and larger, and a long ending sung by a robot choir, which the piece then tapes and cuts into dry stabs of itself.",
     "new": "seq( ) read by t, so that rounds of 13, 8 and 5 turn against each other; chords written as lists; a scale counted from 1; a tape cut in 13; a cell read downwards with head; two playheads in one cell"
