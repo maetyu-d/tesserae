@@ -78,6 +78,14 @@ class Messages(unittest.TestCase):
                     pass
         self.assertEqual(self.asked("/tesserae/section", "Outro", 5.0)[1], 4)       # which the song then does not have
 
+    def test_saved_the_same_however_chosen(self):
+        """The order that choices were made in is not a change: a song taken back to what was saved is as it was saved."""
+        one, other = three(), three()
+        one.cue, other.cue = {"then": "on", "start": "now"}, {"start": "now", "then": "on"}
+        one.sections[0].cue, other.sections[0].cue = {"again": "keep", "start": "end"}, {"start": "end", "again": "keep"}
+        self.assertEqual(one.to_json(), other.to_json())
+        self.assertEqual(Project.from_json(one.to_json()).to_json(), one.to_json())
+
     def test_choices_go_from_the_song_to_the_section_to_the_message(self):
         self.p.cue = {"start": "beat", "then": "on"}
         self.b.cue = {"then": "back", "address": "/fight"}

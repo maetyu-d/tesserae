@@ -193,8 +193,10 @@ class Project:
         for s in d["sections"]:     # a section in the song's own metre is written as it always was
             if not s["beats"]:
                 del s["beats"]
+            s["cue"] = triggers.tidy(s["cue"])      # in the same order however they were chosen
             if not s["cue"]:
                 del s["cue"]
+        d["cue"] = triggers.tidy(d["cue"], address=False)
         if not d["cue"]:
             del d["cue"]
         takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
