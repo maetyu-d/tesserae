@@ -3,6 +3,7 @@
 import array
 import atexit
 import errno
+import heapq
 import math
 import operator
 import shutil
@@ -1205,6 +1206,7 @@ class Player:
         self.until = None                   # the beat a section that plays once ends on
         self.home = None                    # where the song was, for one that goes back there: ((section, visit, beats into it),
         #                                     loop, within, cue, until)
+        self.coming, self.counted = [], 0   # the steps that notes are yet to move in: (when, its number, messages, when the note began)
         self.log = []                       # what has been sent for later: (when, messages, when its note began or None, those
         #                                     a note cannot be taken back without, whether it ends the note)
         self.levels = {}
@@ -1250,7 +1252,7 @@ class Player:
     def stop(self):
         self.playing = False
         self.release()
-        self.log = []
+        self.log, self.coming = [], []
         self.fx, self.rendered, self.joining = {}, {}, {}
         self.server.silence()
         self.server.mix.ringing = []
@@ -1625,6 +1627,8 @@ class Player:
             self.loop, self.within, self.cue, self.until, self.home, self.began = undone[0]
             del self.turns[-len(undone):]
         log, self.log = self.log, []
+        self.coming = [x for x in self.coming if x[3] < when - 1e-6]
+        heapq.heapify(self.coming)
         mix, lost, untaken = self.server.mix, [], set()     # the nodes that are not to sound after all, and buffers not recorded
         self.server.mended = now + 1.0
         self.server.send(message("/clearSched"))
@@ -1718,6 +1722,7 @@ class Player:
         self.sync_levels()
         with self.score.steady():       # nothing is edited while this goes on, so it is looked at for changes only once
             self.send_ahead()
+        self.send_moves()
         now = time.time()
         if now > self.pruned + 0.5:
             self.pruned, self.log = now, [x for x in self.log if x[0] > now - 0.01]
@@ -1730,6 +1735,14 @@ class Player:
         if used:
             self.asked.update((d.name, d.path) for d in used)       # once each: what will not load is not asked for again
             self.server.load_all(used)
+
+    def send_moves(self):
+        """Send the small steps that notes move in, those of the next moment only. All of a dense bar's at once would be
+        thousands of messages, more than the way to the server holds, and notes would be lost among them."""
+        until = time.time() + LOOKAHEAD if self.playing else math.inf       # or, as the song is over, whatever is left
+        while self.coming and self.coming[0][0] < until:
+            when, _, msgs, born = heapq.heappop(self.coming)
+            self.put(when, msgs, born)
 
     def limit(self, b):
         """The beat that the song stops at, or goes back from, if it plays on from this one."""
@@ -1814,7 +1827,10 @@ class Player:
                 until = min(beat + event.hold, self.loop[1]) if self.within else beat + event.hold     # or it would pile up
                 for after, msgs in self.server.mix.bends:
                     if beat + after <= until:
-                        self.put(self.t_sent + m.seconds(beat + after) - base, msgs, when)
+                        self.counted += 1
+                        heapq.heappush(self.coming, (self.t_sent + m.seconds(beat + after) - base, self.counted, msgs, when))
+                if self.server.mix.bends:       # a sound that dies away by itself may be gone before its last, which is no fault
+                    self.gone_early(decode(self.server.mix.bends[0][1][0])[1][:1])
                 if off:
                     self.put(self.t_sent + m.seconds(until) - base, off, when, off=True)
             length = m.seconds(end) - base

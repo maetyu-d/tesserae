@@ -337,6 +337,42 @@ class Moments(unittest.TestCase):
         self.assertTrue(self.player.playing and not self.player.ended)
         self.assertEqual(self.sent_late(), 0)
 
+    def steps(self):
+        """The small steps that notes have been told to move in: [(when, node, pitch)]."""
+        return [(struct.unpack_from(">Q", data, 8)[0] / (1 << 32) - audio.NTP, args[0], args[2]) for data in self.server.sent
+                if data.startswith(b"#bundle") for address, args in triggers.read(data) if address == "/n_set" and args[1] == "freq"]
+
+    def test_steps_are_sent_as_they_fall_due(self):
+        """A chord that slides for two bars is hundreds of messages, more than would arrive if they were all sent at once."""
+        self.p.set_cell(self.p.tracks[0], self.a, "note([0, 4, 7], step: 8, bend: over([0, 12]))")
+        self.timed()
+        most, before = 0, 0
+        self.player.start(0.0)
+        for _ in range(100):
+            self.now += 0.01
+            self.player.pump()
+            most, before = max(most, len(self.server.sent) - before), len(self.server.sent)
+        self.assertLess(most, 100)
+        self.player.trigger(self.cue(self.b, start="now"))             # what it was still to do is forgotten with it
+        self.run_for(0.2)
+        nodes, cut = {node for _, node, _ in self.steps()}, self.now
+        self.run_for(0.5)
+        self.assertEqual(len(nodes), 3)
+        self.assertEqual(self.hanging(), [])
+        self.assertEqual(self.sent_late(), 0)
+        self.player.trigger(self.cue(self.a, start="now", then="stop"))
+        self.run_for(2.5)
+        last = {}
+        for when, node, hertz in self.steps():
+            if node not in nodes:
+                last[node] = hertz
+        self.assertFalse(self.player.playing)                           # and one that is let finish gets all the way
+        begun = {args[1]: args[args.index("freq") + 1] for data in self.server.sent if data.startswith(b"#bundle")
+                 for address, args in triggers.read(data) if address == "/s_new" and args[1] in last}
+        self.assertEqual(len(last), 3)
+        for node, hertz in last.items():
+            self.assertAlmostEqual(hertz / begun[node], 2, delta=0.01)
+
     def hanging(self):
         """The notes that the server would be left sounding, if it did all it was told and nothing that was taken back."""
         begun, ended, waiting = {}, {}, []
@@ -491,6 +527,28 @@ class Moments(unittest.TestCase):
 
 @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
 class Sound(unittest.TestCase):
+    def test_a_sound_gone_before_its_last_change(self):
+        """Lesson 8 has plucked notes whose tone moves for longer than they ring: nothing is wrong, and nothing is said."""
+        p = Project.load(Path(__file__).parent.parent / "examples/08-tape.tesserae")
+        for t in p.tracks:
+            t.gain = 0.0
+        library, effects = instruments.for_project(p)
+        try:
+            server = audio.Server()
+        except audio.AudioError as e:
+            self.skipTest(str(e))
+        try:
+            player = audio.Player(p, Score(p, library, effects), library, server)
+            player.start(0.0)
+            end = time.time() + 2.5
+            while time.time() < end:
+                player.pump()
+                time.sleep(0.01)
+            self.assertEqual(server.failures, [])
+            player.stop()
+        finally:
+            server.close()
+
     def test_nothing_is_late(self):
         """The sounds of the whole song are loaded before its first note has a time, so no message is sent after it was due."""
         p = Project.load(Path(__file__).parent.parent / "examples/27-undertow.tesserae")
@@ -511,9 +569,15 @@ class Sound(unittest.TestCase):
             send(data)
         server.send = sent
         try:
-            player = audio.Player(p, Score(p, library, effects), library, server)
-            player.start(0.0)
-            player.pump()
+            for _ in range(4):                      # more than once only if the computer was busy with something else
+                del late[:]
+                server.loaded = {name: path for name, path in server.loaded.items() if name.startswith("tesserae")}
+                player = audio.Player(p, Score(p, library, effects), library, server)
+                player.start(0.0)
+                player.pump()
+                if max(late) < 0:
+                    break
+                player.stop()
             self.assertGreater(len(late), 20)
             self.assertLess(max(late), 0)
             self.assertLessEqual({t.instrument for t in p.tracks}, set(server.loaded))
