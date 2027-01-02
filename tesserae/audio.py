@@ -1118,11 +1118,31 @@ class Server:
         if self.loaded.get(name) == str(path):
             return
         # Large definitions do not fit a UDP packet, so the server reads those itself.
-        data = Path(path).read_bytes()
+        try:
+            data = Path(path).read_bytes()
+        except OSError as e:
+            raise AudioError(f"{name} could not be read: {e}")
         self.send(message("/d_recv", data) if len(data) < 8000 else message("/d_load", str(path)))
         if self.wait("/done", 3.0) is None:
             raise AudioError(f"scsynth did not load {name}")
         self.loaded[name] = str(path)
+
+    def load_all(self, defs):
+        """Load several at once, which takes little longer than one. One that fails is left for `load` to say so."""
+        defs = {d.name: d for d in defs if self.loaded.get(d.name) != str(d.path)}
+        names, until = list(defs), time.monotonic() + 2.0
+        for some in (names[i:i + 12] for i in range(0, len(names), 12)):
+            asked = []
+            for name in some:
+                try:
+                    data = Path(defs[name].path).read_bytes()
+                except OSError:
+                    continue
+                self.send(message("/d_recv", data) if len(data) < 8000 else message("/d_load", str(defs[name].path)))
+                asked.append(name)
+            if not all(self.wait("/done", until - time.monotonic()) is not None for _ in asked):
+                break
+            self.loaded.update((name, str(defs[name].path)) for name in asked)
 
     def plays(self, inst):
         """What stops a SynthDef from being played here, or "": tried in a paused group, so nothing is heard."""
@@ -1206,7 +1226,8 @@ class Player:
         self.chunks = []                   # (clock start, clock end, first beat, beats sent before it) of stretches sent
         self.turns = []                    # (beats sent before it, how it was playing until then) of each change of section sent
         self.cue = self.pending = self.until = self.home = None
-        self.cutting, self.log, self.pruned = False, [], 0.0
+        self.cutting, self.pruned = False, 0.0      # the log stays: the end of the last performance may still be ringing
+        self.asked = {}                    # the instruments and effects that the server has been given, by name
         if cue:
             part = self.part_of(cue)
             if part:
@@ -1473,6 +1494,7 @@ class Player:
         if not self.playing:
             self.start(cue=cue)
             return True
+        self.catch_up()
         at, beat = self.moment("now")
         if cue.again == "keep" and part.start <= beat < part.end:
             self.pending = None
@@ -1700,9 +1722,37 @@ class Player:
         if now > self.pruned + 0.5:
             self.pruned, self.log = now, [x for x in self.log if x[0] > now - 0.01]
 
+    def load_used(self):
+        """Have the server hold every instrument and effect of the song, so that none has to be waited for as it plays."""
+        used = [self.library.get(t.instrument) for t in self.score.players()]
+        used += [self.score.effects.get(name) for _, name, _ in self.score.effect_uses()]
+        used = [d for d in used if d and self.asked.get(d.name) != d.path]
+        if used:
+            self.asked.update((d.name, d.path) for d in used)       # once each: what will not load is not asked for again
+            self.server.load_all(used)
+
+    def limit(self, b):
+        """The beat that the song stops at, or goes back from, if it plays on from this one."""
+        return self.until if self.until is not None else self.loop[1] if self.loop and b < self.loop[1] else self.score.length
+
+    def catch_up(self):
+        """If the computer was busy for so long that the song fell behind, it goes on from where it was: what was missed is
+        not sent all at once, and what sounded through the pause is put back in step."""
+        b = self.where(self.sent)
+        if self.ended and (self.pending or b < self.limit(b) - 1e-9):       # it had ended, and there is more of it after all
+            self.ended = False
+        if not self.ended and self.t_sent < time.time():
+            self.t_sent = time.time() + 0.05
+            if self.chunks:
+                self.jump(self.where(self.sent), cut=True)
+
     def send_ahead(self):
         """Send everything that starts before LOOKAHEAD from now and has not been sent."""
         m = self.score.tempo_map
+        if self.t_sent < time.time() + LOOKAHEAD:       # what takes longest to work out, before there is a time to keep to
+            self.score.listening(), [self.score.bus_of(t) for t in self.project.tracks]
+            self.load_used()
+            self.catch_up()
         target = time.time() + LOOKAHEAD
         if self.pending and self.project.audio and self.part_of(self.pending):
             self.make_ready(float(self.part_of(self.pending).start))
@@ -1710,7 +1760,7 @@ class Player:
             if self.pending and self.gone >= self.at - 1e-9:
                 self.land()
             b = self.where(self.sent)
-            limit = self.until if self.until is not None else self.loop[1] if self.loop and b < self.loop[1] else self.score.length
+            limit = self.limit(b)
             if b >= limit - 1e-9 and self.home:
                 self.turn()
                 self.go_home()

@@ -269,6 +269,74 @@ class Moments(unittest.TestCase):
         self.assertAlmostEqual(places[-1], 5.4, delta=0.3)              # and on through the song from there
         self.assertIsNone(self.player.loop)
 
+    def test_falling_behind(self):
+        """If the computer is kept busy for a while, the song goes on from where it was, and does not rush to catch up."""
+        self.player.start(0.0)
+        self.run_for(1.0)
+        sent, before = self.player.gone, len(self.server.sent)
+        self.now += 3.0
+        self.player.pump()
+        due = [struct.unpack_from(">Q", data, 8)[0] / (1 << 32) - audio.NTP for data in self.server.sent[before:]
+               if data.startswith(b"#bundle")]
+        self.assertTrue(due)
+        self.assertGreaterEqual(min(x for x in due if x > 1), self.now)
+        self.assertLess(self.player.gone - sent, 1.0)
+        self.assertAlmostEqual(self.run_for(1.0)[-1], sent + 3.8, delta=0.2)
+
+    def test_falling_behind_with_a_replay(self):
+        """A long replay sounded on through the pause, so it is ended, and joined again where the song has got to."""
+        u = self.p.add_track("boustroTone")
+        self.p.set_cell(u, self.a, "record(\\x, beats: 1) | rest(1) | replay(\\x, step: 6, speed: \\fit)")
+        self.player.start(0.0)
+        self.run_for(0.8)
+        mix, before = self.server.mix, len(self.server.sent)
+        node = mix.ringing[0].node
+        self.now += 0.5
+        self.player.pump()
+        told = [x for data in self.server.sent[before:] if data.startswith(b"#bundle") for x in triggers.read(data)]
+        self.assertIn(("/n_set", node, "gate", 0), [(address, args[0], *args[-2:]) for address, args in told])
+        self.assertEqual(len(mix.ringing), 1)
+        self.assertNotEqual(mix.ringing[0].node, node)
+        for start in triggers.STARTS:                       # and a trigger that came meanwhile does not wait the pause out
+            self.now += 3.0
+            self.player.trigger(self.cue(self.c if self.player.position < 16 else self.b, start=start))
+            self.assertLessEqual(self.player.at - self.player.gone if self.player.pending else 0, 8)
+
+    def sent_late(self):
+        """How many messages were sent when their moment had passed."""
+        return sum(1 < struct.unpack_from(">Q", data, 8)[0] / (1 << 32) - audio.NTP < when - 0.0101
+                   for when, data in self.server.timed if data.startswith(b"#bundle"))
+
+    def timed(self):
+        send, self.server.timed = self.server.send, []
+        self.server.send = lambda data: (self.server.timed.append((self.now, data)), send(data))
+
+    def test_begun_again_while_the_end_rings(self):
+        """A section that ends the song, and another triggered while its last notes still sound: a third ends them too."""
+        self.timed()
+        self.p.set_cell(self.p.tracks[0], self.a, "note(0, step: 1/2, hold: 6)")
+        self.player.trigger(self.cue(self.a, then="stop"))
+        self.run_for(2.2)
+        self.assertFalse(self.player.playing)
+        self.player.trigger(self.cue(self.b))
+        self.run_for(0.05)
+        self.player.trigger(self.cue(self.c, start="now"))
+        self.run_for(0.5)
+        self.assertEqual(self.hanging(), [])
+
+    def test_made_longer_after_its_end(self):
+        """All of the song has been sent, and then there is more of it, but the computer was busy meanwhile."""
+        self.timed()
+        self.player.start(20.0)
+        self.run_for(0.95)
+        self.assertTrue(self.player.ended)
+        self.c.bars = 4
+        self.player.retime("keep")
+        self.now += 1.0
+        self.run_for(0.5)
+        self.assertTrue(self.player.playing and not self.player.ended)
+        self.assertEqual(self.sent_late(), 0)
+
     def hanging(self):
         """The notes that the server would be left sounding, if it did all it was told and nothing that was taken back."""
         begun, ended, waiting = {}, {}, []
@@ -298,6 +366,7 @@ class Moments(unittest.TestCase):
             self.player.start(chance.choice((0.0, 6.0, 19.0)))
             for _ in range(10):
                 self.run_for(chance.choice((0.01, 0.02, 0.05, 0.12, 0.3, 0.9)))
+                self.now += chance.choice((0, 0, 0, 0, 0.1, 0.4))           # now and then the computer is busy
                 self.player.trigger(self.cue(chance.choice(self.p.sections), start=chance.choice(list(triggers.STARTS)),
                                              then=chance.choice(list(triggers.THENS)), again=chance.choice(list(triggers.AGAINS))))
             self.run_for(0.5)
@@ -422,6 +491,37 @@ class Moments(unittest.TestCase):
 
 @unittest.skipUnless(SCSYNTH, "scsynth is not installed")
 class Sound(unittest.TestCase):
+    def test_nothing_is_late(self):
+        """The sounds of the whole song are loaded before its first note has a time, so no message is sent after it was due."""
+        p = Project.load(Path(__file__).parent.parent / "examples/27-undertow.tesserae")
+        for t in p.tracks:
+            t.gain = 0.0
+        library, effects = instruments.for_project(p)
+        try:
+            server = audio.Server()
+        except audio.AudioError as e:
+            self.skipTest(str(e))
+        late, send = [], server.send
+
+        def sent(data):
+            if data.startswith(b"#bundle"):
+                due = struct.unpack_from(">Q", data, 8)[0] / (1 << 32) - audio.NTP
+                if due > 1:
+                    late.append(time.time() - due)
+            send(data)
+        server.send = sent
+        try:
+            player = audio.Player(p, Score(p, library, effects), library, server)
+            player.start(0.0)
+            player.pump()
+            self.assertGreater(len(late), 20)
+            self.assertLess(max(late), 0)
+            self.assertLessEqual({t.instrument for t in p.tracks}, set(server.loaded))
+            self.assertEqual(server.failures, [])
+            player.stop()
+        finally:
+            server.close()
+
     def test_sections_come_and_go_cleanly(self):
         """With effects, buses, held notes and recordings about, nothing is asked of the server that it cannot do."""
         p = three(200)

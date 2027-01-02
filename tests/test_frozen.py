@@ -245,6 +245,40 @@ class Sound(unittest.TestCase):
         p.remove_track(t)
         self.assertEqual(p.audio, {})
 
+    def test_falling_behind(self):
+        """A rendered cell sounds on while the computer is busy, and is then joined again where the song has got to."""
+        p, t, s = song("note(0, step: 1)", bars=8)
+        t.gain = 0.0
+        score = scored(p)
+        freeze(score, t, s)
+        try:
+            server = audio.Server()
+        except audio.AudioError as e:
+            self.skipTest(str(e))
+        try:
+            player = audio.Player(p, score, LIBRARY, server)
+
+            def play(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    player.pump()
+                    time.sleep(0.01)
+            player.start(0.0)
+            play(0.5)
+            node, _, ends, _ = next(iter(player.rendered.values()))
+            time.sleep(1.0)
+            play(0.6)
+            (again, _, later, _), = player.rendered.values()
+            self.assertNotEqual(node, again)
+            self.assertAlmostEqual(later - ends, 0.85, delta=0.15)      # as long as it stood still
+            server.send(audio.message("/g_queryTree", 0, 0))
+            tree = server.wait("/g_queryTree.reply")
+            self.assertEqual(tree.count(audio.TAKE) + tree.count(audio.STREAM), 1)
+            self.assertEqual(server.failures, [])
+            player.stop()
+        finally:
+            server.close()
+
     def test_triggered(self):
         """A section whose cell is rendered, triggered while it plays: one of it at a time, and none once another has begun."""
         from tesserae import triggers
