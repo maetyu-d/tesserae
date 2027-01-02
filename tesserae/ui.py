@@ -25,11 +25,12 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import audio, bake, completing, exporting, film, finding, frozen, importing, instruments, lang, mac, midi, recovery, soundfiles, stage
+from . import audio, bake, completing, exporting, film, finding, frozen, importing, instruments, lang, mac, midi, recovery, soundfiles, stage, triggers
 from .model import Project, Track
 from .score import FORM_BARS, Score, TempoMap
 
 HEADER_W, HEADER_H, ROW_H = 184, 62, 106
+RULER_H = 17        # the foot of a section's header, where its bars are numbered
 METER_X = 74            # where the faders and meters start in the headers: one column, so levels can be compared down it
 LANE_H, BUS_H = 20, 44  # one effect's bar; the least height of a bus's row, or the song's
 # Effects are coloured by what kind of thing they do, and always named as well.
@@ -1579,7 +1580,7 @@ class Grid(QWidget):
         for i, (s, x, w) in enumerate(spans):
             top.append(item(("section", s.id), "button",
                             mark("section", s.id) + f"Section {s.name}, {i + 1} of {len(spans)}: {s.bars} bar{'s' if s.bars != 1 else ''}"
-                            + (f" of {s.beats:g} beats" if s.beats else ""),
+                            + (f" of {s.beats:g} beats" if s.beats else "") + (", " + m.cue_words(s) if m.cue_words(s) else ""),
                             QRectF(x, oy, w, HEADER_H), spoken(s.code, "Code before each cell in this section"), go("section", s.id)))
         top.append(item(("add section",), "button", "Add a section", QRectF(end + 8, oy, 100, HEADER_H), press=m.add_section))
         rows = [item(("sections",), "group", "Setup and sections", QRectF(0, oy, width, HEADER_H), kids=top)]
@@ -1720,6 +1721,75 @@ class Grid(QWidget):
         if track and section:
             return ("cell", track, section, None)
         return ("none", None, None, None)
+
+    # -- the bars to loop ------------------------------------------------------
+    def loop_spans(self):
+        """Where the loop is drawn: [(left, right)], from left to right. Sections that follow on in the song need not be
+        beside each other here."""
+        m, spans = self.main, self.section_spans()
+        if not m.chosen_bars():
+            s = m.sel_section()
+            return [(x, x + w) for section, x, w in spans if section is s] if s else [(HEADER_W, max(HEADER_W, self.width() / Z))]
+        (a, z), column, found = m.loop_range(), {s.id: (x, w) for s, x, w in spans}, []
+        for part in m.score.parts:
+            if part.start < z and part.end > a and part.section.id in column:
+                (x, w), per = column[part.section.id], self.ppb / m.project.bar_beats(part.section)
+                found.append((x + max(0.0, a - float(part.start)) * per, min(x + w, x + (min(z, float(part.end)) - float(part.start)) * per)))
+        joined = []
+        for x0, x1 in sorted(found):
+            if joined and x0 <= joined[-1][1] + 0.01:
+                joined[-1] = (joined[-1][0], max(x1, joined[-1][1]))
+            else:
+                joined.append((x0, x1))
+        return joined
+
+    def on_ruler(self, pos):
+        """Whether a point is on the bar numbers, along the foot of the sections' headers."""
+        ox, oy = self.offsets()
+        x, y = pos.x() / Z, pos.y() / Z
+        spans = self.section_spans()
+        return HEADER_H - RULER_H <= y - oy < HEADER_H and x - ox >= HEADER_W and bool(spans) and x < spans[-1][1] + spans[-1][2]
+
+    def bar_at(self, pos, anchor=None):
+        """The bar of the song under a point, as Score.bars( ) gives it. A section stands here once however often it is
+        played, so it is the playing that is sounding, or the first. With the bar a drag began on, it is as far towards
+        the point as the song goes the same way as the arrangement: the next section must come next in the song too."""
+        m, x = self.main, pos.x() / Z
+        spans, score = self.section_spans(), m.score
+        to, (section, sx, _) = next(((i, s) for i, s in reversed(list(enumerate(spans))) if x >= s[1]), (0, spans[0]))
+        i = max(0, int((x - sx) / self.ppb))
+        if anchor is None:
+            beat = m.player.position if m.player and m.player.playing else None
+            now = [part for part in (score.parts_at(beat) if beat is not None else []) if part.section is section]
+            part = now[0] if now else score.first(section)
+        else:
+            part = anchor[2]
+            at = next((n for n, s in enumerate(spans) if s[0] is part.section), to)
+            way = 1 if to > at else -1
+            while at != to:
+                at += way
+                after = next((other for other in score.parts if other.section is spans[at][0] and
+                              (other.start == part.end if way > 0 else other.end == part.start)), None)
+                if after is None:
+                    i = 10 ** 6 if way > 0 else 0
+                    break
+                part = after
+        mine = [bar for bar in score.bars() if bar[2] is part]
+        return min(mine, key=lambda bar: abs(bar[3] - i)) if mine else None
+
+    def loop_end_at(self, pos):
+        """Which end of the chosen bars a point is on, 0 or 1, or None."""
+        spans = self.loop_spans() if self.main.chosen_bars() else []
+        if not spans or not self.on_ruler(pos):
+            return None
+        x, (first, last) = pos.x() / Z, self.main.chosen_bars()
+        ends = []
+        for which, (a, z, part, n, _) in enumerate((first, last)):
+            sx = next((sx for s, sx, _ in self.section_spans() if s is part.section), None)
+            if sx is not None:
+                per = self.ppb / self.project.bar_beats(part.section)
+                ends.append((abs(x - sx - ((z if which else a) - float(part.start)) * per), which))
+        return min(ends)[1] if ends and min(ends)[0] <= 5 else None
 
     # -- painting --------------------------------------------------------------
     def update(self, *_):
@@ -2121,17 +2191,14 @@ class Grid(QWidget):
                 p.drawLine(QPointF(sx + b * self.ppb, HEADER_H + 2), QPointF(sx + b * self.ppb, bottom - 2))
 
         # the looped stretch: everything outside it is dimmed
-        loop = self.main.loop_range() if self.main.loop_box.isChecked() else None
+        loop, looped = self.main.loop_box.isChecked(), self.loop_spans()
         if loop:
-            x0, x1 = HEADER_W, self.width() / Z
-            looped = self.main.sel_section()
-            if looped and looped.id in column:
-                x0, x1 = column[looped.id][0], sum(column[looped.id])
-            shade = QColor(0, 0, 0, 110)
-            p.fillRect(QRectF(HEADER_W, HEADER_H, x0 - HEADER_W, bottom - HEADER_H), shade)
-            p.fillRect(QRectF(x1, HEADER_H, max(0.0, self.width() / Z - x1), bottom - HEADER_H), shade)
+            shade, edge = QColor(0, 0, 0, 110), float(HEADER_W)
+            for x0, x1 in [*looped, (max(edge, self.width() / Z),) * 2]:
+                p.fillRect(QRectF(edge, HEADER_H, max(0.0, x0 - edge), bottom - HEADER_H), shade)
+                edge = x1
             p.setPen(QPen(QColor(ACCENT), 1, Qt.DashLine))
-            for x in (x0 + 1, x1 - 1):
+            for x in (x for x0, x1 in looped for x in (x0 + 1, x1 - 1)):
                 p.drawLine(QPointF(x, HEADER_H), QPointF(x, bottom))
 
         # section headers, pinned to the top
@@ -2160,7 +2227,15 @@ class Grid(QWidget):
             p.setPen(QColor(DIM))
             label = f"{s.bars} bar{'s' if s.bars != 1 else ''}" + (f" in {s.beats:g}" if s.beats else "")
             p.drawText(QPointF(r.x() + 8, r.y() + 35), label)
-            self.draw_code(p, r.x() + 16 + p.fontMetrics().horizontalAdvance(label), r.y() + 35, s.code, code_font, char_w)
+            if self.main.ear and s.cue.get("address"):
+                label += " · " + s.cue["address"]
+                p.drawText(QPointF(r.x() + 8, r.y() + 35), label)
+            wide, state = p.fontMetrics().horizontalAdvance(label), self.main.cue_words(s)
+            if state:
+                p.setPen(QColor(ACCENT))
+                p.drawText(QPointF(r.x() + 8 + wide, r.y() + 35), " · " + state)
+                wide += p.fontMetrics().horizontalAdvance(" · " + state)
+            self.draw_code(p, r.x() + 16 + wide, r.y() + 35, s.code, code_font, char_w)
             p.setFont(tiny)
             for b in range(s.bars):
                 bx = sx + b * self.ppb
@@ -2175,10 +2250,11 @@ class Grid(QWidget):
         p.setPen(QColor(DIM))
         p.setFont(small)
         p.drawText(QRectF(end + 8, oy, 100, HEADER_H), Qt.AlignVCenter, "+ section")
-        if loop:        # a bar along the ruler marks the loop
+        if loop or self.main.chosen_bars():     # a bar along the ruler marks the loop, grey while it is off
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(ACCENT))
-            p.drawRoundedRect(QRectF(x0 + 2, oy + HEADER_H - 3, x1 - x0 - 4, 3), 1.5, 1.5)
+            p.setBrush(QColor(ACCENT if loop else FAINT))
+            for x0, x1 in looped:
+                p.drawRoundedRect(QRectF(x0 + 2, oy + HEADER_H - 3, max(2.0, x1 - x0 - 4), 3), 1.5, 1.5)
 
         # track headers, pinned to the left
         p.fillRect(QRectF(ox, oy + HEADER_H, HEADER_W, view.height()), QColor(BG))
@@ -3000,6 +3076,12 @@ class Grid(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
                 self.update()
             return
+        if self.main.loop_drag:
+            if self.main.pull_loop(e.position().x(), lambda anchor: self.bar_at(e.position(), anchor)):
+                at = e.position().toPoint()
+                self.scroll.ensureVisible(at.x() - int(HEADER_W * Z), at.y(), 0, 0) if at.x() < (self.offsets()[0] + HEADER_W) * Z else \
+                    self.scroll.ensureVisible(at.x(), at.y(), int(12 * Z), 0)
+            return
         if self.level_drag:
             key, x0, was = self.level_drag
             moved = (e.position().x() - x0) / Z / (HEADER_W - METER_X - 16) * 1.5
@@ -3013,12 +3095,16 @@ class Grid(QWidget):
                 self.main.changed(structure=True)
             return
         kind, track = self.locate(e.position())[:2]
+        if self.on_ruler(e.position()):
+            self.setCursor(Qt.SizeHorCursor if self.loop_end_at(e.position()) is not None else Qt.PointingHandCursor)
+            return
         hit = self.tile_at(e.position()) if kind == "cell" and self.boards else None
         self.setCursor(Qt.SizeHorCursor if kind == "edge" or kind in ("track", "fx") and self.handle_at(e.position()) is not None else
                        Qt.OpenHandCursor if hit and hit[4] else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
         self.drag = None
+        self.main.drop_loop()
         if self.level_drag:
             self.level_drag = None
             self.main.level_set()
@@ -3036,7 +3122,10 @@ class Grid(QWidget):
             return                          # read-only: its code is where it is changed
         if e.button() == Qt.RightButton:
             return self.menu("track" if kind == "fold" else kind, track, section, extra, e.globalPosition().toPoint())
-        if kind == "edge":
+        if kind in ("edge", "section") and self.on_ruler(e.position()):     # a drag here chooses bars; a click is the section's
+            m.lift_loop(e.position().x(), self.bar_at(e.position()), self.loop_end_at(e.position()),
+                        lambda: m.select(("section", section.id)), section)
+        elif kind == "edge":
             m.checkpoint()
             self.drag = (section, e.position().x(), section.bars)
         elif kind == "mute" or kind == "solo":
@@ -3078,6 +3167,9 @@ class Grid(QWidget):
         if hit:
             self.tile_drag = None
             return self.begin_tile(*hit[:4])
+        if self.on_ruler(e.position()) and self.main.chosen_bars() and \
+                any(x0 <= e.position().x() / Z < x1 for x0, x1 in self.loop_spans()):
+            return self.main.forget_loop()
         kind, track, section, _ = self.locate(e.position())
         key = self.handle_at(e.position()) if kind in ("track", "fx") else None
         if key is not None:
@@ -3130,6 +3222,7 @@ class Grid(QWidget):
                 b.triggered.connect(lambda: m.track_to_code(track))
             menu.addSeparator()
         if kind in ("section", "edge", "cell"):
+            menu.addAction("Trigger section").triggered.connect(lambda: m.trigger(section))
             menu.addAction("Add section after").triggered.connect(lambda: m.add_section(section))
             menu.addAction("Duplicate section").triggered.connect(lambda: m.duplicate_section(section))
             if kind != "cell":
@@ -3576,6 +3669,20 @@ class Ribbon(QWidget):
                 p.drawText(r.adjusted(6, 0, -3, 0), Qt.AlignVCenter | Qt.AlignLeft,
                            p.fontMetrics().elidedText(("▶ " if now else "") + self.label(part), Qt.ElideRight, int(r.width() - 9)))
 
+        # the loop: a line along the top, grey while it is off, and the rest of the song dimmed while it is on
+        on, chosen = main.loop_box.isChecked(), main.chosen_bars()
+        if on or chosen:
+            x0, x1 = (left + m.seconds(beat) * k for beat in main.loop_range())
+            p.setPen(Qt.NoPen)
+            if on:
+                p.setBrush(QColor(0, 0, 0, 120))
+                whole = left + m.seconds(score.length) * k
+                for a, z in ((left, x0), (x1, whole)):
+                    if z - a > 0.5:
+                        p.drawRect(QRectF(a, 5, z - a, self.LANE * self.rows))
+            p.setBrush(QColor(ACCENT if on else FAINT))
+            p.drawRoundedRect(QRectF(x0, 1, max(3.0, x1 - x0), 3), 1.5, 1.5)
+
         # tempo underneath: a line over the song, with its value wherever it settles
         top = 8 + self.LANE * self.rows
         end = score.length
@@ -3657,14 +3764,46 @@ class Ribbon(QWidget):
                 p.drawPolygon(CellGrid.triangle(QPointF(x0 + x * tw + 3.5, y0 + y * th + 3.5), lang.heading(d), 2.6))
         p.restore()
 
+    def bar_at(self, pos):
+        """The bar of the song under a point."""
+        left, k, m = self.span()
+        beat = m.beat(max(0.0, (pos.x() / Z - left) / k))
+        bars = self.main.score.bars()
+        return next((bar for bar in bars if beat < bar[1]), bars[-1] if bars else None)
+
+    def loop_end_at(self, pos):
+        """Which end of the chosen bars a point is on, 0 or 1, or None."""
+        if not self.main.chosen_bars():
+            return None
+        left, k, m = self.span()
+        off, which = min((abs(pos.x() / Z - left - m.seconds(beat) * k), i) for i, beat in enumerate(self.main.loop_range()))
+        return which if off <= 4 else None
+
     def mousePressEvent(self, e):
         left, k, m = self.span()
         x, y = e.position().x() / Z, e.position().y() / Z
         if x < left - 4:
             return self.main.select(("form",))
-        for lane, part in self.lanes:
-            if left + m.seconds(part.start) * k <= x < left + m.seconds(part.end) * k and lane == int((y - 6) // self.LANE):
-                return self.choose(part)
+        part = next((part for lane, part in self.lanes if left + m.seconds(part.start) * k <= x < left + m.seconds(part.end) * k
+                     and lane == int((y - 6) // self.LANE)), None)
+        if e.button() != Qt.LeftButton:     # only the left button drags
+            return part and self.choose(part)
+        self.main.lift_loop(e.position().x(), self.bar_at(e.position()), self.loop_end_at(e.position()),
+                            lambda: part and self.choose(part))
+
+    def mouseMoveEvent(self, e):
+        if self.main.loop_drag:
+            self.main.pull_loop(e.position().x(), lambda _: self.bar_at(e.position()))
+        else:
+            self.setCursor(Qt.SizeHorCursor if self.loop_end_at(e.position()) is not None else Qt.ArrowCursor)
+
+    def mouseReleaseEvent(self, _):
+        self.main.drop_loop()
+
+    def mouseDoubleClickEvent(self, e):
+        bar, chosen = self.bar_at(e.position()), self.main.chosen_bars()
+        if chosen and chosen[0][0] <= bar[0] <= chosen[1][0] and e.position().x() / Z >= self.span()[0] - 4:
+            self.main.forget_loop()
 
 
 class Strip(QScrollArea):
@@ -4623,6 +4762,240 @@ def megabytes(size):
     return f"{size / 1e9:.1f} GB" if size >= 9.5e8 else f"{size / 1e6:.0f} MB" if size >= 9.5e6 else f"{size / 1e6:.1f} MB" if size >= 1e5 else f"{max(1, round(size / 1e3))} kB"
 
 
+class Triggers(QDialog):
+    """Sections played from outside: whether OSC is listened for, and how a section plays when it is triggered."""
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.main = main
+        p, settings = main.project, main.settings
+        self.setWindowTitle("Section triggers")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(*[round(20 * Z)] * 4)
+        column.setSpacing(round(8 * Z))
+
+        def words(text, dim=True):
+            label = QLabel(text)
+            label.setTextFormat(Qt.PlainText)           # it may hold what a message from elsewhere said
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            if dim:
+                label.setStyleSheet(f"color:{DIM}")
+            return label
+
+        def heading(text):
+            label = QLabel(text)
+            font = label.font()
+            font.setBold(True)
+            label.setFont(font)
+            return label
+
+        def choice(options, now, name, slot):
+            box = QComboBox()
+            for value, text in options.items():
+                box.addItem(text, value)
+            box.setCurrentIndex(max(0, box.findData(now)))
+            box.setAccessibleName(name)
+            box.currentIndexChanged.connect(lambda i: slot(box.itemData(i)))
+            return box
+
+        # listening
+        column.addWidget(heading("Listening"))
+        row = QHBoxLayout()
+        self.on = QCheckBox("Listen for OSC")
+        self.on.setChecked(bool(main.ear))
+        self.port = QSpinBox(minimum=1024, maximum=65535)
+        self.port.setValue(main.ear.port if main.ear else settings.value("osc/port", triggers.PORT, type=int))
+        self.port.setAccessibleName("Port")
+        self.port.setKeyboardTracking(False)
+        self.whose = QComboBox()
+        self.whose.addItem("From this computer only", False)
+        self.whose.addItem("From any computer on the network", True)
+        self.whose.setCurrentIndex(int(settings.value("osc/network", False, type=bool)))
+        self.whose.setAccessibleName("Who is listened to")
+        row.addWidget(self.on)
+        row.addSpacing(round(16 * Z))
+        row.addWidget(QLabel("Port"))
+        row.addWidget(self.port)
+        row.addSpacing(round(16 * Z))
+        row.addWidget(self.whose)
+        row.addStretch(1)
+        column.addLayout(row)
+        self.where, self.came = words(""), words("")
+        column.addWidget(self.where)
+        column.addWidget(self.came)
+        self.on.toggled.connect(self.listening)
+        self.port.valueChanged.connect(self.listening)
+        self.whose.currentIndexChanged.connect(self.listening)
+
+        # how the song's sections play
+        column.addSpacing(round(8 * Z))
+        column.addWidget(heading("When a section is triggered"))
+        form = QFormLayout()
+        form.setVerticalSpacing(round(8 * Z))
+        self.song = {}
+        for key, name in (("start", "It starts"), ("then", "It plays"), ("again", "If it is already playing")):
+            self.song[key] = choice(triggers.CHOICES[key], p.cue.get(key, triggers.USUAL[key]), name,
+                                    lambda value, key=key: main.set_cue(main.project.cue, key, value, triggers.USUAL[key]))
+            form.addRow(name, self.song[key])
+        column.addLayout(form)
+
+        # and any that differ
+        column.addSpacing(round(8 * Z))
+        column.addWidget(heading("Each section"))
+        inside = QWidget()
+        table = QGridLayout(inside)
+        table.setContentsMargins(0, 0, round(8 * Z), 0)
+        table.setHorizontalSpacing(round(8 * Z))
+        table.setVerticalSpacing(round(6 * Z))
+        for i, title in enumerate(("", "Section", "Address", "Starts", "Plays")):
+            table.addWidget(words(title), 0, i)
+        self.rows = {}
+        for n, s in enumerate(p.sections, 1):
+            fire = QPushButton("▶")
+            fire.setFixedWidth(round(34 * Z))
+            fire.setAutoDefault(False)
+            fire.setAccessibleName(f"Trigger {s.name}")
+            fire.setToolTip(f"Trigger {s.name}, as a message would")
+            fire.clicked.connect(lambda _=False, i=s.id: self.fire(i))
+            address = QLineEdit(s.cue.get("address", ""))
+            address.setPlaceholderText(triggers.address_of(s) if not s.cue.get("address") else "")
+            address.setMinimumWidth(round(230 * Z))
+            address.setAccessibleName(f"Address of {s.name}")
+            address.setToolTip("Type another address for this section to answer to, or leave it empty for the usual one")
+            address.editingFinished.connect(lambda i=s.id, box=address: self.addressed(i, box))
+            boxes = [choice({"": "As the song's do", **triggers.CHOICES[key]}, s.cue.get(key, ""), f"{s.name}: {key}",
+                            lambda value, key=key, i=s.id: self.own(i, key, value)) for key in ("start", "then")]
+            name = QLabel(f"{n}  {s.name}")
+            name.setTextFormat(Qt.PlainText)
+            for i, widget in enumerate((fire, name, address, *boxes)):
+                table.addWidget(widget, n, i)
+            self.rows[s.id] = (fire, address, *boxes)
+        table.setRowStretch(len(p.sections) + 1, 1)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(inside)
+        inside.ensurePolished()
+        size = inside.sizeHint()
+        scroll.setMinimumSize(size.width() + round(20 * Z), min(size.height() + 4, round(260 * Z)))
+        column.addWidget(scroll, 1)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        done = QPushButton("Close")
+        done.setDefault(True)
+        done.clicked.connect(self.accept)
+        foot.addWidget(done)
+        column.addLayout(foot)
+        self.look = QTimer(self, interval=150)
+        self.look.timeout.connect(self.tell)
+        self.look.start()
+        self.tell()
+
+    def listening(self, *_):
+        wrong = self.main.set_listening(self.on.isChecked(), self.port.value(), bool(self.whose.currentData()))
+        if wrong:
+            self.on.blockSignals(True)
+            self.on.setChecked(False)
+            self.on.blockSignals(False)
+        self.tell(wrong)
+
+    def tell(self, wrong=""):
+        """What to send to, and what has come."""
+        m = self.main
+        if wrong:
+            self.where.setText(wrong)
+        elif m.ear:
+            place = m.ear.network and triggers.this_computer() or "127.0.0.1"
+            self.where.setText(f"Send to {place}, port {m.ear.port}: an address below, or {triggers.PREFIX}/section with a section's name or number."
+                               + (" Anyone on the network can then start and stop the song, but not change it." if m.ear.network else ""))
+        elif self.where.text()[:4] != "Port":
+            self.where.setText("Off. Programs such as Unreal Engine and Pd can play sections while it is on.")
+        self.came.setText("Last message: " + m.ear_said if m.ear else "")
+        self.came.setVisible(bool(m.ear))
+
+    def section(self, ident):
+        """A section as it is now: an undo makes them afresh."""
+        return self.main.by_id(self.main.project.sections, ident)
+
+    def fire(self, ident):
+        if self.section(ident):
+            self.main.trigger(self.section(ident))
+
+    def own(self, ident, key, value):
+        if self.section(ident):
+            self.main.set_cue(self.section(ident).cue, key, value, "")
+
+    def addressed(self, ident, box):
+        s, text = self.section(ident), triggers.own_address(box.text())
+        if not s:
+            return
+        other = next((x for x in self.main.project.sections if x is not s and text and x.cue.get("address") == text), None)
+        if other or triggers.reserved(text):
+            self.main.announce(f"{other.name} already answers to {text}." if other else
+                               f"Addresses that begin with {triggers.PREFIX} are tesserae's own. Choose another.", force=True)
+            text = s.cue.get("address", "")
+        self.main.set_cue(s.cue, "address", text, "")
+        box.setText(text)
+        box.setPlaceholderText("" if text else triggers.address_of(s))
+
+
+class LoopBars(QDialog):
+    """Which bars of the song to loop, by number: the same as dragging over them, for the keyboard."""
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.main, self.bars = main, main.score.bars()
+        self.setWindowTitle("Loop bars")
+        chosen = main.chosen_bars()
+        if not chosen:
+            s = main.sel_section()
+            mine = [bar for bar in self.bars if s and bar[2] is main.score.first(s)] or self.bars
+            chosen = mine[0], mine[-1]
+        column, row = QVBoxLayout(self), QHBoxLayout()
+        column.setContentsMargins(*[round(20 * Z)] * 4)
+        column.setSpacing(round(12 * Z))
+        top = max(bar[4] for bar in self.bars)
+        self.ends = [QSpinBox(minimum=1, maximum=top) for _ in range(2)]
+        for words, box, bar in zip(("Bars", "to"), self.ends, chosen):
+            box.setValue(bar[4])
+            box.setAccessibleName("First bar" if words == "Bars" else "Last bar")
+            box.valueChanged.connect(self.tell)
+            row.addWidget(QLabel(words))
+            row.addWidget(box)
+        row.addWidget(QLabel(f"of {top}"))
+        row.addStretch(1)
+        column.addLayout(row)
+        self.words = QLabel()
+        self.words.setTextFormat(Qt.PlainText)
+        self.words.setStyleSheet(f"color:{DIM}")
+        self.words.setMinimumWidth(round(300 * Z))
+        column.addWidget(self.words)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        for words, slot in (("Cancel", self.reject), ("Loop", self.accept)):
+            b = QPushButton(words)
+            b.setDefault(words == "Loop")
+            b.clicked.connect(slot)
+            foot.addWidget(b)
+        column.addLayout(foot)
+        self.tell()
+        self.ends[0].setFocus()
+        self.ends[0].selectAll()
+
+    def found(self):
+        """The bars asked for, the earlier first."""
+        return [next((bar for bar in self.bars if bar[4] >= n), self.bars[-1]) for n in sorted(box.value() for box in self.ends)]
+
+    def tell(self, *_):
+        self.words.setText(self.main.inside_words(*self.found()))
+
+    def accept(self):
+        self.main.loop_over(*self.found())
+        self.main.loop_settled()
+        super().accept()
+
+
 class About(QDialog):
     """What tesserae is, and who it is for."""
 
@@ -4771,6 +5144,12 @@ class Main(QMainWindow):
         self.levels, self.metered, self.meters_lit = {}, 0.0, False     # meter -> [decibels now, the highest of late, when]
         self.path = self.source = None      # the file it is saved in; the file it came from, which a lesson is not saved over
         self.recovery, self.unkept = recovery.Keeper(), False       # a copy of what is not saved; whether that has failed
+        self.ear = None             # what listens for OSC, while it is on
+        self.ear_said = "Nothing has come yet"      # the last message that came, and what was made of it
+        self.loop_out = False       # whether the loop button is out only because a section was triggered
+        self.cue_seen = (None, None)        # the triggered section that plays and the one that waits, as last drawn
+        self.loop_bars = None       # the bars chosen to loop: ((section id, which playing, bar), the last likewise), or None for the section
+        self.loop_drag = None       # [x pressed at, the bar that stays, whether it has moved, what a click does, the section] meanwhile
         self.selection = ("setup",)
         self.clipboard = None
         self.undo_stack, self.redo_stack = [], []
@@ -4844,6 +5223,8 @@ class Main(QMainWindow):
         self.grid.setFocus()        # the keys start on the arrangement, not in the tempo field
         if sound:
             QTimer.singleShot(150, self, self.start_sound)
+        if self.settings.value("osc/on", False, type=bool):
+            self.set_listening(True)
 
     # -- layout ----------------------------------------------------------------
     def build(self):
@@ -4873,7 +5254,7 @@ class Main(QMainWindow):
         self.loop_box = QPushButton("⟲  Loop section")
         self.loop_box.setCheckable(True)
         self.loop_box.setCursor(Qt.PointingHandCursor)
-        self.loop_box.setToolTip("Play the selected section round and round")
+        self.loop_box.setToolTip("Play the selected section round and round.\nTo loop other bars, drag along the bar numbers, or along the strip above them")
         self.loop_box.toggled.connect(self.loop_changed)
         bar.addWidget(self.loop_box)
         gap(10)
@@ -5264,10 +5645,12 @@ class Main(QMainWindow):
         rename = act(m, "Rename Section…", lambda: sec() and self.rename(sec(), "Section name"))
         remove = act(m, "Remove Section", lambda: sec() and self.remove_section(sec()))
         m.addSeparator()
+        fire = act(m, "Trigger Section", lambda: sec() and self.trigger(sec()), "Ctrl+Shift+T")
+        m.addSeparator()
         act(m, "Bake the Form", lambda: self.bake("form"), "Ctrl+Alt+B")
         freeze = act(m, "Render the Section to Audio", self.render_section)
         thaw = act(m, "Section Back to Code", self.section_to_code)
-        live(m, [(freeze, sec), (thaw, lambda: sec() and self.has_audio(section=sec())), (again, sec), (rename, sec), (split, lambda: sec() and sec().bars >= 2),
+        live(m, [(freeze, sec), (fire, sec), (thaw, lambda: sec() and self.has_audio(section=sec())), (again, sec), (rename, sec), (split, lambda: sec() and sec().bars >= 2),
                  (remove, lambda: sec() and len(self.project.sections) > 1)])
 
         m = self.menus["Cell"] = mb.addMenu("Cell")
@@ -5296,10 +5679,16 @@ class Main(QMainWindow):
         m = self.menus["Play"] = mb.addMenu("Play")
         act(m, "Play / Stop", self.toggle_play, "Ctrl+Return")
         loop = toggle(m, "Loop Section", self.loop_box.toggle, "Ctrl+L")
+        act(m, "Loop Bars…", self.ask_loop, "Ctrl+Alt+L")
+        section = act(m, "Loop the Selected Section Instead", lambda: self.chosen_bars() and self.forget_loop())
+        m.addSeparator()
+        listening = toggle(m, "Listen for OSC", lambda: self.set_listening(not self.ear))
+        act(m, "Section Triggers…", lambda: Triggers(self).exec())
+        m.aboutToShow.connect(lambda: loop.setText("Loop " + self.loop_words(short=True).capitalize()))
         m.addSeparator()
         self.fresh_action = toggle(m, "A New Performance on Every Play", lambda: self.set_indeterminate(not self.project.indeterminate))
         act(m, "Keep This Performance", lambda: self.set_indeterminate(False, keep=True))
-        live(m, ticked=[(loop, self.loop_box.isChecked)])
+        live(m, [(section, self.chosen_bars)], [(loop, self.loop_box.isChecked), (listening, lambda: self.ear)])
 
         # Help: learning it. On a Mac this menu also searches every other one.
         m = self.menus["Help"] = mb.addMenu("Help")
@@ -5772,7 +6161,7 @@ class Main(QMainWindow):
         if self.selection[0] == "cell":
             self.last_cell = self.selection
         self.load_editor()
-        if self.player and self.player.playing and self.loop_box.isChecked():
+        if self.player and self.player.playing and self.loop_box.isChecked() and not self.chosen_bars():
             self.player.retime(self.loop_range())
         changed = self.heard[0] != self.selection
         self.refresh()
@@ -5882,11 +6271,14 @@ class Main(QMainWindow):
             self.fit()
             self.load_editor()
             if self.player and self.player.playing:
-                self.player.retime(self.loop_range() if self.loop_box.isChecked() else None)
+                on = self.loop_box.isChecked()
+                self.player.retime(self.loop_range() if on else None, within=bool(on and self.chosen_bars()))
         self.refresh()
 
     def refresh(self):
         self.edits += 1
+        self.show_loop()
+        self.follow_loop()
         self.grid.check_height()
         if not (self.player and self.player.playing):
             self.show_where(None)           # at rest the readout says where Play would start
@@ -7211,6 +7603,7 @@ class Main(QMainWindow):
         self.use_synths()
         self.score.cache.clear()
         self.lesson = None
+        self.loop_bars = self.loop_drag = None
         self.path, self.source = path, source or path
         self.saved = self.project.to_json()
         self.recovery.clear()           # what was here before was saved, or was not wanted
@@ -7544,6 +7937,9 @@ class Main(QMainWindow):
             self.export_watch.stop()
             if self.stage:
                 self.stage.close()
+            if self.ear:
+                self.ear.close()
+                self.ear = None
             self.tick.stop()               # nothing more is sent once the sound is shut
             self.frames.stop()
             self.watch.stop()
@@ -7642,7 +8038,137 @@ class Main(QMainWindow):
             self.sound_label.setToolTip(str(e))
             self.statusBar().showMessage(f"No sound: {e}", 15000)
 
+    # -- the loop: the selected section, or any bars of the song -----------------------
+    def chosen_bars(self):
+        """The first and last of the bars chosen to loop, as Score.bars( ) gives them, or None. They are kept by section,
+        playing and bar, so that they stay with their music when the form or another section's length changes."""
+        if not self.loop_bars:
+            return None
+        bars, ends = self.score.bars(), []
+        for ident, visit, i in self.loop_bars:
+            mine = [bar for bar in bars if bar[2].section.id == ident and bar[2].visit == visit]
+            if not mine:
+                return None
+            ends.append(min(mine, key=lambda bar: abs(bar[3] - i)))
+        return tuple(ends) if ends[0][0] <= ends[1][0] else None
+
+    def loop_over(self, one, other):
+        """Loop the bars from one to another, whichever comes first. Each is one of Score.bars( )."""
+        was = self.loop_bars
+        self.loop_bars = tuple((part.section.id, part.visit, i) for _, _, part, i, _ in sorted((one, other), key=lambda bar: bar[0]))
+        if self.loop_bars == was and self.loop_box.isChecked():
+            return
+        if not self.loop_box.isChecked():
+            self.loop_box.blockSignals(True)        # the sound follows once the bars are settled
+            self.loop_box.setChecked(True)
+            self.loop_box.blockSignals(False)
+        self.show_loop()
+
+    def forget_loop(self):
+        """Go back to looping the selected section."""
+        self.loop_bars = self.loop_drag = None
+        self.show_loop()
+        if self.loop_box.isChecked():
+            self.loop_changed(True)
+        self.announce("Loop: the selected section", force=True)
+
+    def lift_loop(self, x, bar, end, click, section=None):
+        """The mouse is down on a bar of a ruler: it may be a click, or the start of a drag over the bars to loop."""
+        chosen = self.chosen_bars()
+        held = chosen[1 - end] if end is not None and chosen else bar        # an end is dragged from the bar at the other
+        self.loop_drag = [x, held, False, click, section]
+
+    def pull_loop(self, x, find):
+        """The mouse has moved, with the button down: True if it is dragging. find: gives the bar under it."""
+        x0, anchor, moving, _, section = self.loop_drag
+        if not moving and abs(x - x0) < 4 * Z:
+            return False
+        self.loop_drag[2] = True
+        if anchor is None:
+            if section:
+                self.statusBar().showMessage(f"The form never plays {section.name}, so its bars cannot be looped.", 6000)
+            return False
+        bar = find(anchor)
+        if bar:
+            self.loop_over(anchor, bar)
+            self.statusBar().showMessage("Loop: " + self.loop_words(), 6000)
+        return True
+
+    def drop_loop(self):
+        drag, self.loop_drag = self.loop_drag, None
+        if not drag:
+            return
+        if not drag[2]:
+            drag[3]()
+        elif drag[1] and self.chosen_bars():
+            self.loop_settled()
+
+    def loop_settled(self):
+        """The bars to loop have been chosen: play them, if the song is playing, and say which they are."""
+        self.loop_changed(True)
+        if not (self.player and self.player.playing):
+            self.show_where(None)
+        self.announce("Loop: " + self.loop_words(), force=True)
+
+    def loop_words(self, short=False):
+        chosen = self.chosen_bars()
+        if not chosen:
+            return "section" if short else "the selected section"
+        (_, _, one, i, a), (_, _, other, j, z) = chosen
+        if short:
+            return f"bars {a}–{z}" if z > a else f"bar {a}"
+        return (f"bars {a} to {z}" if z > a else f"bar {a}") + f" of the song ({self.inside_words(*chosen)})"
+
+    @staticmethod
+    def inside_words(first, last):
+        """Where bars are, by section and the bar in it."""
+        (_, _, one, i, _), (_, _, other, j, _) = first, last
+        if one is other:
+            return f"{one.section.name}, bar{f's {i + 1} to {j + 1}' if j > i else f' {i + 1}'}"
+        return f"{one.section.name}, bar {i + 1}, to {other.section.name}, bar {j + 1}"
+
+    def show_loop(self):
+        """What the loop button says, and where the loop is drawn."""
+        words = "⟲  Loop " + self.loop_words(short=True)
+        if words != self.loop_box.text():
+            self.loop_box.setText(words)
+            self.loop_box.setAccessibleName("Loop " + self.loop_words())
+            self.loop_box.setToolTip(f"Play {self.loop_words()} round and round.\n" + (
+                "To go back to the selected section, double-click the looped bars' numbers" if self.chosen_bars() else
+                "To loop other bars, drag along the bar numbers, or along the strip above them"))
+        self.loop_room()
+        self.grid.update()
+        self.ribbon.update()
+
+    def loop_room(self):
+        """Make the loop button wide enough for any bars of this song, so that the bar does not shift as they change."""
+        font = QFont(self.loop_box.font())
+        font.setWeight(QFont.DemiBold)
+        most = "8" * len(str(max((bar[4] for bar in self.score.bars()), default=1)))
+        wide = max(QFontMetricsF(font).horizontalAdvance(words) for words in ("⟲  Loop section", f"⟲  Loop bars {most}–{most}"))
+        self.loop_box.setFixedWidth(math.ceil(wide + 28 * Z))
+
+    def follow_loop(self):
+        """Have the player loop what is now to be looped, if an edit has moved it."""
+        cue = getattr(self.player, "cue", None) if self.player and self.player.playing else None
+        if cue:
+            part = self.player.part_of(cue)
+            if not part or (float(part.start), float(part.end)) != (self.player.began, self.player.until or self.player.loop[1]):
+                self.player.retime()
+            return
+        if self.player and self.player.playing and self.loop_box.isChecked():
+            want = self.loop_range()
+            if getattr(self.player, "loop", want) != want:
+                self.player.retime(want, within=bool(self.chosen_bars()))
+
+    def ask_loop(self):
+        if self.score.bars():
+            LoopBars(self).exec()
+
     def loop_range(self):
+        chosen = self.chosen_bars()
+        if chosen:
+            return chosen[0][0], chosen[1][1]
         s = self.sel_section()
         part = self.score.first(s) if s else None
         if not part:            # nothing chosen, or the form never plays it: the whole song
@@ -7650,9 +8176,14 @@ class Main(QMainWindow):
         return (float(part.start), float(part.end))
 
     def loop_changed(self, on):
-        self.grid.update()
+        self.loop_out = False
+        self.show_loop()
         if self.player and self.player.playing:
-            self.player.retime(self.loop_range() if on else None)
+            if getattr(self.player, "cue", None) or getattr(self.player, "pending", None):
+                self.player.release()           # a loop chosen by hand takes over from a section that was triggered
+            self.player.retime(self.loop_range() if on else None, within=bool(on and self.chosen_bars()))
+        else:
+            self.show_where(None)
 
     def style_transport(self):
         """The top bar's look, which follows the text size and whether the song is playing."""
@@ -7669,7 +8200,7 @@ class Main(QMainWindow):
         else:
             self.play_button.setStyleSheet(f"QPushButton {{ color:#15161a; background:{ACCENT}; border:none; border-radius:{r}px; "
                                            f"font-weight:600 }} QPushButton:hover {{ background:#ffe6bf }}")
-        self.where.setFixedSize(int(178 * Z), tall)
+        self.where.setFixedSize(int(190 * Z), tall)
         self.where.setFont(mono(12 * Z))
         self.where.setStyleSheet(f"QLabel {{ background:{BASE}; border:1px solid {LINE}; border-radius:{r}px; "
                                  f"color:{TEXT if playing else DIM} }}")
@@ -7688,9 +8219,7 @@ class Main(QMainWindow):
     def show_where(self, beat):
         """The readout beside Play: bar . beat and the tempo there; at rest, where Play would start."""
         if beat is None:
-            s = self.sel_section() if getattr(self, "ready", False) else None
-            part = self.score.first(s) if s else None
-            beat = float(part.start) if part else 0.0
+            beat = self.starts_at() if getattr(self, "ready", False) else 0.0
         bar, inside = self.score.where(beat)
         self.where.setText(f"{int(bar) + 1:3d} . {int(inside) + 1}    {self.score.tempo_map.bpm(beat):.0f} bpm")
 
@@ -7701,9 +8230,117 @@ class Main(QMainWindow):
         self.sound_said = state
         self.sound_aside.place()
 
+    def starts_at(self):
+        """The beat Play starts from: the first of the bars being looped, or of the selected section."""
+        if self.loop_box.isChecked() and self.chosen_bars():
+            return self.loop_range()[0]
+        s = self.sel_section()
+        part = self.score.first(s) if s else None
+        return float(part.start) if part else 0.0
+
+    # -- sections triggered by hand, or over OSC ---------------------------------------
+    def set_listening(self, on, port=None, network=None):
+        """Listen for OSC or stop, and remember it: what is wrong if it cannot, else ""."""
+        port = self.settings.value("osc/port", triggers.PORT, type=int) if port is None else port
+        network = self.settings.value("osc/network", False, type=bool) if network is None else network
+        if self.ear:
+            self.ear.close()
+            self.ear = None
+        wrong = ""
+        if on:
+            try:
+                self.ear = triggers.Ear(port, network)
+            except OSError:
+                wrong = f"Port {port} is in use by another program, so OSC is not being listened for. Choose another."
+                self.announce(wrong, force=True)
+        for key, value in (("on", bool(on)), ("port", port), ("network", network)):
+            self.settings.setValue("osc/" + key, value)
+        self.grid.update()
+        return wrong
+
+    def listen(self):
+        """Do what has been asked for over OSC since it was last looked at."""
+        for address, args in self.ear.heard() if self.ear else ():
+            if address is None:
+                self.ear_said = f"Something came that is {args}"
+                continue
+            words = " ".join([address, *(f"{a:g}" if isinstance(a, float) else str(a) for a in args)])
+            words = words[:120] + "…" * (len(words) > 120)
+            try:
+                asked = triggers.understand(self.project, address, args)
+            except triggers.Unknown as e:
+                self.ear_said = f"{words}: {str(e)[:200]}"
+                self.statusBar().showMessage("OSC " + self.ear_said, 6000)
+                continue
+            self.ear_said = words
+            if asked and asked[0] == "section":
+                self.trigger(asked[1], asked[2])
+            elif asked and (asked[0] == "play") != bool(self.player and self.player.playing):
+                self.toggle_play()
+
+    def trigger(self, section, cue=None):
+        """Play a section as it is set to when it is triggered, or as a cue says."""
+        cue = cue or triggers.cue_for(self.project, section)
+        part = next((p for p in self.score.parts if p.section.id == cue.section and p.visit == cue.visit), None)
+        if not part:
+            again = "" if not cue.visit else f" {cue.visit + 1} times"
+            return self.announce(f"The form never plays {section.name}{again}, so it cannot be triggered.", force=True)
+        if self.player and self.player.playing and self.server.alive():
+            self.player.trigger(cue)
+        else:
+            self.begin(cue)
+        self.show_cue()
+
+    def show_cue(self):
+        """Keep up with which section was triggered and which waits. A triggered section has its own way of looping, so the
+        loop button goes out until one is chosen by hand, or the song is back where it was being looped."""
+        on = bool(self.player and self.player.playing)
+        now = (getattr(self.player, "cue", None), getattr(self.player, "pending", None)) if on else (None, None)
+        was, self.cue_seen = self.cue_seen, now
+        changed = now != was
+        if was[0] and not now[0] and on and self.player.loop:       # back in a loop that may have been chosen again meanwhile
+            self.player.retime(self.loop_range(), within=bool(self.chosen_bars()))
+        loops = on and not now[0] and bool(getattr(self.player, "loop", None))
+        if on and hasattr(self.player, "loop") and not self.loop_drag and self.loop_box.isChecked() != loops:
+            self.loop_box.blockSignals(True)        # the button says whether a loop chosen by hand is what is playing
+            self.loop_box.setChecked(loops)
+            self.loop_box.blockSignals(False)
+            changed, self.loop_out = True, not loops
+        elif not on and self.loop_out:              # the song has stopped, and Play will loop as it did
+            self.loop_box.blockSignals(True)
+            self.loop_box.setChecked(True)
+            self.loop_box.blockSignals(False)
+            changed, self.loop_out = True, False
+        if changed:
+            self.show_loop()
+            self.grid.sync_access()
+
+    def cue_words(self, section):
+        """What a section's header says of its being triggered."""
+        cue, waits = self.cue_seen
+        if waits and waits.section == section.id:
+            return {"beat": "next, on the beat", "end": "next, at the end"}.get(waits.start, "next, on the bar")
+        if cue and cue.section == section.id:
+            return "looping" if cue.then == "loop" else "playing once"
+        return ""
+
+    def set_cue(self, kept, key, value, usual=None):
+        """Change how sections play when they are triggered: kept is the song's choices or a section's own."""
+        value = None if value == usual else value
+        if kept.get(key) != value:
+            self.checkpoint()
+            kept.pop(key, None)
+            if value:
+                kept[key] = value
+            self.changed()
+
     def toggle_play(self):
         if self.player and self.player.playing:
             return self.stop()
+        self.begin()
+
+    def begin(self, cue=None):
+        """Start the song: from where Play does, or with a section that has been triggered."""
         self.told = set()
         if self.server:
             self.server.mix.missed.clear()
@@ -7715,14 +8352,19 @@ class Main(QMainWindow):
                 return
         if self.project.indeterminate:
             self.new_performance()
-        s = self.sel_section()
-        part = self.score.first(s) if s else None
-        self.player.start(float(part.start) if part else 0, self.loop_range() if self.loop_box.isChecked() else None)
+        on = self.loop_box.isChecked() and not cue
+        if cue and not self.player.part_of(cue):        # a new performance may not have as many playings of it
+            self.announce("This performance does not play that section as often, so it cannot be triggered.", force=True)
+        elif cue:
+            self.player.start(cue=cue)
+        else:
+            self.player.start(self.starts_at(), self.loop_range() if on else None, within=bool(on and self.chosen_bars()))
         self.style_transport()
 
     def stop(self):
         if self.player and self.player.playing:
             self.player.stop()
+        self.show_cue()
         self.style_transport()
         self.show_where(None)
         self.show_playheads(None)
@@ -7731,12 +8373,14 @@ class Main(QMainWindow):
         self.ribbon.update()
 
     def pump(self):
+        self.listen()
         pl = self.player
         if not pl:
             return
         was = pl.playing
         if was:
             pl.pump()
+            self.show_cue()
             beat = pl.position
             if beat is not None:
                 bpb = self.project.beats_per_bar

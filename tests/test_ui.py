@@ -672,7 +672,12 @@ class Meters(unittest.TestCase):
             QApplication.processEvents()
             time.sleep(0.01)
         drawn, still, undo = [], w.grid.draw_still, len(w.undo_stack)
-        w.grid.draw_still = lambda *a: (drawn.append(1), still(*a))
+        w.grid.draw_still = lambda *a: (drawn.append(time.monotonic()), still(*a))
+        calm = time.monotonic()
+        while time.monotonic() < until and time.monotonic() - max([calm, *drawn]) < 0.25:      # on a busy computer a second follows it
+            QApplication.processEvents()
+            time.sleep(0.01)
+        del drawn[:]
         w.gain.setSliderDown(True)
         for value in range(79, 40, -1):
             w.gain.setValue(value)
@@ -708,7 +713,7 @@ class Meters(unittest.TestCase):
         w = self.w
         for timer in (w.tick, w.watch, w.frames, w.autosave):
             timer.stop()
-        w.player = types.SimpleNamespace(position=0.0, playing=True, retime=lambda *_: None, stop=lambda: None, pump=lambda: None)
+        w.player = types.SimpleNamespace(position=0.0, playing=True, retime=lambda *_, **__: None, stop=lambda: None, pump=lambda: None)
         chance, fresh = random.Random(1), []
         still = w.grid.draw_still
         w.grid.draw_still = lambda *a: (fresh.append(1), still(*a))
@@ -750,6 +755,107 @@ class Meters(unittest.TestCase):
         QApplication.processEvents()
         self.assertEqual(fresh, [])                 # nothing has moved, so nothing is drawn
         w.player = None
+
+    def test_looping_any_bars(self):
+        import types
+        from PySide6.QtCore import QPoint
+        w, ui, g, r = self.w, self.ui, self.w.grid, self.w.ribbon
+        p = w.project
+        while len(p.sections) < 3:
+            w.add_section()
+        one, two, three = p.sections[:3]
+        p.form = ""
+        w.changed(structure=True)
+        w.select(("section", one.id))
+        beats = [float(part.start) for part in w.score.parts]
+        y = int((ui.HEADER_H - 6) * ui.Z)
+
+        def drag(box, a, b, end=QTest.mouseRelease):
+            QTest.mousePress(box, Qt.LeftButton, Qt.NoModifier, a)
+            QTest.mouseMove(box, (a + b) / 2)
+            QTest.mouseMove(box, b)
+            end(box, Qt.LeftButton, Qt.NoModifier, b)
+
+        def on_grid(section, bar):
+            x = next(x for s, x, _ in g.section_spans() if s is section)
+            return QPoint(int((x + bar * g.ppb) * ui.Z), y)
+
+        def on_strip(beat):
+            left, k, m = r.span()
+            return QPoint(int((left + m.seconds(beat) * k) * ui.Z), int(18 * ui.Z))
+        metre = float(p.bar_beats(one))
+        undo = len(w.undo_stack)
+        drag(g, on_grid(one, 1.5), on_grid(one, 2.5))                       # along the bar numbers
+        self.assertTrue(w.loop_box.isChecked())
+        self.assertEqual(w.loop_range(), (metre, 3 * metre))
+        self.assertIn("Loop bars 2–3", w.loop_box.text())
+        self.assertEqual(w.where.text().split()[0], "2")                    # where Play starts from
+        self.assertEqual(w.starts_at(), metre)
+        self.assertEqual(w.selection, ("section", one.id))                  # what is selected stays
+        self.assertEqual(len(w.undo_stack), undo)                           # and it is no edit of the song
+        width = w.loop_box.width()
+        drag(g, on_grid(one, one.bars - 0.5), on_grid(two, 0.5))            # across a join
+        self.assertEqual(w.loop_range(), (beats[1] - metre, beats[1] + float(p.bar_beats(two))))
+        self.assertIn(two.name, w.loop_words())
+        self.assertEqual(w.loop_box.width(), width)
+        self.assertEqual(len(g.loop_spans()), 1)
+        drag(g, on_grid(two, 0.5), on_grid(one, one.bars - 1.5))            # and backwards
+        self.assertEqual(w.loop_range()[0], beats[1] - 2 * metre)
+        # a click on the numbers is still a click, and one end can be pulled
+        QTest.mouseClick(g, Qt.LeftButton, Qt.NoModifier, on_grid(two, 1.5))
+        self.assertEqual(w.selection, ("section", two.id))
+        self.assertEqual(w.loop_range()[0], beats[1] - 2 * metre)
+        drag(g, on_grid(one, one.bars - 2), on_grid(one, one.bars - 0.5))
+        self.assertEqual(w.loop_range(), (beats[1] - metre, beats[1] + float(p.bar_beats(two))))
+        # they keep their music when the song changes around them, and the player follows
+        calls = []
+        w.player = types.SimpleNamespace(position=beats[1], playing=True, loop=w.loop_range(), stop=lambda: None, pump=lambda: None,
+                                         retime=lambda loop="keep", within=False: calls.append((loop, within)))
+        was = w.loop_range()
+        w.select(("section", three.id))
+        self.assertEqual(calls, [])                                         # selecting does not move them
+        one.bars += 2
+        w.changed(structure=True)
+        self.assertEqual(w.loop_range()[1], was[1] + 2 * metre)
+        self.assertEqual(calls[-1], (w.loop_range(), True))
+        w.player = None
+        # the same by number, for the keyboard
+        dialog = ui.LoopBars(w)
+        dialog.ends[0].setValue(3)
+        dialog.ends[1].setValue(1)
+        dialog.accept()
+        self.assertEqual(w.loop_range(), (0.0, 3 * metre))
+        # the strip, where a section that comes back can be looped at either playing
+        p.form = f"{one.name} | {two.name} | {one.name} | @"
+        w.changed(structure=True)
+        self.assertIsNone(w.score.form_result.error)
+        last = w.score.parts[-1]
+        drag(r, on_strip(float(last.start) + 0.5), on_strip(float(last.start) + metre * 1.5))
+        self.assertEqual(w.loop_range(), (float(last.start), float(last.start) + 2 * metre))
+        self.assertEqual(len(g.loop_spans()), 1)
+        QTest.mouseClick(r, Qt.RightButton, Qt.NoModifier, on_strip(float(w.score.parts[1].start) + 0.5))      # any button chooses
+        self.assertIs(w.sel_section(), two)
+        w.rename = lambda *_: None          # which a double-click elsewhere on a header asks for
+        QTest.mouseDClick(g, Qt.LeftButton, Qt.NoModifier, on_grid(two, 0.5))      # not on the looped bars: they stay
+        self.assertIsNotNone(w.chosen_bars())
+        drag(r, on_strip(float(last.start) - 0.5), on_strip(float(last.start) + 0.5))      # two columns that are not in this order
+        self.assertEqual([part.section for part in w.score.parts[1:]], [two, one])
+        self.assertEqual(w.loop_range(), (float(last.start) - float(p.bar_beats(two)), float(last.start) + metre))
+        self.assertEqual(len(g.loop_spans()), 2)
+        self.assertFalse(w.grab().isNull())
+        # a section that the form does not go on to ends the drag at the bar before it
+        drag(g, on_grid(two, 0.5), on_grid(three, 0.5))
+        self.assertEqual(w.loop_range()[1], float(w.score.parts[1].end))
+        drag(g, on_grid(three, 0.2), on_grid(three, 1.5))                   # one never played has nothing to loop
+        self.assertIn("never plays", w.statusBar().currentMessage())
+        # back to the section: by the numbers, or because the bars have gone
+        QTest.mouseDClick(g, Qt.LeftButton, Qt.NoModifier, on_grid(two, 1.5))
+        self.assertIsNone(w.chosen_bars())
+        self.assertIn("Loop section", w.loop_box.text())
+        drag(g, on_grid(two, 0.5), on_grid(two, 1.5))
+        w.remove_section(two)
+        self.assertIsNone(w.chosen_bars())
+        self.assertIn("Loop section", w.loop_box.text())
 
     def test_the_pace(self):
         w = self.w

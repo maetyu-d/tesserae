@@ -1120,7 +1120,7 @@ class Window(unittest.TestCase):
         self.assertTrue(w.loop_box.isCheckable())
         w.loop_box.toggle()
         self.assertTrue(w.loop_box.isChecked())
-        w.player = types.SimpleNamespace(position=18.6, playing=True, retime=lambda *_: None, stop=lambda: None)
+        w.player = types.SimpleNamespace(position=18.6, playing=True, retime=lambda *_, **__: None, stop=lambda: None)
         w.style_transport()
         w.show_where(18.6)
         self.assertEqual((w.play_button.text(), w.where.text().split()[:3]), ("■  Stop", ["5", ".", "3"]))

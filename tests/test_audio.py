@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests import scratch  # noqa: E402,F401  (first: it says where temporary files go)
-from tesserae import audio, instruments  # noqa: E402
+from tesserae import audio, instruments, lang  # noqa: E402
 from tesserae.model import Project  # noqa: E402
 from tesserae.score import Score  # noqa: E402
 
@@ -176,6 +176,75 @@ class Meters(unittest.TestCase):
             self.assertEqual(server.failures, [])
         finally:
             server.close()
+
+
+@unittest.skipUnless(SCSYNTH, "scsynth is not installed")
+class Looping(unittest.TestCase):
+    """Going round bars chosen anywhere in the song."""
+
+    def song(self, code="note(0, step: 16, hold: 16, amp: 0.5)"):
+        p = Project()
+        p.tempo = 240
+        s = p.add_section(bars=4)
+        t = p.add_track("boustroTone")
+        p.set_cell(t, s, code)
+        t.gain = 0.001
+        return p, t, Score(p, LIBRARY)
+
+    def test_a_long_note_is_heard_in_bars_it_only_passes_through(self):
+        p, t, score = self.song()
+        server = audio.Server()
+        try:
+            player, level = audio.Player(p, score, LIBRARY, server), []
+            notes, whole = [], server.mix.note
+            server.mix.note = lambda track, inst, event, *rest: (notes.append(event.hold), whole(track, inst, event, *rest))[1]
+            player.start(4.0, (4.0, 8.0), within=True)
+            end, places = time.time() + 2.6, []
+            while time.time() < end:
+                player.pump()
+                server.drain()
+                server.ask_levels()
+                places.append(player.position)
+                level.append(server.peak(("track", t.id)) or 0)
+                time.sleep(0.02)
+            self.assertGreaterEqual(min(places), 4.0)
+            self.assertLess(max(places), 8.0)
+            self.assertGreaterEqual(len(notes), 2)                              # once to begin with, and once more each time round
+            self.assertEqual({round(x, 3) for x in notes}, {12.0})              # with what is left of it
+            self.assertAlmostEqual(db(max(level), 1.0), -66, delta=1.5)         # one of it at a time: none is left sounding
+            self.assertAlmostEqual(db(level[-1], 1.0), -66, delta=1.5)
+            player.stop()
+            self.assertEqual(server.failures, [])
+        finally:
+            server.close()
+
+    def test_moving_the_loop_while_it_plays(self):
+        p, _, score = self.song("note(0, step: 1)")
+        player = audio.Player(p, score, LIBRARY, None)
+        player.playing, player.origin, player.sent = True, 0.0, 13.5
+        player.retime((4.0, 8.0), within=True)                          # bars it is not in: it goes straight to them, in time
+        self.assertEqual((player.origin, player.sent), (5.5, 0.0))
+        player.sent = 1.0
+        player.retime((0.0, 8.0), within=True)                          # bars it is in: it carries on
+        self.assertEqual(player.origin, 6.5)
+        player.retime((8.0, 12.0))                                      # a section's own loop is played up to, as before
+        self.assertEqual((player.origin, player.within), (6.5, False))
+        player.retime(None)
+        self.assertEqual((player.loop, player.within), (None, False))
+
+    def test_a_loop_comes_back_to_exactly_its_first_beat(self):
+        p, _, score = self.song("note(0, step: 1)")
+        player = audio.Player(p, score, LIBRARY, None)
+        player.loop, player.origin = (4.0, 8.0), 4.0
+        for at, want in ((3.999, 7.999), (4.0 - 1e-12, 4.0), (4.0, 4.0), (8.0 - 1e-12, 4.0), (9.0, 5.0)):
+            self.assertAlmostEqual(player.where(at), want, places=9)
+
+    def test_what_is_left_of_a_note(self):
+        event = lang.Event(0, 8, 60, {}, (48, 4), (("cutoff", (0.0, 800.0)),))
+        left = audio.remains(event, 2)
+        self.assertEqual((left.hold, left.glide), (6, (54.0, 2)))
+        self.assertEqual((left.moves[0][1][0], left.moves[0][1][-1]), (200.0, 800.0))
+        self.assertIsNone(audio.remains(event, 5).glide)
 
 
 @unittest.skipUnless(SCSYNTH, "scsynth is not installed")

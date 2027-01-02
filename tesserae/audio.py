@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 DEFS = Path(__file__).resolve().parent / "defs"
@@ -50,6 +50,7 @@ PRINTS = 6144         # recordings made ready for imprint( ) begin here, four bu
 IMPRINT, PART = 6.0, 2048       # seconds of a recording that are used, and the size of the parts it is worked in
 NOWHERE = 30          # a bus that nothing plays into
 LOOKAHEAD = 0.18      # seconds of notes sent ahead of the clock
+SWIFT = 0.04           # seconds from a trigger to what it starts: the server acts some way ahead of the clock, and must hear first
 CLOSING = 0.15        # seconds a long sound fades over when the song ends
 WORTH = 0.25          # seconds that must be left of a sound for it to be joined part-way
 JOINED = 0.01         # seconds it then fades in over, and that one it takes the place of fades out over
@@ -446,6 +447,21 @@ class Mix:
 
 def strip_level(project, track):
     return track.gain if project.audible(track) else 0.0
+
+
+def remains(event, gone):
+    """A note as it goes on so many beats after it began."""
+    part = gone / event.hold
+    glide = None
+    if event.glide and event.glide[1] > gone and event.pitch is not None:
+        source, over = event.glide
+        glide = (source + (event.pitch - source) * gone / over, over - gone)
+    moves = []
+    for control, points in event.moves or ():
+        last, fine = len(points) - 1, max(len(points), 33)
+        at = [(part + (1 - part) * i / (fine - 1)) * last for i in range(fine)]
+        moves.append((control, tuple(points[j] + (points[j + 1] - points[j]) * (x - j) for x in at for j in (min(int(x), last - 1),))))
+    return replace(event, hold=event.hold - gone, glide=glide, moves=tuple(moves) or None)
 
 
 def carried(replays, beat, names):
@@ -928,6 +944,7 @@ class Server:
         self.held = {}         # a rendered cell's file -> [its buffer, whether it is read in]
         self.prints = {}       # a file made ready for imprint -> [the first of its buffers, whether it is, what is still to be sent]
         self.streams = {}      # buffer -> what it is cued for: {"path", "frame", "ready", "until": the clock time it is done with}
+        self.over, self.mended = {}, 0.0        # nodes ended before they were to be, and until when things may be said twice
         self.failures = []     # /fail replies, newest last
         self.levels = []       # the meters as last heard: a peak for each control bus from the first
         deadline = time.monotonic() + 15
@@ -971,6 +988,10 @@ class Server:
 
     def hear(self, address, args):
         if address == "/fail":
+            words = " ".join(str(a) for a in args)
+            number = [int(x) for x in words.replace(",", " ").split() if x.isdigit()]
+            if "not found" in words and any(n in self.over for n in number) or "duplicate node" in words and time.time() < self.mended:
+                return                      # a note that a trigger ended early, or something that it was told of again
             self.failures.append(" ".join(str(a) for a in args))
         elif address == "/c_setn" and args[:1] == [0]:
             self.levels = [float(v) for v in args[2:]]
@@ -1157,6 +1178,15 @@ class Player:
         self.project, self.score, self.library, self.server = project, score, library, server
         self.playing = False
         self.loop = None       # (start beat, end beat) or None
+        self.within = False    # whether that is bars chosen anywhere, so that notes may reach in or out of it
+        self.cue = self.pending = None      # the triggered section that is playing, and the one that waits for its moment
+        self.at = self.gone = 0.0           # where that is, in beats sent since the start, and how many have been
+        self.began, self.cutting, self.pruned, self.turns = 0.0, False, 0.0, []
+        self.until = None                   # the beat a section that plays once ends on
+        self.home = None                    # where the song was, for one that goes back there: ((section, visit, beats into it),
+        #                                     loop, within, cue, until)
+        self.log = []                       # what has been sent for later: (when, messages, when its note began or None, those
+        #                                     a note cannot be taken back without, whether it ends the note)
         self.levels = {}
         self.joined, self.trimmed = None, set()
         self.round, self.heard_to = 0, None             # times the song has jumped, and the beat replays are sent up to
@@ -1167,11 +1197,21 @@ class Player:
 
     # Beats run on a line that never wraps; `where` folds it into the song. The clock
     # time of each stretch sent comes from the score's tempo map.
-    def start(self, beat=0.0, loop=None):
+    def start(self, beat=0.0, loop=None, within=False, cue=None):
         self.loop = loop if loop and loop[1] > loop[0] else None
+        self.within = bool(self.loop and within)
         self.origin = float(beat)
         self.sent = 0.0                    # beats sent since the origin
-        self.chunks = []                   # (clock start, clock end, first beat) of stretches sent
+        self.gone = 0.0                    # and since the start
+        self.chunks = []                   # (clock start, clock end, first beat, beats sent before it) of stretches sent
+        self.turns = []                    # (beats sent before it, how it was playing until then) of each change of section sent
+        self.cue = self.pending = self.until = self.home = None
+        self.cutting, self.log, self.pruned = False, [], 0.0
+        if cue:
+            part = self.part_of(cue)
+            if part:
+                self.origin = float(part.start)
+                self.follow(cue, part)
         self.joined = None     # the beat the last sent stretch ended on
         self.heard_to, self.known, self.ended = None, None, False
         self.rendered, self.rendered_to, self.joining = {}, None, {}
@@ -1188,6 +1228,8 @@ class Player:
 
     def stop(self):
         self.playing = False
+        self.release()
+        self.log = []
         self.fx, self.rendered, self.joining = {}, {}, {}
         self.server.silence()
         self.server.mix.ringing = []
@@ -1229,14 +1271,14 @@ class Player:
         msgs = []
         if jumped:
             self.round += 1
-            if first:
-                msgs += mix.hush(list(mix.ringing), when)       # the tail of the last time it was played
+            if first or self.within or self.cutting:
+                msgs += mix.hush(list(mix.ringing), when)       # the tail of the last time it was played, or gone round
         else:
             there = {(track.id, mix.replay_key(beat, event)) for beat, track, event, _ in all_of_them}
             msgs += mix.hush([r for r in mix.ringing if (r.track, r.key) not in there or
                               r.name in mix.sounds and mix.sounds[r.name][0] != r.buffer], when)
         here = [(r.track, r.key, r.playing) for r in mix.ringing]
-        for beat, track, event, part in carried(all_of_them, b, mix.sounds):
+        for beat, track, event, part in carried(all_of_them, b, {*mix.sounds, *mix.takes} if jumped and (self.within or self.cutting) else mix.sounds):
             mine = (track.id, mix.replay_key(beat, event), (part, self.round))
             if mine in here:
                 here.remove(mine)
@@ -1246,14 +1288,14 @@ class Player:
                                m.seconds(b) - began)[1]
             self.levels.setdefault(track.id, level)
         if msgs:
-            self.server.send(bundle(when, msgs))
+            self.put(when, msgs)
 
     def send_takes(self, b, end, when, m):
         """Keep the cells rendered to audio playing over this stretch. One that starts here is begun; one that should
         already be sounding, because its cell has just been rendered, is joined part-way; one whose cell has gone back
         to code is faded out."""
         mix, base = self.server.mix, m.seconds(b)
-        close = lambda node, until: node and until > when and self.server.send(bundle(when, [message("/n_set", node, "gate", 0)]))
+        close = lambda node, until: node and until > when and self.put(when, [message("/n_set", node, "gate", 0)])
         if self.rendered_to is None or abs(self.rendered_to - b) > 1e-9:        # the start, or round the loop again
             for node, _, until, last in self.rendered.values():
                 if last > (self.rendered_to or 0) + 1e-9:      # cut off before its section was over
@@ -1280,7 +1322,7 @@ class Player:
                 if buffer is None:
                     continue            # still being read: it is joined as soon as it is ready
                 node, msgs = mix.take(track, buffer, level, inside if inside > 1e-6 else 0.0, seconds, wet)
-                self.server.send(bundle(clock, msgs))
+                self.put(clock, msgs)
             else:
                 ready = self.server.cues(path, ready=True) if inside <= 1e-6 else []
                 if ready:
@@ -1304,7 +1346,7 @@ class Player:
                         del self.joining[key]
                         node, msgs = mix.stream(track, buffer, level, seconds - into, 0.01, wet)
                 if node:
-                    self.server.send(bundle(clock, msgs))
+                    self.put(clock, msgs)
                     self.server.streams[buffer]["until"] = ends + 0.3
             self.levels.setdefault(track.id, level)
             self.rendered[key] = (node, path, ends, float(part.end))
@@ -1325,7 +1367,7 @@ class Player:
                 self.levels[ident] = strip_level(self.project, tracks[ident])
         mix.arrange(moved)
         if moved:
-            self.server.send(bundle(when, moved))
+            self.put(when, moved)
         base = m.seconds(b)
         spb = lambda beat: m.seconds(beat + 1) - m.seconds(beat)
         clock = lambda beat: when + m.seconds(beat) - base
@@ -1340,9 +1382,9 @@ class Player:
         for key in [k for k in self.fx if k not in wanted]:     # its code has stopped playing, or was edited away
             node, _ = self.fx.pop(key)
             off, free = mix.closing(self.score.effects.get(key[1]) or self.score.gone[key[1]], node)
-            self.server.send(bundle(when, off))
+            self.put(when, off)
             if free:
-                self.server.send(bundle(when + FX_TAIL, free))
+                self.put(when + FX_TAIL, free)
         for key, stretches in wanted.items():
             for effect, at, a, z, values in stretches:
                 if not mix.has_sound(values):           # still being made ready: it starts once it is
@@ -1352,9 +1394,9 @@ class Player:
                 if key in self.fx and recording(self.fx[key][1]) != recording(now):     # it is read once, as the effect starts
                     node = before = self.fx.pop(key)[0]
                     off, free = mix.closing(effect, node)
-                    self.server.send(bundle(clock(at), off))
+                    self.put(clock(at), off)
                     if free:
-                        self.server.send(bundle(clock(at) + FX_TAIL, free))
+                        self.put(clock(at) + FX_TAIL, free)
                 if key not in self.fx:
                     try:
                         self.server.load(effect.path, effect.name)
@@ -1364,16 +1406,18 @@ class Player:
                     node, msgs = mix.effect(key[0], effect, given, tracks, lambda t: strip_level(self.project, t), spb(a), before)
                     for t in tracks.values():
                         self.levels.setdefault(t.id, strip_level(self.project, t))
-                    self.server.send(bundle(clock(at), msgs + [message("/n_set", node, *now)] if now else msgs))
+                    self.put(clock(at), msgs + [message("/n_set", node, *now)] if now else msgs)
                     self.fx[key] = (node, now)
                 elif self.fx[key][1] != now:
-                    self.server.send(bundle(clock(at), [message("/n_set", self.fx[key][0], *now)]))
+                    self.put(clock(at), [message("/n_set", self.fx[key][0], *now)])
                     self.fx[key] = (self.fx[key][0], now)
 
     def where(self, v):
         b = self.origin + v
-        if self.loop and b >= self.loop[1]:
-            b = self.loop[0] + (b - self.loop[1]) % (self.loop[1] - self.loop[0])
+        if self.loop and b >= self.loop[1] - 1e-9:      # adding up many small stretches can fall a hair short of the end
+            long = self.loop[1] - self.loop[0]
+            over = (b - self.loop[1]) % long
+            b = self.loop[0] + (over if 1e-9 < over < long - 1e-9 else 0.0)
         return b
 
     @property
@@ -1382,19 +1426,225 @@ class Player:
             return None
         now, m = time.time(), self.score.tempo_map
         del self.chunks[:max(0, len(self.chunks) - 64)]
-        for start, end, beat in reversed(self.chunks):
+        for start, end, beat, *_ in reversed(self.chunks):
             if start <= now:
                 return m.beat(m.seconds(beat) + min(now, end) - start)
         return self.chunks[0][2] if self.chunks else self.where(self.sent)
 
-    def retime(self, loop="keep"):
-        """Carry on from where sending has reached, after the tempo, the form or the loop changes."""
+    def retime(self, loop="keep", within=False):
+        """Carry on from where sending has reached, after the tempo, the form or the loop changes. If it is to stay within
+        bars that it is not in, it goes straight there, to the same place in the beat."""
         if not self.playing:
             return
         self.origin, self.sent = self.where(self.sent), 0.0
-        self.joined = None
+        self.joined, self.turns = None, []      # what is asked for now is what holds, whatever was on its way
+        if self.cue:            # a triggered section stays what is played, wherever in the song it now is
+            part, was = self.part_of(self.cue), self.began
+            if part:
+                self.follow(self.cue, part)
+                self.origin += self.began - was
+                if not self.began - 1e-9 <= self.origin < float(part.end):
+                    self.origin = self.began + (self.origin - self.began) % float(part.beats)
+                return self.aim()
+            waits = self.pending        # its section has gone, but one that waits still has its turn
+            self.release()
+            self.pending, loop = waits, None if loop == "keep" else loop
+        self.aim()
         if loop != "keep":
             self.loop = loop if loop and loop[1] > loop[0] else None
+            self.within = bool(self.loop and within)
+            if self.within and not self.loop[0] - 1e-9 <= self.origin < self.loop[1]:
+                self.origin = self.loop[0] + (self.origin - self.loop[0]) % (self.loop[1] - self.loop[0])
+
+    # -- sections triggered while it plays ------------------------------------------
+    def put(self, when, msgs, born=None, spare=(), off=False):
+        """Send messages for a moment to come, and remember them until it has: a trigger may need to take them back."""
+        self.server.send(bundle(when, msgs))
+        self.log.append((when, msgs, born, spare, off))
+
+    def part_of(self, cue):
+        return next((p for p in self.score.parts if p.section.id == cue.section and p.visit == cue.visit), None)
+
+    def trigger(self, cue):
+        """Play a section, at the moment its cue says: False if the song never plays it. Another that is waiting gives way."""
+        part = self.part_of(cue)
+        if not part:
+            return False
+        if not self.playing:
+            self.start(cue=cue)
+            return True
+        at, beat = self.moment("now")
+        if cue.again == "keep" and part.start <= beat < part.end:
+            self.pending = None
+            turned = next((gone for gone, _ in self.turns if gone > at + 1e-9), None)
+            left = at + float(part.end) - beat if cue.then != "on" and not part.start <= self.where(self.sent) <= part.end else None
+            if turned is not None or left is not None and cue.then != "back":
+                self.rewind(left if turned is None else turned)     # what comes after it had been sent already
+                self.jump(self.where(self.sent), cut=True)
+            if cue.then != "back":          # which goes back to where it was before this section, if it was anywhere
+                self.home = None
+                self.follow(cue, part)
+            return True
+        self.pending, self.at = cue, self.moment(cue.start)[0]
+        if self.at < self.gone - 1e-9:      # it is among what has been sent already
+            self.rewind(self.at)
+            self.land(cut=True)
+        return True
+
+    def release(self):
+        """Let the song, or a loop chosen by hand, take over from a triggered section."""
+        self.cue = self.pending = self.until = self.home = None
+        self.turns = []
+
+    def aim(self):
+        """Find the moment that what is waiting waits for again, after an edit."""
+        if self.pending:
+            at = self.moment(self.pending.start)[0]
+            self.at = at if at >= self.gone else max(self.at, self.gone)
+
+    def moment(self, start):
+        """When something that starts so would: (beats sent before then, the beat of the song that is playing now)."""
+        now, m, score = time.time() + SWIFT, self.score.tempo_map, self.score
+        gone, b = self.gone, self.where(self.sent)
+        if now < self.t_sent and self.chunks:
+            began, end, first, before = next((c for c in reversed(self.chunks) if c[0] <= now), self.chunks[0])
+            b = m.beat(m.seconds(first) + min(max(now, began), end) - began)
+            gone = before + b - first
+        bar = next((bar for bar in score.bars() if bar[0] - 1e-6 <= b < bar[1] - 1e-6), None)
+        if start == "now" or not bar:
+            return gone, b
+        if start == "end":
+            to = float(bar[2].end)
+        elif b - bar[0] < 1e-6:
+            to = b
+        elif start == "beat":
+            to = min(bar[0] + math.ceil(b - bar[0] - 1e-6), bar[1])
+        else:
+            to = bar[1]
+        for end in (self.until, self.loop and self.loop[1]):
+            if end and b < end:
+                to = min(to, end)
+        return gone + to - b, b
+
+    def follow(self, cue, part):
+        """Play on as a cue says, now that its section has begun."""
+        self.began, end = float(part.start), float(part.end)
+        self.loop, self.within = ((self.began, end) if cue.then == "loop" else None), False
+        self.until = end if cue.then in ("back", "stop") else None
+        self.cue = cue if cue.then != "on" else None
+
+    def land(self, cut=False):
+        """The moment has come for the section that waits. cut: what was sent for later has been taken back."""
+        cue, self.pending = self.pending, None
+        part = self.part_of(cue)
+        self.turn()
+        if part:
+            b = self.where(self.sent)
+            inside = next((p for p in self.score.parts if p.start <= b < p.end), self.score.parts[-1])
+            was = ((inside.section.id, inside.visit, b - float(inside.start)), self.loop, self.within, self.cue, self.until)
+            if cue.then != "back":
+                self.home = None
+            elif not self.home:             # one that interrupts another goes back to where the first would have
+                self.home = was
+            self.jump(float(part.start), cut)
+            self.follow(cue, part)
+        elif cut:
+            self.jump(self.where(self.sent), cut)
+
+    def go_home(self):
+        """Go back to where the song was before a section that plays once, wherever that now is."""
+        ((ident, visit, inside), loop, within, cue, _), self.home = self.home, None
+        part = next((p for p in self.score.parts if p.section.id == ident and p.visit == visit), None)
+        if part:
+            self.jump(float(part.start) + min(inside, float(part.beats)))
+        self.loop, self.within, self.cue, self.until = loop, within, None, None
+        if cue and self.part_of(cue):
+            self.follow(cue, self.part_of(cue))
+
+    def turn(self):
+        """Remember how it was playing, before a change of section that a trigger may yet take back."""
+        self.turns = self.turns[-7:] + [(self.gone, (self.loop, self.within, self.cue, self.until, self.home, self.began))]
+
+    def jump(self, beat, cut=False):
+        """Go to a beat of the song from where sending has reached. Notes that are held end there, unless it is where the
+        song was going anyway."""
+        if cut or abs(self.where(self.sent) - beat) > 1e-9:
+            when, ending = self.t_sent, [x for x in self.log if x[4] and x[0] > self.t_sent]
+            self.gone_early(decode(x[1][0])[1][0] for x in ending)
+            self.log = [x for x in self.log if not (x[4] and x[0] > when)]
+            for _, msgs, born, spare, off in ending:        # remembered too: another trigger may come before they are acted on
+                self.put(when, msgs, born, spare, off)
+            self.joined, self.cutting = None, True
+            self.heard_to = self.rendered_to = -1.0
+        self.origin, self.sent, self.ended = beat, 0.0, False
+
+    def gone_early(self, nodes):
+        """Nodes that end before they were to: what is said to them later finds nothing, which is no fault."""
+        over = self.server.over
+        over.update(dict.fromkeys(nodes))
+        for node in list(over)[:max(0, len(over) - 4000)]:
+            del over[node]
+
+    def rewind(self, at):
+        """Take back what has been sent from a moment on, in beats sent since the start. The server forgets all that it was
+        to do later, and is told again of what still holds: how the effects and the levels were left, which is how they
+        are remembered here, comes about at that moment at once. What was to begin sounding after it does not. The server
+        acts a little ahead of the clock, so some of that may have begun: it is ended."""
+        m, reached, now = self.score.tempo_map, self.t_sent, time.time()
+        while len(self.chunks) > 1 and self.chunks[-1][3] > at + 1e-9:
+            self.chunks.pop()
+        began, _, first, before = self.chunks[-1]
+        b = first + max(at - before, 0.0)
+        when = began + m.seconds(b) - m.seconds(first)
+        self.chunks[-1] = (began, when, first, before)
+        self.t_sent, self.gone, self.origin, self.sent = when, at, b, 0.0
+        undone = [how for gone, how in self.turns if gone > at + 1e-9]
+        if undone:                          # a change of section that is taken back with the rest: it plays as it did before
+            self.loop, self.within, self.cue, self.until, self.home, self.began = undone[0]
+            del self.turns[-len(undone):]
+        log, self.log = self.log, []
+        mix, lost, untaken = self.server.mix, [], set()     # the nodes that are not to sound after all, and buffers not recorded
+        self.server.mended = now + 1.0
+        self.server.send(message("/clearSched"))
+        for due, msgs, born, spare, off in log:
+            if due <= now - 0.005:          # done, without a doubt; what is said twice does no harm
+                continue
+            if born is None and due < when - 1e-6:
+                self.put(due, msgs)
+            elif born is None:              # a sound that was to start then does not; the rest is how things were left
+                kept = []
+                for msg in msgs:
+                    args = decode(msg)[1] if msg.startswith(b"/s_new\0\0") else ()
+                    if args and args[0] in (REPLAY, TAKE, STREAM, RECORD):
+                        lost.append(args[1])
+                        if args[0] == RECORD:
+                            untaken.add(args[args.index("buf") + 1])
+                    else:
+                        kept.append(msg)
+                if kept:
+                    self.put(when if due <= reached + 1e-6 else due, kept)
+            elif born >= when - 1e-6:       # a note that is not to be: only what its track needed is kept
+                lost += [decode(msg)[1][1] for msg in msgs[len(spare):] if msg.startswith(b"/s_new\0\0")]
+                if spare:
+                    self.put(when, list(spare))
+            elif off and due > when:
+                self.log.append((due, msgs, born, spare, off))      # `jump` ends it sooner
+            elif due <= when:
+                self.put(due, msgs, born, spare, off)
+        self.gone_early(lost)
+        mix.ringing = [r for r in mix.ringing if r.node not in set(lost)]
+        mix.takes = {name: [t for t in some if t[0] not in untaken or t[2] - t[1] < when - 1e-6] for name, some in mix.takes.items()}
+        for some in range(0, len(lost), 100):
+            self.put(when, [message("/n_set", node, "gate", 0) for node in lost[some:some + 100]])
+
+    def held(self, b):
+        """What is left of the notes that began earlier in the sections sounding at a beat and last beyond it."""
+        left = []
+        for beat, track, event, part in self.score.placed(min((float(p.start) for p in self.score.parts_at(b)), default=b), b):
+            inst = self.library.get(track.instrument)
+            if not event.sample and inst and inst.gated and beat + event.hold > b + 0.05:
+                left.append((b, track, remains(event, b - beat), part))
+        return left
 
     def sync_levels(self, force=False):
         msgs = []
@@ -1432,11 +1682,11 @@ class Player:
                 self.server.send(bundle(None, msgs))
             if jumped:
                 now = self.score.trim_state(track, b) or (0.0, 0.0, 0.0)
-                self.server.send(bundle(when, self.server.mix.trim(track, now[0], now[1], m.seconds(b + now[2]) - m.seconds(b))))
+                self.put(when, self.server.mix.trim(track, now[0], now[1], m.seconds(b + now[2]) - m.seconds(b)))
             for start, stop, a, to in segments:
                 if b <= start < end and not (jumped and start == b):
-                    self.server.send(bundle(when + m.seconds(start) - m.seconds(b),
-                                            self.server.mix.trim(track, a, to, m.seconds(stop) - m.seconds(start))))
+                    self.put(when + m.seconds(start) - m.seconds(b),
+                                            self.server.mix.trim(track, a, to, m.seconds(stop) - m.seconds(start)))
 
     def pump(self):
         if not self.playing:
@@ -1446,25 +1696,38 @@ class Player:
         self.sync_levels()
         with self.score.steady():       # nothing is edited while this goes on, so it is looked at for changes only once
             self.send_ahead()
+        now = time.time()
+        if now > self.pruned + 0.5:
+            self.pruned, self.log = now, [x for x in self.log if x[0] > now - 0.01]
 
     def send_ahead(self):
         """Send everything that starts before LOOKAHEAD from now and has not been sent."""
         m = self.score.tempo_map
         target = time.time() + LOOKAHEAD
+        if self.pending and self.project.audio and self.part_of(self.pending):
+            self.make_ready(float(self.part_of(self.pending).start))
         while self.t_sent < target - 1e-6:
+            if self.pending and self.gone >= self.at - 1e-9:
+                self.land()
             b = self.where(self.sent)
-            limit = self.loop[1] if self.loop and b < self.loop[1] else self.score.length
+            limit = self.until if self.until is not None else self.loop[1] if self.loop and b < self.loop[1] else self.score.length
+            if b >= limit - 1e-9 and self.home:
+                self.turn()
+                self.go_home()
+                continue
             if b >= limit - 1e-9:   # past the end with no loop to return to
                 if not self.ended:
                     self.ended = True
                     fading = self.server.mix.hush(self.server.mix.outlast(self.t_sent), self.t_sent, CLOSING)
                     if fading:
-                        self.server.send(bundle(self.t_sent, fading))
+                        self.put(self.t_sent, fading)
                 if time.time() >= self.t_sent:
                     self.playing = False
                 break
             base = m.seconds(b)
             end = min(limit, max(b + 1e-4, m.beat(base + target - self.t_sent)))
+            if self.pending:
+                end = min(end, b + self.at - self.gone)
             self.send_trims(b, end, self.t_sent, m)
             self.send_effects(b, end, self.t_sent, m)
             if self.project.audio or self.rendered or self.joining:
@@ -1472,8 +1735,10 @@ class Player:
             else:
                 self.rendered_to = end
             self.hear_sounds()
+            arrived = (self.within or self.cutting) and (self.heard_to is None or abs(self.heard_to - b) > 1e-9)
             self.send_replays(b, end, self.t_sent, m)
-            for beat, track, event, part in self.score.placed(b, end):
+            self.cutting = False
+            for beat, track, event, part in (self.held(b) if arrived else []) + self.score.placed(b, end):
                 if event.sample:        # the song's own sound, recorded or played back
                     when = self.t_sent + m.seconds(beat) - base
                     level = strip_level(self.project, track)
@@ -1482,7 +1747,7 @@ class Player:
                     self.levels.setdefault(track.id, level)
                     for msgs, at in ((ahead, None), (on, when)):
                         if msgs:
-                            self.server.send(bundle(at, msgs))
+                            self.put(at, msgs) if at else self.server.send(bundle(None, msgs))
                     continue
                 inst = self.library.get(track.instrument)
                 if inst is None or not (inst.routed or self.project.audible(track)):
@@ -1495,12 +1760,15 @@ class Player:
                 on, off = self.server.mix.note(track, inst, event, level, 0)
                 self.levels.setdefault(track.id, level)
                 when = self.t_sent + m.seconds(beat) - base
-                self.server.send(bundle(when, on))
+                self.put(when, on, when, on[:-1])
+                until = min(beat + event.hold, self.loop[1]) if self.within else beat + event.hold     # or it would pile up
                 for after, msgs in self.server.mix.bends:
-                    self.server.send(bundle(self.t_sent + m.seconds(beat + after) - base, msgs))
+                    if beat + after <= until:
+                        self.put(self.t_sent + m.seconds(beat + after) - base, msgs, when)
                 if off:
-                    self.server.send(bundle(self.t_sent + m.seconds(beat + event.hold) - base, off))
+                    self.put(self.t_sent + m.seconds(until) - base, off, when, off=True)
             length = m.seconds(end) - base
-            self.chunks.append((self.t_sent, self.t_sent + length, b))
+            self.chunks.append((self.t_sent, self.t_sent + length, b, self.gone))
             self.t_sent += length
             self.sent += end - b
+            self.gone += end - b

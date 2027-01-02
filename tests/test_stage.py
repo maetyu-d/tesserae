@@ -109,7 +109,7 @@ class Window(unittest.TestCase):
     def play(self, beat, section=None):
         """Stand the song at a beat of a section, the Dub section unless another is given, as if it were playing."""
         w, at = self.w, float(self.w.score.first(section or self.dub).start) + beat
-        w.player = types.SimpleNamespace(position=at, playing=True, retime=lambda *_: None, stop=lambda: None, pump=lambda: None)
+        w.player = types.SimpleNamespace(position=at, playing=True, retime=lambda *_, **__: None, stop=lambda: None, pump=lambda: None)
         w.show_playheads(at)
         w.show_effects(at)
         w.show_where(at)
@@ -274,7 +274,7 @@ class Window(unittest.TestCase):
         w.select(("track", arp.id))
         w.show_stage.trigger()
         self.app.processEvents()
-        w.player = types.SimpleNamespace(position=float(part.start) + 0.1, playing=True, retime=lambda *_: None, stop=lambda: None, pump=lambda: None)
+        w.player = types.SimpleNamespace(position=float(part.start) + 0.1, playing=True, retime=lambda *_, **__: None, stop=lambda: None, pump=lambda: None)
         w.stage.frame()
         s = w.stage.scene
         mine = next(q for q in s.panels if q.name == "arp")

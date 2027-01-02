@@ -113,7 +113,7 @@ A new project is one track, one four-bar section and so one empty cell.
 
 Click a cell to edit its code. The cell redraws as you type and, while playing, the change is heard from the next notes on. A cell with an error gets a red outline and keeps playing its last working version.
 
-Play and stop with Cmd-Return, or the button at the top left, which becomes Stop while the song plays. Play starts from the selected section; **Loop section** repeats it. The box between them shows the bar, the beat and the tempo there; at rest it shows where Play would start.
+Play and stop with Cmd-Return, or the button at the top left, which becomes Stop while the song plays. Play starts from the selected section; **Loop section** repeats it, and dragging along the bar numbers loops any other bars ([Looping](#looping)). The box between them shows the bar, the beat and the tempo there; at rest it shows where Play would start.
 
 ## Cell code
 
@@ -247,9 +247,9 @@ Each menu is named for what it works on, and the Track, Section and Cell menus h
 | **View** | The cell grid and the signal flow; the **Stage** for an audience, and how it looks; what arrangement cells show; zoom and fit; text size and accessibility |
 | **Go** | To the setup, the form, the track's or section's code, and back; cell to cell; pane to pane; Describe the Selection |
 | **Track** | Add, change the instrument, rename, remove; mute, solo, fold its voices; bake its generated cells; render it all to audio, or go back to code |
-| **Section** | Add, duplicate, split, rename, remove; bake the form; render it all to audio, or go back to code |
+| **Section** | Add, duplicate, split, rename, remove; trigger it; bake the form; render it all to audio, or go back to code |
 | **Cell** | Copy, paste, clear; roll its chance again or back; bake it; render it to audio, with or without its track's effects, or go back to its code; name its audio; render everything out of date |
-| **Play** | Play and stop, loop the section; a new performance on every play, or keep this one |
+| **Play** | Play and stop; loop the section, or any bars by number; listen for OSC, and how sections play when they are triggered; a new performance on every play, or keep this one |
 | **Help** | The language reference; the next lesson and the whole course; **About tesserae**, which a Mac has in the tesserae menu |
 
 In the arrangement, the usual copy and paste keys copy and paste the selected cell; **Cell > Copy Cell** (Ctrl+Shift+C) and **Paste Cell** (Ctrl+Shift+V) do the same from anywhere, including while typing in the code.
@@ -274,7 +274,50 @@ tesserae keeps a copy of whatever you have not saved, a few seconds behind you, 
 - **Help > Language Reference** (Ctrl+/) opens the reference on the right. It starts closed; the selected track's sound and its controls stay visible either way.
 - **Fit the Arrangement** sizes the top pane to its tracks again after you have dragged the divider. Until then it follows the number of tracks, up to a little over half the window.
 
-With **Loop section** on, everything outside the looped section is dimmed. The playhead carries a flag with its bar and beat.
+The playhead carries a flag with its bar and beat.
+
+### Looping
+
+**Loop section** (Cmd-L) plays the selected section round and round, and follows the selection. To loop any other bars:
+
+- **Drag along the bar numbers** at the foot of the section headers. The loop snaps to whole bars, and it can run from one section into the next to hear a join. In the arrangement, it stops where the form does not go on to the section beside it.
+- **Drag along the strip above**, which shows the song as it is played, to loop a section's second playing, or a join between sections that are not beside each other.
+- **Play > Loop Bars…** (Cmd-Option-L) takes the first and last bar as numbers, counted through the whole song.
+
+The button then says which bars they are, and turns the loop on and off. Everything outside the loop is dimmed, and Play starts at its first bar. If the song is already playing somewhere else, it goes straight there without losing the beat. Drag either end of the line that marks the loop to move that end. Double-click the looped bars' numbers, or choose **Play > Loop the Selected Section Instead**, to go back to the section.
+
+The bars stay chosen while you select and edit other things, and they stay with their music if the song before them gets longer or shorter. A long note that began earlier in the same section is heard in the loop from where it has got to, if its sound is one that holds. A `replay` needs its `record` to have been played, so loop bars that include both, or play from before the recording once first. The loop is not saved with the song, and does not change what is exported.
+
+### Triggering sections over OSC
+
+Another program can play the song's sections as it likes: a game in Unreal Engine, a Pd patch, a phone or a show controller. Turn on **Play > Listen for OSC**, then send to `127.0.0.1`, port `57130`:
+
+| Message | |
+|---|---|
+| `/tesserae/section Below` | Triggers a section by its name. Capitals do not matter, and a space, `_` and `-` are alike |
+| `/tesserae/section 2` | The same by number, from the left |
+| `/tesserae/section Below 2` | Its second playing in the form |
+| `/tesserae/section Below now once` | In its own way this time, with any of the words below |
+| `/tesserae/section/Below` | The name in the address, for a button that sends only a number. 0, which is the button let go, does nothing |
+| `/tesserae/play`, `/tesserae/stop` | Starts the song from where Play would, and stops it |
+
+A triggered section starts on the next bar and loops until another is triggered. If the song is stopped, it starts at once. **Play > Section Triggers…** changes this for the whole song, and for any section that should differ:
+
+| | Choices, and their words in a message |
+|---|---|
+| **It starts** | immediately (`now`), on the next beat (`beat`), on the next bar (`bar`), or when the section playing ends (`end`) |
+| **It plays** | in a loop until the next trigger (`loop`); once, then on with the song (`on`); once, then back to where the song was (`back`), for an interruption; or once, then stop (`once`) |
+| **If it is already playing** | it starts again (`restart`), or is left playing (`keep`), for a program that sends the same message over and over |
+| **Address** | each section can have one of its own, such as `/boss/appears`, for a program whose messages you cannot change. Those that begin with `/tesserae` are taken |
+
+These choices are saved with the song. Whether to listen, and the port, are remembered on this computer. Only programs on this computer are heard unless you choose **From any computer on the network**: then anyone on it can start and stop the song, but not change it. The window shows the last message that came, which helps when nothing happens.
+
+- A section's header says when it is waiting to start, while it loops, and while it plays once before going back or stopping. Of several that wait, the last one triggered plays.
+- **Immediately** is about a twentieth of a second after the message. Notes the old section was holding end there, and its echoes ring on.
+- A section plays at the tempo it has in the song. One that the form never plays cannot be triggered.
+- **Section > Trigger Section** (Cmd-Shift-T) triggers the selected section in the same way, to try it without another program. Choosing a loop by hand takes over from a triggered section.
+
+In **Pd**, `[netsend -u -b]` connected with `connect 127.0.0.1 57130` takes its messages from `[list prepend send]`, `[list trim]` and, above them, `[oscformat /tesserae/section]`, which is given `symbol Below` or a number. In **Unreal Engine**, turn on its OSC plugin, make an OSC client for `127.0.0.1` and `57130`, and send it a message with the address `/tesserae/section` and a string or an integer added.
 
 ### The stage
 
@@ -835,7 +878,7 @@ if(chance(energy * 100), { note(root + lift) }, { rest(1/4) })
 - The arrangement draws each section as its first playing; the strip writes the values on each block.
 - A name that already means something (`beat`, `visit`, a note name, a def, a section) cannot be passed.
 
-The strip above the arrangement shows the song played out, in real time: each section in its own colour (the same as the square by its name), layered sections on separate rows, and slower passages wider. Underneath runs the tempo, with its value wherever it settles, and the song's length at the right. Clicking a block selects that section. The playhead jumps between section columns as the form moves, and the form's own grid lights up while it is selected. **Loop section** loops the selected section's first playing.
+The strip above the arrangement shows the song played out, in real time: each section in its own colour (the same as the square by its name), layered sections on separate rows, and slower passages wider. Underneath runs the tempo, with its value wherever it settles, and the song's length at the right. Clicking a block selects that section. The playhead jumps between section columns as the form moves, and the form's own grid lights up while it is selected. **Loop section** loops the selected section's first playing; drag along the strip to loop any bars, of any playing.
 
 A mistake in the form outlines its button in red and the sections play in order until it is fixed. A section's name has to be one word, without spaces, to be used in the form.
 
@@ -1116,6 +1159,7 @@ tesserae reads the controls from the file. A `freq` control makes the instrument
 | `tesserae/exporting.py` | Exports in the background, as the Export window's choices say: which part, in how many files, their format, level and ending; `tests/test_export.py` measures them against each other |
 | `tesserae/film.py` | Videos of the stage, drawn by a second copy of tesserae with no window; `tests/test_film.py` checks that sound and picture keep together |
 | `tesserae/audio.py` | OSC, the scsynth process, live playback, WAV render; `tests/test_audio.py` renders and measures levels |
+| `tesserae/triggers.py` | Sections triggered over OSC: what listens, and what the messages mean; `tests/test_triggers.py` plays them against a clock of its own, and through scsynth |
 | `tesserae/recovery.py` | The copy kept of unsaved work; `tests/test_recovery.py` kills the app and gets it back |
 | `tesserae/stage.py` | The stage: the window for an audience; `tests/test_stage.py` drives it offscreen |
 | `tesserae/depth.py` | The stage in depth: each track's line worked out from its notes, and drawn on the graphics card; `tests/test_depth.py` |

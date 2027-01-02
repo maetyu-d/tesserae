@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-from . import frozen
+from . import frozen, triggers
 
 VERSION = 2       # 1 held Python cells
 
@@ -28,6 +28,7 @@ class Section:
     bars: int = 4
     code: str = ""
     beats: float = 0           # beats to the bar in this section, which may be 3.5 for seven eighths; 0 is the song's own
+    cue: dict = field(default_factory=dict)     # how it plays when it is triggered, where not as the song's do: see triggers
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Project:
     audio: dict = field(default_factory=dict)   # (track id, section id) -> the sound files that play in place of a cell: see frozen
     sounds: dict = field(default_factory=dict)  # name -> a sound file replay( ) can play by that name, and its length
     buses: dict = field(default_factory=dict)   # the name of a bus -> its level, for those not at 1
+    cue: dict = field(default_factory=dict)     # how a section plays when it is triggered, where not in the usual way
     next_id: int = 1
 
     # -- construction -----------------------------------------------------
@@ -97,6 +99,7 @@ class Project:
         i = self.sections.index(section)
         new = self.add_section(section.name + "′", section.bars - bar, i + 1)
         new.code, new.beats = section.code, section.beats
+        new.cue = {k: v for k, v in section.cue.items() if k != "address"}
         section.bars = bar
         return new
 
@@ -104,6 +107,7 @@ class Project:
         i = self.sections.index(section)
         new = self.add_section(section.name + " copy", section.bars, i + 1)
         new.code, new.beats = section.code, section.beats
+        new.cue = {k: v for k, v in section.cue.items() if k != "address"}     # which only one of them can answer to
         for t in self.tracks:
             if (t.id, section.id) in self.cells:
                 self.cells[(t.id, new.id)] = self.cells[(t.id, section.id)]
@@ -189,6 +193,10 @@ class Project:
         for s in d["sections"]:     # a section in the song's own metre is written as it always was
             if not s["beats"]:
                 del s["beats"]
+            if not s["cue"]:
+                del s["cue"]
+        if not d["cue"]:
+            del d["cue"]
         takes = [{"track": t, "section": s, "take": n} for (t, s), n in sorted(d.pop("takes").items()) if n]
         if takes:               # left out of a project that has none, so older files are written as they were
             d["takes"] = takes
@@ -217,7 +225,8 @@ class Project:
         if version != VERSION:
             raise ValueError("not a tesserae project this version can read")
         tracks = [Track(**t) for t in d.pop("tracks")]
-        sections = [Section(**s) for s in d.pop("sections")]
+        sections = [Section(**{**s, "cue": triggers.tidy(s.get("cue"))}) for s in d.pop("sections")]
+        d["cue"] = triggers.tidy(d.pop("cue", None), address=False)
         cells = {(c["track"], c["section"]): c["code"] for c in d.pop("cells")}
         takes = {(c["track"], c["section"]): int(c["take"]) for c in d.pop("takes", [])}
         synths = d.pop("synths", {})

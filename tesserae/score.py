@@ -403,6 +403,26 @@ class Score:
             bars += float(part.beats) / metre
         return bars, 0.0
 
+    def bars(self):
+        """The song's bars in order: (first beat, last, the part it is in, which bar of the part, its number in the song as
+        `where` counts). Where parts overlap, the bars are those of the one that `where` goes by."""
+        form, p = self.run_form(), self.project
+        key = (p.beats_per_bar, tuple(s.beats for s in p.sections))
+        kept = getattr(self, "barred", None)
+        if kept and kept[0] is form and kept[1] == key:
+            return kept[2]
+        found, reached, before = [], 0, 0.0
+        for part in form[1]:
+            metre = self.project.bar_beats(part.section)
+            count = -int(-float(part.beats) // metre)
+            for i in range(count):
+                a, z = max(float(part.start) + i * metre, reached), min(float(part.start) + (i + 1) * metre, float(part.end))
+                if z - a > 1e-9:
+                    found.append((a, z, part, i, int(before + i) + 1))
+            reached, before = max(reached, float(part.end)), before + float(part.beats) / metre
+        self.barred = (form, key, found)
+        return found
+
     def first(self, section):
         return next((part for part in self.parts if part.section is section), None)
 

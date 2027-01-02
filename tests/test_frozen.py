@@ -245,6 +245,48 @@ class Sound(unittest.TestCase):
         p.remove_track(t)
         self.assertEqual(p.audio, {})
 
+    def test_triggered(self):
+        """A section whose cell is rendered, triggered while it plays: one of it at a time, and none once another has begun."""
+        from tesserae import triggers
+        p, t, s = song("note(0, step: 1)", bars=2)
+        other = p.add_section("Other", 2)
+        t.gain = 0.0
+        score = scored(p)
+        freeze(score, t, s)
+        try:
+            server = audio.Server()
+        except audio.AudioError as e:
+            self.skipTest(str(e))
+        try:
+            player = audio.Player(p, score, LIBRARY, server)
+
+            def takes(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    player.pump()
+                    time.sleep(0.01)
+                server.send(audio.message("/g_queryTree", 0, 0))
+                return server.wait("/g_queryTree.reply").count(audio.TAKE)
+            player.start(0.0)
+            self.assertEqual(takes(0.6), 1)
+            for start in ("now", "beat", "now"):
+                player.trigger(triggers.cue_for(p, other, start=start))
+                self.assertEqual(takes(0.9), 0)
+                player.trigger(triggers.cue_for(p, s, start=start))
+                self.assertEqual(takes(0.9), 1)
+            for _ in range(6):                          # again and again, each before the last has been heard
+                player.trigger(triggers.cue_for(p, s, start="now"))
+                player.pump()
+                time.sleep(0.01)
+            self.assertEqual(takes(0.6), 1)
+            player.trigger(triggers.cue_for(p, other, start="now", then="back"))
+            self.assertEqual(takes(0.5), 0)
+            self.assertEqual(takes(float(p.section_beats(other)) * 60 / p.tempo), 1)        # and it is joined where it was left
+            self.assertEqual(server.failures, [])
+            player.stop()
+        finally:
+            server.close()
+
     def test_live(self):
         """On a real server, unheard: begun with the section, joined part-way, faded out, and all gone at the end."""
         p, t, s = song("note(0, step: 1)", bars=4)
